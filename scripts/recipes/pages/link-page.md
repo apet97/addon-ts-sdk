@@ -10,7 +10,7 @@ A handler makes a link with `ctx.links.url(id, { subject, expiresIn })`. A link 
 
 {{fields AddonLinks}}
 
-With `"feed": true` the link is a pull endpoint for Excel, Power BI or another tool instead of a page. `ctx.links.url` returns a URL with the credential in the `key` query parameter; a client can send it as `Authorization: Bearer <key>` instead. A GET returns the handler's response as it is, so return `json(value)` or `httpResponse({ headers: { "content-type": "text/csv" }, body })`. A feed URL has no expiry. A new `url` for the same subject replaces it and `ctx.links.revoke` stops it. A feed answers GET only, so it takes no `submit`. Let a failed Clockify call throw: the kit answers 503 with `Retry-After` when a later pull can succeed, and a status without it when not. See `examples/data-feeds`.
+With `"feed": true` the link is an endpoint for Excel, Power BI or another tool instead of a page. `ctx.links.url` returns a URL with the credential in the `key` query parameter; a client can send it as `Authorization: Bearer <key>` instead. A GET returns the handler's response as it is, so return `json(value)` or `httpResponse({ headers: { "content-type": "text/csv" }, body })`. A feed URL has no expiry. A new `url` for the same subject replaces it and `ctx.links.revoke` stops it. With `submit` it also takes a POST from another system: `incoming-call.md`. Let a failed Clockify call throw: the kit answers 503 with `Retry-After` when a later pull can succeed, and a status without it when not. See `examples/data-feeds`.
 
 The handler types are `LinkHandler<"links.<id>">` and `LinkSubmitHandler<"links.<id>.submit">`. The submit handler also gets `body`. A `FormError` from `parseForm` becomes HTTP 400 with the field errors. {{has LinkContext}}
 
@@ -36,7 +36,7 @@ assert.equal((await twin.open(link, { decision: "yes" })).status, 200);
 | A client opens their page again and again     | A page link that an admin renews | The credential stays in the fragment, which no server log holds. Each link still ends. |
 | A tool such as Excel reads data on a schedule | A `feed` link                    | It has no end, and a tool cannot ask for a new link.                                   |
 
-Do not take a feed link for a person only because it never ends. Its credential is in the query, so it lands in browser history and in logs, and it works until `ctx.links.revoke`. It has no page script and no `submit`.
+Do not take a feed link for a person only because it never ends. Its credential is in the query, so it lands in browser history and in logs, and it works until `ctx.links.revoke`. It has no page script, so no form works on it.
 
 A page link ends after {{longestLinkDays}} days at the latest, and an open page cannot make it longer. The add-on renews it by making a new link for the same subject, before or after the old one ends. The old link works until its own end. Name the subject after the client, not after the link, so that the new link opens the same data. This action makes the link and stores its end:
 

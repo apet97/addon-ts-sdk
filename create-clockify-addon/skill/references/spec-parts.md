@@ -7,8 +7,8 @@ The parts of `addon.spec.json` that not every add-on has. `spec.md` has the othe
 - `title` (text): The page title. The default is the add-on name.
 - `path` (URL path): The URL path. The default is /links/<id>.
 - `uses` (list of text): The Clockify operations that the page and submit handlers call.
-- `submit` (boolean): Accept a same-origin POST from the page. The generator adds src/handlers/links.<id>.submit.ts.
-- `feed` (boolean): A revocable pull endpoint for tools such as Excel or Power BI instead of a page. A GET with the credential in the key query parameter or an Authorization: Bearer header gets the handler's response (JSON or CSV) as it is. ctx.links.url() makes the URL, which has no expiry; ctx.links.revoke() or a new URL for the same subject stops it. Not with submit.
+- `submit` (boolean): Accept a same-origin POST from the page. With feed, accept a POST from another system, such as the webhook of a CRM or a Slack command, with the same credential as the GET. The generator adds src/handlers/links.<id>.submit.ts.
+- `feed` (boolean): A revocable endpoint for another system instead of a page, such as Excel or Power BI. A GET with the credential in the key query parameter or an Authorization: Bearer header gets the handler's response (JSON or CSV) as it is. ctx.links.url() makes the URL, which has no expiry; ctx.links.revoke() or a new URL for the same subject stops it.
 
 ## Hosted settings
 

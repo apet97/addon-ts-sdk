@@ -8,16 +8,19 @@ const addon = () =>
     [
       "expenses.list",
       "holidays.list",
+      "invoices.filter",
+      "invoices.list",
       "projects.list",
       "reports.detailed",
       "tags.list",
       "timeEntries.listForUser",
+      "timeOff.list",
       "users.list",
     ],
     `import { listAll } from "@apet97/clockify-addon-sdk/define";
-import { iterPages, type PaginatedRequest } from "@apet97/clockify115-sdk/iter";
+import { iterPages, mapPage, type PaginatedRequest } from "@apet97/clockify115-sdk/iter";
 import { detailedFilter, runTimeReport } from "@apet97/clockify115-sdk/reports";
-void [listAll, iterPages, detailedFilter, runTimeReport];`,
+void [listAll, iterPages, mapPage, detailedFilter, runTimeReport];`,
     `  const userId = "5eed00000000000000000003";
   const days = { dateRangeStart: "2026-12-01T00:00:00Z", dateRangeEnd: "2026-12-07T23:59:59Z", timeZone: "UTC" };`,
   );
@@ -56,10 +59,23 @@ describe("the check of a list that comes in pages", { timeout: 300_000 }, () => 
       ],
     ] as const)
       expect((await report(wrong, lib)).findings, wrong).toHaveLength(1);
-    // Its answer is no plain list, so listAll cannot read it.
-    expect((await report("await ctx.clockify.expenses.list();")).findings[0]?.message).toContain(
-      "Ask for page 2, 3 and so on, until a page has fewer rows than page-size.",
-    );
+    // The answer holds the rows inside an object, so listAll needs mapPage.
+    for (const [operation, size, rows] of [
+      ["expenses.list", "page-size", "expenses?.expenses"],
+      ["invoices.list", "page-size", "invoices"],
+      ["invoices.filter", "pageSize", "invoices"],
+      ["timeOff.list", "pageSize", "requests"],
+    ]) {
+      const { message } = (await report(`await ctx.clockify.${operation}({});`)).findings[0]!;
+      const whole = /await (listAll\(.*\))\. listAll comes from/.exec(message)?.[1];
+      expect(whole).toBe(
+        `listAll(({ page, "page-size": size }: PaginatedRequest) => mapPage(ctx.clockify.${operation}({ …, page, ` +
+          `"${size}": size }), (answer) => answer.${rows} ?? []))`,
+      );
+      // The code of the advice passes the check.
+      const { findings } = await report(`void (await ${whole!.replace("…, ", "")});`);
+      expect(findings, operation).toEqual([]);
+    }
     // A report with pages is a list, and its page has another place in the request.
     for (const wrong of [
       "await ctx.clockify.reports.detailed({ ...days, detailedFilter: { page: 1, pageSize: 200 } });",

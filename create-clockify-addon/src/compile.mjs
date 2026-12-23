@@ -400,21 +400,15 @@ function declarations(spec, directory) {
     jobs: map(spec.jobs, (id, item) =>
       slot("Job", "jobs." + id, jobOptions(id, item, jobs)),
     ),
-    links: map(spec.links, (id, { submit, ...item }) => {
-      if (item.feed && submit)
-        refuse(
-          "E_SPEC_SCHEMA",
-          `links.${id}.submit`,
-          "A feed link only answers GET; remove submit.",
-        );
-      return slot("Link", "links." + id, {
+    links: map(spec.links, (id, { submit, ...item }) =>
+      slot("Link", "links." + id, {
         ...item,
         ...(!item.feed && { scriptPath: actionsScript, stylePath: pageStyle }),
         ...(submit && {
           submit: slot("LinkSubmit", `links.${id}.submit`, { uses: item.uses }),
         }),
-      });
-    }),
+      }),
+    ),
   };
   const projections = copies.map((projection) => {
     const { changed, reconciled } = spec.projections[projection.name];
@@ -554,7 +548,16 @@ const seen = [
   `  Helper: ${seenExample}`,
   `  entryFingerprint comes from "${sdk}/define". The text changes when anybody changes a field of the entry, custom fields included. A person who deletes from a page saw the entry as it was then: put the text into a hidden field beside the entry, and compare it in \`read\` of writeOnce, directly before the delete.`,
 ];
-const notes = { "timeEntries.delete": seen, "timeEntries.deleteMany": seen };
+const notes = {
+  "timeEntries.delete": seen,
+  "timeEntries.deleteMany": seen,
+  "invoiceItems.import": [
+    `  Clockify reads the digits of from and to on the clock of the user whose token sends them, and ignores the zone. An installation token stands for the user who installed the add-on. For a localPeriod in that user's zone send \`\${period.from}T00:00:00Z\`, and for to the day after period.through. With period.start and period.end, the invoice takes hours of the month before or after.`,
+  ],
+  "reports.summary": [
+    `  The groups are in groupOne, and those below in children. The ID of a group is String(group._id ?? ""), empty for the group without a client, project or task. group.id compiles too, but Clockify never sends it.`,
+  ],
+};
 
 /**
  * The lines that show a handler how to run one operation. A helper that a helper-operations.json names for it

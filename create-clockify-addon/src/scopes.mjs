@@ -69,6 +69,11 @@ const rawReads = {
     does: (what) => `reads ${what} of a detailed report row`,
     advice: `Clockify rounds it to a whole minor unit, but it does not round the rows before it adds the total, so a sum of these amounts differs from the total. Use detailedAmount(row, "EARNED", "EARNED") from ${client}/reports instead (COST or PROFIT for the other amounts), and round only what you show.`,
   },
+  E_REPORT_ROW_ID: {
+    escape: "report-row-id",
+    does: (what) => `reads id of ${what}`,
+    advice: `Clockify's reports send no id, although the type has one, so it is always undefined. The ID stands in _id: write String(group._id ?? "") for a group of a summary report, where an empty text is the group without a client, project or task. Use detailedRowId(row) from ${client}/reports for a row of a detailed or expense report.`,
+  },
   E_RAW_DAY_HOUR: {
     escape: "raw-day-hour",
     does: (what) => `moves the start of a local day with ${what}`,
@@ -79,6 +84,12 @@ const rawReads = {
     does: (what) => `writes a CSV file itself (${what})`,
     advice: `A spreadsheet runs a text that starts with =, +, - or @ as a formula, and every member of a workspace can write one in Clockify. Return csv(header, rows) from ${sdk}/define, which makes it text.`,
   },
+};
+/** What each type of a report row stands for. None of the 8,000 recorded rows has an `id`. */
+const reportRows = {
+  GroupOneDto: "a group of a summary report",
+  TimeEntryDto: "a detailed report row",
+  ExpenseReportDtoV1: "an expense report row",
 };
 /** The finding for an expression that does one of these. `what` is the part of the code that shows it. */
 function rawRead(code, what) {
@@ -529,23 +540,33 @@ function analyse(ts, directory, catalog, library = false) {
     ts.isIdentifier(node) &&
     node.text === name &&
     !(checker.getSymbolAtLocation(node)?.declarations ?? []).some(own);
-  /** Whether a node is of the type that the client gives a time entry of the detailed report. */
-  const isReportRow = (node) => {
+  /** The type of a report row that the client gives a node, such as `TimeEntryDto`, a time entry of the detailed report. */
+  const reportRow = (node) => {
     const type = checker.getTypeAtLocation(bare(ts, node));
-    return (type.isUnion() ? type.types : [type]).some(
+    return (type.isUnion() ? type.types : [type]).find(
       ({ symbol }) =>
-        symbol?.name === "TimeEntryDto" &&
+        Object.hasOwn(reportRows, symbol?.name ?? "") &&
         symbol.declarations?.some((item) =>
           resolve(item.getSourceFile().fileName).startsWith(sdkRoot),
         ),
-    );
+    )?.symbol.name;
   };
-  /** How a node reads the rounded amount of a detailed report row, if it does: `row.amount` or `const { amount } = row`. */
-  function roundedAmount(node) {
-    const [name, row] = ts.isBindingElement(node)
+  const isReportRow = (node) => reportRow(node) === "TimeEntryDto";
+  /** The field that a node reads and what it reads it from: `row.amount` or `const { amount } = row`. */
+  const fieldRead = (node) =>
+    ts.isBindingElement(node)
       ? [elementName(ts, node), node.parent]
       : [memberName(ts, node), node.expression];
+  /** How a node reads the rounded amount of a detailed report row, if it does. */
+  function roundedAmount(node) {
+    const [name, row] = fieldRead(node);
     return name === "amount" && isReportRow(row) ? name : undefined;
+  }
+  /** The report row whose `id` a node reads, if it does. `row._id ?? row.id` is right. */
+  function rowId(node) {
+    const [name, row] = fieldRead(node);
+    if (name !== "id" || /\b_id\b/.test(node.parent.getText())) return;
+    return reportRows[reportRow(row)];
   }
 
   /** The values that the code assigns to a variable after its declaration. */
@@ -1123,6 +1144,7 @@ function analyse(ts, directory, catalog, library = false) {
       if (!library) {
         note(rawRead("E_RAW_CLOCK", clockRead(node)), node);
         note(rawRead("E_ROUNDED_AMOUNT", roundedAmount(node)), node);
+        note(rawRead("E_REPORT_ROW_ID", rowId(node)), node);
         note(rawRead("E_RAW_DAY_HOUR", dayHour(node)), node);
         note(rawRead("E_RAW_CSV", csvType(node)), node);
       }

@@ -491,14 +491,57 @@ describe("feed links", () => {
     );
   });
 
-  it("refuses submit on a feed", async () => {
-    await expect(
-      defineAddon({
-        ...base,
-        store: "sqlite",
-        links: { hours: linkPage({ feed: true, handler: () => "x", submit: () => undefined }) },
-      }).compile(),
-    ).rejects.toThrow(AddonDefinitionError);
+  it("takes a call of another system with the current key, and no call without it", async () => {
+    const received: unknown[] = [];
+    const addon = defineAddon({
+      ...base,
+      store: "sqlite",
+      links: {
+        deals: linkPage({
+          feed: true,
+          handler: () => json({ ok: true }),
+          submit(ctx) {
+            const { rawBody, headers } = ctx.request;
+            received.push({
+              subject: ctx.subject,
+              body: ctx.body,
+              raw: new TextDecoder().decode(rawBody),
+              signature: headers["x-signature"],
+            });
+            return { text: "Taken." };
+          },
+        }),
+        review: linkPage({ handler: () => "page", submit: () => undefined }),
+      },
+    });
+    const { app, ids, request, credential } = await installed(addon);
+    const links = app.links(ids);
+    const url = new URL(await links.url("deals", { subject: "crm" }));
+    // No Origin and no Sec-Fetch-Site: another server sends neither.
+    const send = (path: string, body: string, headers: Record<string, string> = {}) =>
+      request(path, { method: "POST", body, headers });
+    const taken = await send(url.pathname + url.search, '{"deal": 7}', {
+      "content-type": "application/json",
+      "x-signature": "abc",
+    });
+    expect(taken.status).toBe(200);
+    expect(await taken.json()).toEqual({ text: "Taken." });
+    expect(taken.headers.get("cache-control")).toBe("no-store");
+    const typed = "command=%2Fclock&text=in";
+    const bearer = { authorization: `Bearer ${url.searchParams.get(FEED_KEY_PARAMETER)}` };
+    expect((await send("/links/deals", typed, bearer)).status).toBe(200);
+    expect(received).toEqual([
+      { subject: "crm", body: { deal: 7 }, raw: '{"deal": 7}', signature: "abc" },
+      { subject: "crm", body: typed, raw: typed, signature: undefined },
+    ]);
+    expect((await send("/links/deals", "{}")).status).toBe(401);
+    const page = credential(await links.url("review", { subject: "crm" }));
+    expect((await send(`/links/deals?key=${encodeURIComponent(page)}`, "{}")).status).toBe(401);
+    // The page keeps its own rule: only its own origin sends its form.
+    expect((await send("/links/review", "{}", { [LINK_HEADER]: page })).status).toBe(403);
+    await links.revoke("deals", { subject: "crm" });
+    expect((await send(url.pathname + url.search, "{}")).status).toBe(401);
+    expect(received).toHaveLength(2);
   });
 });
 

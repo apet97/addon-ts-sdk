@@ -58,6 +58,13 @@ export const recordSpecs = {
       },
     },
   },
+  incoming: {
+    links: { deals: { feed: true, submit: true } },
+    components: {
+      crm: { type: "sidebar", accessLevel: "ADMINS", actions: { connect: {} } },
+    },
+    jobs: { project: { uses: ["projects.list", "projects.create"] } },
+  },
   managers: {
     webhooks: {
       timers: {

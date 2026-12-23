@@ -685,6 +685,71 @@ export default handler;
 });
 
 it.concurrent(
+  "incoming-call.md makes one project for a deal that the CRM sends twice",
+  async () => {
+    const directory = await recipe(
+      "incoming",
+      `${imports}
+test("a won deal becomes one project", async (t) => {
+  const twin = await startTwin(t);
+  const connected = await twin.call("/actions/connect", { method: "POST", role: "admin" });
+  const link = String(connected.body.message);
+  const send = (body: object) => twin.open(link, body);
+  const names = () =>
+    twin.clock.state.projects.map(({ name }) => String(name)).filter((name) => name.startsWith("Deal"));
+  const deal = { id: 7, name: "Deal with Acme", stage: "won" };
+  assert.deepEqual(await send({ ...deal, stage: "open" }), { status: 200, body: { ok: true } });
+  assert.equal((await send({ ...deal, name: "" })).status, 400);
+  assert.deepEqual(names(), []);
+  for (let call = 0; call < 2; call++) {
+    assert.deepEqual(await send(deal), { status: 200, body: { ok: true } });
+    assert.equal(await twin.finished("deal-7"), "succeeded");
+  }
+  assert.deepEqual(names(), ["Deal with Acme"]);
+  // As the recipe sends another body. Without the key nobody gets in.
+  const url = new URL(link);
+  const typed = { method: "POST", body: new URLSearchParams({ stage: "won" }).toString() };
+  assert.equal((await twin.anonymous(url.pathname + url.search, typed)).status, 200);
+  assert.equal((await twin.anonymous(url.pathname, typed)).status, 401);
+  assert.equal((await twin.open(link)).status, 200);
+});`,
+      {
+        "components.crm.actions.connect.ts": `import type { ActionHandler } from "../generated/handlers.js";
+
+const handler: ActionHandler<"components.crm.actions.connect"> = async (ctx) => ({
+  message: await ctx.links.url("deals", { subject: "crm" }),
+});
+export default handler;
+`,
+        "links.deals.ts": `import { json } from "@apet97/clockify-addon-sdk/define";
+import type { LinkHandler } from "../generated/handlers.js";
+
+const handler: LinkHandler<"links.deals"> = () => json({ ok: true });
+export default handler;
+`,
+        "jobs.project.ts": `import { listAll, writeOnce } from "@apet97/clockify-addon-sdk/define";
+import type { JobHandler } from "../generated/handlers.js";
+
+const handler: JobHandler<"jobs.project"> = async (ctx) => {
+  const { name } = ctx.data as { name: string };
+  const find = async () =>
+    (await listAll(ctx.clockify.projects.list)).find((project) => project.name === name);
+  if (await find()) return { made: false };
+  await ctx.fence();
+  const written = await writeOnce(() => ctx.clockify.projects.create({ name }), { readBack: find });
+  if (written.status !== "applied") throw new Error("The project was not created: " + written.status);
+  return { made: true };
+};
+export default handler;
+`,
+      },
+    );
+    await passes(directory);
+  },
+  timeoutMs,
+);
+
+it.concurrent(
   "slack-message.md reads what Slack answers, and sends a message again that Slack did not take",
   async () => {
     const field = (set: string) =>

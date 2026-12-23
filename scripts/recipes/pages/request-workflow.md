@@ -10,19 +10,33 @@ Run `create-clockify-addon <dir> --workflow start --request "<text>"` (or `--req
 
 Read `spec.md`. Map each sentence of the request to the spec:
 
-| Question                                      | Spec field                                                                                                                                                                                          |
-| --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Who sees the result?                          | A component and its `accessLevel`                                                                                                                                                                   |
-| Which Clockify changes feed it?               | Webhook `events`: every event that reports the change. `propose` names the missing ones. Leave `mode` out, and let the handler read the record again.                                               |
-| Does it need many time entries often?         | `projections` keeps a copy of them: `projection.md`                                                                                                                                                 |
-| What else does it store?                      | `migrations`. Give each table a `workspace_id` column, so that uninstall removes the rows. Select the rows of each query by it: one database holds the rows of every workspace (`E_ROWS_UNSCOPED`). |
-| What does an admin set?                       | `settings`                                                                                                                                                                                          |
-| What runs in the background?                  | `jobs`                                                                                                                                                                                              |
-| What must it do in Clockify at installation?  | A job, named in `start` of `lifecycle.installed`                                                                                                                                                    |
-| Where does it run?                            | `runtime` and `store`: `worker` with `d1` for Cloudflare, `node` with `sqlite` or `postgres` for a server                                                                                           |
-| Does it use a mail service, chat or calendar? | `outside`, with what the add-on sends or reads there                                                                                                                                                |
+| Question                                                       | Spec field                                                                                                                                                                                          |
+| -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Who sees the result?                                           | A component and its `accessLevel`                                                                                                                                                                   |
+| Which Clockify changes feed it?                                | Webhook `events`: every event that reports the change. `propose` names the missing ones. Leave `mode` out, and let the handler read the record again.                                               |
+| Does it need many time entries often?                          | `projections` keeps a copy of them: `projection.md`                                                                                                                                                 |
+| What else does it store?                                       | `migrations`. Give each table a `workspace_id` column, so that uninstall removes the rows. Select the rows of each query by it: one database holds the rows of every workspace (`E_ROWS_UNSCOPED`). |
+| What does an admin set?                                        | `settings`                                                                                                                                                                                          |
+| What runs in the background?                                   | `jobs`                                                                                                                                                                                              |
+| What must it do in Clockify at installation?                   | A job, named in `start` of `lifecycle.installed`                                                                                                                                                    |
+| Where does it run?                                             | `runtime` and `store`: `worker` with `d1` for Cloudflare, `node` with `sqlite` or `postgres` for a server                                                                                           |
+| Does it use a mail service, chat or calendar?                  | `outside`, with what the add-on sends or reads there                                                                                                                                                |
+| Must another system call it, such as a CRM or a Slack command? | `links` with `feed` and `submit`: `incoming-call.md`                                                                                                                                                |
 
 In the `uses` list of each handler, put exactly the Clockify operations that it calls, by their names in `@apet97/clockify115-sdk/operations`. Each of them becomes a scope, so build the smallest add-on that meets the request. Set `description`, and `key` when you know the Developer Portal key.
+
+### What no add-on can do
+
+`propose` cannot see that a part of the request is impossible: it checks only what the spec says. When the request needs one of these, say so and agree on the offer before you write the spec.
+
+| The request needs                                      | Why not                                                         | Offer                                                                                                     |
+| ------------------------------------------------------ | --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| To lock a month or to change another workspace setting | No operation writes the settings                                | Remind an admin to do it                                                                                  |
+| Who changed or deleted a record                        | The audit log refuses add-ons                                   | Keep each version of the record from the webhooks, without a name                                         |
+| Where a person was                                     | A time entry of the API has no location                         | None                                                                                                      |
+| A sign-in at Google, Microsoft or Xero (OAuth)         | No route of the kit takes the person back from the sign-in page | A token that an admin pastes (`outside-service.md`), or the calendar address of the service               |
+| A photo, a PDF or an Excel file from a person          | `file()` reads text                                             | A CSV file. A person attaches the receipt in Clockify                                                     |
+| A new custom field, webhook or workspace               | Clockify refuses the operation to add-ons                       | An admin makes the custom field, and `customFields.listForWorkspace` finds it. Webhooks stand in the spec |
 
 ## 2. Write the invariants
 

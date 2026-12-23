@@ -92,6 +92,23 @@ export function pageChecks({ ts, checker, directory, values }) {
     return Boolean(declaration) && asks(call.getSourceFile());
   }
 
+  /** Where an answer holds its rows, such as `expenses?.expenses`: in the list beside the number of all rows. */
+  function rowsIn(type, node, deep = true) {
+    const fields = checker.getPropertiesOfType(type).map((field) => ({
+      name: field.name,
+      type: checker.getNonNullableType(
+        checker.getTypeOfSymbolAtLocation(field, node),
+      ),
+    }));
+    if (fields.some(({ name }) => name === "count" || name === "total"))
+      return fields.find((field) => checker.isArrayLikeType(field.type))?.name;
+    for (const field of deep ? fields : []) {
+      if (checker.isArrayLikeType(field.type)) continue;
+      const rows = rowsIn(field.type, node, false);
+      if (rows) return `${field.name}?.${rows}`;
+    }
+  }
+
   /** A list of which the code reads one page. */
   function firstPage(operation, access) {
     behavior ??= peer(client + "/behavior", directory).behavior;
@@ -105,12 +122,15 @@ export function pageChecks({ ts, checker, directory, values }) {
     if (sent(request, sizeParam) === 1) return;
     for (const narrow of ["strict-name-search", "in-progress"])
       if (held(request, narrow) === true) return;
-    // listAll takes a list whose answer is the rows. That of the expenses holds them inside an object.
     const answer = checker.getAwaitedType(checker.getTypeAtLocation(call));
+    // listAll takes a list whose answer is the rows. That of the expenses holds them inside an object.
+    const rows = answer && pageParam === "page" && rowsIn(answer, call);
     const every =
       sizeParam === "page-size" && answer && checker.isArrayLikeType(answer)
         ? `Read the whole list with await listAll(ctx.clockify.${operation}, { … }) from "${sdk}/define".`
-        : `Ask for ${pageParam} 2, 3 and so on, until a page has fewer rows than ${sizeParam}.`;
+        : rows
+          ? `Read the whole list with await listAll(({ page, "page-size": size }: PaginatedRequest) => mapPage(ctx.clockify.${operation}({ …, page, ${JSON.stringify(sizeParam)}: size }), (answer) => answer.${rows} ?? [])). listAll comes from "${sdk}/define", mapPage and PaginatedRequest from "${client}/iter".`
+          : `Ask for ${pageParam} 2, 3 and so on, until a page has fewer rows than ${sizeParam}.`;
     // Recorded for both reports with pages: each page has the totals of the whole report.
     const totals = answer?.getProperty("totals")
       ? " Its totals cover all pages: for them alone, ask for one row."

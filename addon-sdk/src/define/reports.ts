@@ -311,9 +311,20 @@ function cell(value: Cell): string {
   return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
 }
 
+/** The `content-disposition` of a download. A header holds only ASCII, so another name goes in `filename*` (RFC 6266). */
+function attachment(filename: string): string {
+  const plain = filename.replace(/["\\\p{Cc}\p{Cs}]/gu, "_");
+  const ascii = plain.replace(/[^\x20-\x7e]/g, "_");
+  const encoded = encodeURIComponent(plain).replace(
+    /['()*]/g,
+    (sign) => "%" + sign.charCodeAt(0).toString(16).toUpperCase(),
+  );
+  return `attachment; filename="${ascii}"${ascii === plain ? "" : `; filename*=UTF-8''${encoded}`}`;
+}
+
 /**
  * A CSV file response (RFC 4180, `\n` line ends, UTF-8): the header row, then one line per row. With
- * `filename`, browsers download it under that name.
+ * `filename`, browsers download it under that name, and the page script saves it when an action returns it.
  *
  * A spreadsheet runs a text that starts with `=`, `+`, `-`, `@`, a tab or a carriage return as a formula, and people
  * write such texts in Clockify. The file has an apostrophe before it. Pass a number as a number: it stays as it is.
@@ -331,7 +342,7 @@ export function csv(
       "content-type": "text/csv; charset=utf-8",
       "cache-control": "no-store",
       ...(filename !== undefined && {
-        "content-disposition": `attachment; filename="${filename.replace(/["\\\r\n]/g, "_")}"`,
+        "content-disposition": attachment(filename),
       }),
     },
     body: lines.join("\n") + "\n",
