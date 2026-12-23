@@ -19,7 +19,7 @@ const names = (list: readonly TestSpecification[]) =>
 const job = (index?: number, count?: number) =>
   new ByTime({
     config: { root: "", ...(count && { shard: { index, count } }) },
-    cache: { getFileTestResults: () => undefined, getFileStats: () => undefined },
+    cache: { getTestSpecificationResult: () => undefined },
   } as unknown as Vitest);
 
 describe("the parts of the creator tests", () => {
