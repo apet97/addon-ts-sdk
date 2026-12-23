@@ -21,6 +21,9 @@ const handler: LinkHandler<"links.review"> = async (ctx) => {
     day: "numeric",
   });
   const total = entries.reduce((sum, { seconds }) => sum + seconds, 0);
+  const rounded = entries.some(({ seconds }) => seconds % 60)
+    ? ". Each line is rounded on its own, so the lines can add up to a little more or less than the total."
+    : "";
   return html`<p>
       ${review.approver}, check the time that ${review.ownerName} tracked for
       ${review.clientName} in ${period(review)}. Then approve or reject it. The
@@ -46,13 +49,7 @@ const handler: LinkHandler<"links.review"> = async (ctx) => {
       order: (a, b) => a.start - b.start,
       empty: "No time was tracked for this client in this period.",
     })}
-    <p>
-      Total:
-      ${hours(total)}${
-        entries.some(({ seconds }) => seconds % 60) &&
-        ". Each line is rounded on its own, so the lines can add up to a little more or less than the total."
-      }
-    </p>
+    <p>Total: ${hours(total)}${rounded}</p>
     ${form({
       id: "decision",
       action: ctx.request.path,

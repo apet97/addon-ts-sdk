@@ -288,9 +288,9 @@
     "to": "        origin,\n        written: \"\",\n        changedAt"
   },
   {
-    "bug": "no word about a change of the task",
+    "bug": "a plan that does not name a task of a rule",
     "file": "src/handlers/components.calendar.ts",
-    "from": "...(entry.taskId\n",
-    "to": "...(!entry.start\n"
+    "from": "tasks.get(entry.taskId) ??",
+    "to": "tasks.get(entry.start) ??"
   }
 ]
