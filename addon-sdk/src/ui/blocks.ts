@@ -335,7 +335,7 @@ function control(form: string, field: FormField, value: unknown, error: string |
       const chosen: unknown[] = [value].flat();
       const shown = (option: string) =>
         escape(
-          field.labels && Object.hasOwn(field.labels, option) ? field.labels[option]! : option,
+          (field.labels && Object.hasOwn(field.labels, option) && field.labels[option]) || option,
         );
       const long = field.allowedValues.length > MAX_RADIOS;
       if (long && type === "radio") {

@@ -13,7 +13,7 @@ const MAX_HOURS = 10_000;
 const CURRENCY = /^[A-Z]{3}$/;
 
 function checked(values: RetainerValues) {
-  const { hours, period, days, startDay, timeZone, amount, currency } = values;
+  const { hours, period, days, timeZone, amount, currency } = values;
   const errors: Partial<Record<keyof RetainerValues, string>> = {};
   if (!(hours > 0 && hours <= MAX_HOURS))
     errors.hours = `Enter hours from more than 0 to ${MAX_HOURS}.`;
@@ -22,15 +22,11 @@ function checked(values: RetainerValues) {
     (!Number.isInteger(days) || days < 1 || days > MAX_PERIOD_DAYS)
   )
     errors.days = `Enter a period from 1 to ${MAX_PERIOD_DAYS} days.`;
-  for (const [field, day, zone, message] of [
-    ["startDay", startDay, "UTC", "Enter the start day as YYYY-MM-DD."],
-    ["timeZone", "2000-01-01", timeZone, "Choose a valid time zone."],
-  ] as const)
-    try {
-      startOfDayIn(day, zone);
-    } catch {
-      errors[field] = message;
-    }
+  try {
+    startOfDayIn("2000-01-01", timeZone);
+  } catch {
+    errors.timeZone = "Choose a valid time zone.";
+  }
   let minor: number | null = null;
   if (currency && !CURRENCY.test(currency))
     errors.currency = "Enter a three-letter currency code.";

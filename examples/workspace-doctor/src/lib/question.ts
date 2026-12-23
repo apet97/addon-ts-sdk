@@ -1,5 +1,5 @@
 import { dropdown, text } from "@apet97/clockify-addon-sdk/define";
-import { parseForm } from "@apet97/clockify-addon-sdk/ui/blocks";
+import { date, parseForm } from "@apet97/clockify-addon-sdk/ui/blocks";
 import type { Symptom } from "./model.js";
 import { MAX_DAYS } from "./model.js";
 import type { Question } from "./read.js";
@@ -28,17 +28,15 @@ export const questionFields = [
     value: "",
     placeholder: "Leave empty for yourself",
   }),
-  text({
+  date({
     id: "from",
     name: "First day",
-    value: "",
-    placeholder: "YYYY-MM-DD, default a week ago",
+    description: "Leave it empty for the seven days up to the last day.",
   }),
-  text({
+  date({
     id: "to",
     name: "Last day",
-    value: "",
-    placeholder: `YYYY-MM-DD, default today, at most ${MAX_DAYS} days`,
+    description: `Leave it empty for today. The doctor reads at most ${MAX_DAYS} days.`,
   }),
 ];
 
@@ -51,10 +49,10 @@ export function parseQuestion(
   const symptom =
     (SYMPTOMS as Readonly<Partial<Record<string, Symptom>>>)[values.symptom] ??
     "any";
-  const to = values.to.trim() || new Date(now).toISOString().slice(0, 10);
+  const to = values.to || new Date(now).toISOString().slice(0, 10);
   const last = Date.parse(`${to}T00:00:00Z`);
   const from =
-    values.from.trim() ||
+    values.from ||
     (Number.isFinite(last)
       ? new Date(last - (DEFAULT_DAYS - 1) * DAY_MS).toISOString().slice(0, 10)
       : to);

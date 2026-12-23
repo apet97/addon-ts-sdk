@@ -93,7 +93,7 @@ function scenario(r: Random, seed: number) {
 
 function definition(query: DataQuery) {
   return {
-    metrics: query.metrics.join(", "),
+    metrics: query.metrics,
     by: query.by.join(",") || "none",
     range: "fixed",
     from: query.period.from,

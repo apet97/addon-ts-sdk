@@ -1,10 +1,10 @@
 import { viewerCalendar } from "@apet97/clockify-addon-sdk/define";
-import { form, table } from "@apet97/clockify-addon-sdk/ui/blocks";
+import { form, hidden, table } from "@apet97/clockify-addon-sdk/ui/blocks";
 import { defineComponent } from "@apet97/clockify-addon-sdk/ui/component";
 import { dayIn } from "@apet97/clockify115-sdk/dates";
 import type { ComponentHandler } from "../generated/handlers.js";
 import { page } from "../generated/pages.js";
-import { retainerFields, targetFields } from "../lib/forms.js";
+import { retainerFields } from "../lib/forms.js";
 import { database, retainerColumns, retainers } from "../lib/retainers.js";
 
 const handler: ComponentHandler<"settings"> = async (ctx) => {
@@ -16,7 +16,22 @@ const handler: ComponentHandler<"settings"> = async (ctx) => {
       "Webhooks keep each total current. Reconcile compares the entries with Clockify every hour; run it now to correct them at once.",
       table({
         caption: "Retainers",
-        columns: retainerColumns,
+        columns: [
+          ...retainerColumns,
+          {
+            label: "Remove",
+            value: ({ target: { kind, id } }) =>
+              form({
+                id: `remove-${kind}-${id}`,
+                action: "/actions/remove",
+                fields: [
+                  hidden({ id: "target", value: kind }),
+                  hidden({ id: "id", value: id }),
+                ],
+                submit: "Remove",
+              }),
+          },
+        ],
         rows,
         key: ({ target }) => `${target.kind}:${target.id}`,
         order: (a, b) => a.target.name.localeCompare(b.target.name),
@@ -31,13 +46,6 @@ const handler: ComponentHandler<"settings"> = async (ctx) => {
           startDay: dayIn(ctx.now(), timeZone),
           timeZone,
         },
-      }),
-      form({
-        id: "remove",
-        action: "/actions/remove",
-        fields: targetFields,
-        submit: "Remove retainer",
-        values: {},
       }),
     ],
   })(ctx);

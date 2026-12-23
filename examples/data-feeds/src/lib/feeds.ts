@@ -65,7 +65,7 @@ function addDays(day: string, days: number) {
 
 export interface FeedInput {
   readonly name: string;
-  readonly metrics: string;
+  readonly metrics: readonly string[];
   readonly by: string;
   readonly range: string;
   readonly days: number;
@@ -86,7 +86,7 @@ export function parseDefinition(
   const name = input.name.trim();
   if (!name || name.length > 100)
     errors.name = "Enter a name of 1 to 100 characters.";
-  const metrics = list(input.metrics);
+  const { metrics } = input;
   if (
     !metrics.length ||
     new Set(metrics).size !== metrics.length ||
@@ -109,9 +109,9 @@ export function parseDefinition(
       errors.days = `Enter from 1 to ${MAX_DAYS} days.`;
     else range = { kind: "last", days: input.days };
   } else if (input.range === "fixed") {
-    const [from, through] = [input.from.trim(), input.through.trim()];
+    const { from, through } = input;
     if (!validDay(from, "UTC") || !validDay(through, "UTC"))
-      errors.from = "Enter both days as YYYY-MM-DD.";
+      errors.from = "Choose both days.";
     else if (
       through < from ||
       Date.parse(through) - Date.parse(from) >= MAX_DAYS * DAY_MS

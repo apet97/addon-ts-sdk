@@ -5,7 +5,12 @@ import type { ComponentHandler } from "../generated/handlers.js";
 import { page } from "../generated/pages.js";
 import { choices } from "../lib/choices.js";
 import { feeds, type FeedDefinition } from "../lib/feeds.js";
-import { definitionFields, feedFields } from "../lib/forms.js";
+import {
+  definitionFields,
+  feedChoice,
+  groupLabel,
+  METRIC_LABELS,
+} from "../lib/forms.js";
 
 const range = ({ range }: FeedDefinition) =>
   range.kind === "last"
@@ -16,6 +21,7 @@ const handler: ComponentHandler<"components.feeds"> = async (ctx) => {
   const { timeZone } = await viewerCalendar(ctx.clockify, ctx.claims);
   const records = await choices(ctx.clockify);
   const names = records.users;
+  const saved = await feeds(ctx.storage);
   return defineComponent({
     ...page("components.feeds"),
     body: [
@@ -23,10 +29,17 @@ const handler: ComponentHandler<"components.feeds"> = async (ctx) => {
       table({
         caption: "Feeds",
         columns: [
-          { label: "ID", value: (feed: FeedDefinition) => feed.id },
-          { label: "Name", value: (feed) => feed.name },
-          { label: "Metrics", value: (feed) => feed.metrics.join(", ") },
-          { label: "Group by", value: (feed) => feed.by.join(", ") || "none" },
+          {
+            label: "Name",
+            value: (feed: FeedDefinition) => feed.name,
+            rowHeader: true,
+          },
+          {
+            label: "Columns",
+            value: (feed) =>
+              feed.metrics.map((name) => METRIC_LABELS[name]).join(", "),
+          },
+          { label: "Group by", value: (feed) => groupLabel(feed.by) },
           { label: "Period", value: range },
           { label: "Time zone", value: (feed) => feed.timeZone },
           {
@@ -34,8 +47,9 @@ const handler: ComponentHandler<"components.feeds"> = async (ctx) => {
             value: ({ owner }) =>
               names.get(owner) ?? "Someone who left the workspace",
           },
+          { label: "ID", value: (feed) => feed.id },
         ],
-        rows: await feeds(ctx.storage),
+        rows: saved,
         key: (feed) => feed.id,
         order: (a, b) => a.name.localeCompare(b.name),
         empty: "No feeds yet. Define one below.",
@@ -49,20 +63,24 @@ const handler: ComponentHandler<"components.feeds"> = async (ctx) => {
           timeZone,
         },
       }),
-      form({
-        id: "rotate",
-        action: "/actions/rotate",
-        fields: feedFields,
-        submit: "Issue a new URL",
-        values: {},
-      }),
-      form({
-        id: "revoke",
-        action: "/actions/revoke",
-        fields: feedFields,
-        submit: "Revoke feed",
-        values: {},
-      }),
+      ...(saved.length
+        ? [
+            form({
+              id: "rotate",
+              action: "/actions/rotate",
+              fields: [feedChoice(saved)],
+              submit: "Issue a new URL",
+              values: {},
+            }),
+            form({
+              id: "revoke",
+              action: "/actions/revoke",
+              fields: [feedChoice(saved)],
+              submit: "Revoke feed",
+              values: {},
+            }),
+          ]
+        : []),
     ],
   })(ctx);
 };

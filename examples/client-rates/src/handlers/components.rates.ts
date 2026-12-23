@@ -296,7 +296,7 @@ const handler: ComponentHandler<"components.rates"> = async (ctx) => {
         total: sqlInt(counted?.n, "n"),
         part: logPart,
         key: (row) => sqlText(row.change_id, "change_id"),
-        empty: "Nothing yet.",
+        empty: "The add-on changed nothing in Clockify yet.",
         columns: [
           {
             label: "When",

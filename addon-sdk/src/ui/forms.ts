@@ -110,7 +110,7 @@ export function file<const Id extends string>(
 /** What a form adds to a dropdown. Clockify settings do not have it. */
 interface Labels {
   /** The text to show for each allowed value, such as a client's name for its ID. A value without one shows itself. */
-  readonly labels?: Readonly<Record<string, string>>;
+  readonly labels?: Readonly<Record<string, string | undefined>>;
 }
 
 /**

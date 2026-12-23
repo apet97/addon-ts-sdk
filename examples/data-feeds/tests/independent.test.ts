@@ -102,7 +102,7 @@ test("a feed gives each person's time, earnings, cost and profit per project, an
   const definition = {
     ...NOVEMBER,
     timeZone: BELGRADE,
-    metrics: "duration,earned,cost,profit",
+    metrics: ["duration", "earned", "cost", "profit"],
     by: "project,user",
   };
   const { url } = await l.create(definition);
@@ -135,7 +135,7 @@ test("a feed gives each person's time, earnings, cost and profit per project, an
 
   const one = await l.create({
     ...definition,
-    metrics: "entries,billableDuration,cost",
+    metrics: ["entries", "billableDuration", "cost"],
     by: "none",
     users: OTHER,
   });
@@ -152,7 +152,7 @@ test("a total is Clockify's total, rounded once, not the sum of rounded rows", a
     [OWNER, APOLLO, "2026-11-02T09:00", "2026-11-02T09:01", 3330],
     [OTHER, BOREALIS, "2026-11-02T10:00", "2026-11-02T10:01", 3330],
   ]);
-  const { url } = await l.create({ ...NOVEMBER, metrics: "earned" });
+  const { url } = await l.create({ ...NOVEMBER, metrics: ["earned"] });
   assert.deepEqual(await csv(l, url), [
     `row,${APOLLO},Apollo,earned,money,USD,56,known,`,
     `row,${BOREALIS},Borealis,earned,money,USD,56,known,`,
@@ -193,7 +193,10 @@ test("an entry counts with its whole time in the period in which it starts, also
     [OTHER, BOREALIS, "2026-11-30T23:00", "2026-12-01T02:00", 6000],
   ]);
   const month = async (from: string, through: string) =>
-    csv(l, (await l.create({ from, through, metrics: "duration,earned" })).url);
+    csv(
+      l,
+      (await l.create({ from, through, metrics: ["duration", "earned"] })).url,
+    );
   assert.deepEqual(await month("2026-10-01", "2026-10-31"), [
     `row,${APOLLO},Apollo,duration,seconds,,7200,known,`,
     `row,${APOLLO},Apollo,earned,money,USD,12000,known,`,
@@ -211,7 +214,7 @@ test("an entry counts with its whole time in the period in which it starts, also
 test("a metric that Clockify reports only for the whole feed is unknown in each row, and the JSON says where to find it", async (t) => {
   const l = await start(t, WORK);
   const metrics = ["entries", "billableDuration", "duration"];
-  const { url } = await l.create({ ...NOVEMBER, metrics: metrics.join() });
+  const { url } = await l.create({ ...NOVEMBER, metrics });
   const feed = (await (await l.pull(url, "json")).json()) as {
     lines: Line[];
     metrics: Record<string, { summary: { groupInstead: string | null } }>;
@@ -314,9 +317,9 @@ test("money in two currencies stays in two lines, and the columns do not change 
   const one = await l.create({
     from: "2026-11-01",
     through: "2026-11-07",
-    metrics: "earned",
+    metrics: ["earned"],
   });
-  const two = await l.create({ ...NOVEMBER, metrics: "earned" });
+  const two = await l.create({ ...NOVEMBER, metrics: ["earned"] });
   const columns =
     "level,project,project_name,metric,unit,currency,value,status,reasons";
   assert.equal(await header(one.url), columns);
@@ -332,7 +335,10 @@ test("money in two currencies stays in two lines, and the columns do not change 
 
 test("an amount that Clockify hides, leaves out or gives without a currency is unknown with its reason, never 0", async (t) => {
   const l = await start(t, WORK);
-  const { url } = await l.create({ ...NOVEMBER, metrics: "duration,earned" });
+  const { url } = await l.create({
+    ...NOVEMBER,
+    metrics: ["duration", "earned"],
+  });
   const unknown = async (reason: string) => {
     assert.deepEqual(await csv(l, url), [
       `row,${APOLLO},Apollo,duration,seconds,,9900,known,`,
@@ -428,7 +434,7 @@ test("a member who is not an admin can not see, define, rotate or revoke a feed"
   assert.doesNotMatch(await page.text(), /Payroll/);
   const definition = {
     name: "Mine",
-    metrics: "earned",
+    metrics: ["earned"],
     by: "none",
     range: "last",
     days: 7,
@@ -503,7 +509,7 @@ test("a rotated, revoked or uninstalled URL answers 401 for good, and the other 
 
 test("when Clockify fails or limits a report the pull is an error without numbers, and the next one is right", async (t) => {
   const l = await start(t, WORK);
-  const { url } = await l.create({ ...NOVEMBER, metrics: "earned,cost" });
+  const { url } = await l.create({ ...NOVEMBER, metrics: ["earned", "cost"] });
   // Earnings arrive, the cost report does not: half an answer must not look like a whole one.
   const answers = [
     () => new Response("Bad gateway", { status: 502 }),

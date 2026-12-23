@@ -112,7 +112,7 @@ test("a date that does not exist is a form error at its own field", async () => 
   const run = await lab(scenario(new Set()));
   try {
     for (const [from, to, field] of [
-      ["2026-13-01", "2026-13-02", "from"],
+      ["2026-13-01", "2026-03-02", "from"],
       ["2026-02-30", "2026-03-02", "from"],
       ["2026-03-01", "2026-00-10", "to"],
       ["2026-03-01", "2026-03-32", "to"],

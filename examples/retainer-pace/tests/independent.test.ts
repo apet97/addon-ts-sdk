@@ -552,7 +552,7 @@ test("every hour the reconciliation adds missed entries, corrects changed ones a
   assert.equal(Used, "6.5 h of 10.0 h"); // 2.5 + 4
   assert.match(
     Reconciled ?? "",
-    /^2026-11-18T13:00:01\.\d+Z: 3 corrected in the workspace$/,
+    /^2026-11-18 13:00 UTC: 3 corrected in the workspace$/,
   );
 });
 

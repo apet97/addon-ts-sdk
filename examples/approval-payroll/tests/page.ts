@@ -79,7 +79,7 @@ export async function checkPage(world: Lab) {
   assert.match(
     html,
     new RegExp(
-      `name="period" type="text" value="${new Date(monday).toISOString().slice(0, 10)}"`,
+      `name="period" type="date" value="${new Date(monday).toISOString().slice(0, 10)}"`,
     ),
   );
   // Who did what, newest first, one line per history item.

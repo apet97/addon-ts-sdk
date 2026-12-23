@@ -15,7 +15,7 @@ import { CREATE_DEFAULTS, entries, lab, lines, OTHER, random } from "./lab.js";
 
 const input = {
   name: "Hours",
-  metrics: "duration, earned",
+  metrics: ["duration", "earned"],
   by: "project,user",
   range: "last",
   days: 7,
@@ -37,7 +37,7 @@ test("a definition is checked field by field", () => {
     () =>
       parseDefinition({
         ...input,
-        metrics: "hours, earned, earned",
+        metrics: ["hours", "earned", "earned"],
         by: "tag",
         range: "fixed",
         from: "2026-12-10",
@@ -136,7 +136,7 @@ test("a money feed whose amounts Clockify refuses still names its rows", async (
   try {
     const { url } = await l.create({
       // A feed with cost alone has no other report to fall back to.
-      metrics: "cost",
+      metrics: ["cost"],
       from: "2026-11-01",
       through: "2026-11-03",
     });
@@ -167,7 +167,7 @@ async function checkPageAndActions(target: CompiledAddon) {
     const created = await l.action("/actions/create", {
       ...CREATE_DEFAULTS,
       name: "Billing feed",
-      metrics: "duration, earned",
+      metrics: ["duration", "earned"],
       by: "project,user",
       from: "2026-11-01",
       through: "2026-11-03",
@@ -194,14 +194,19 @@ async function checkPageAndActions(target: CompiledAddon) {
       ),
     ].map(([, text]) => text);
     assert.deepEqual(cells, [
-      feed,
       "Billing feed",
-      "duration, earned",
-      "project, user",
+      "Time, Billable amount",
+      "project and person",
       "2026-11-01 to 2026-11-03",
       "Europe/Belgrade",
       "Mock User",
+      feed,
     ]);
+    // A person chooses the feed by its name.
+    assert.match(
+      html,
+      new RegExp(`value="${feed}"[^>]*><label[^>]*>Billing feed<`),
+    );
     // Another admin reads who defined it, not their own name.
     const theirs = async () =>
       (
@@ -222,7 +227,7 @@ async function checkPageAndActions(target: CompiledAddon) {
     users.push(maker);
     assert.match(
       html,
-      /entries and billableDuration have a number only in the total lines/,
+      /Number of entries and Billable time have a number only in the total lines/,
       "the metrics without a number per group",
     );
     // The create form suggests the viewer's own time zone.

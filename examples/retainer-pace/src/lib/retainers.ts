@@ -10,6 +10,7 @@ import {
 import { minorToMajor, minorUnits } from "@apet97/clockify115-sdk/domain";
 import type { Column } from "@apet97/clockify-addon-sdk/ui/blocks";
 import { projections } from "../generated/projections.js";
+import { PERIOD_LABELS, ROLLOVER_LABELS } from "./forms.js";
 import {
   counted,
   pace,
@@ -301,7 +302,7 @@ export function summaryColumns(detailed: boolean): Column<Summary>[] {
       label: "Reconciled",
       value: ({ retainer: { reconciliation } }) =>
         reconciliation.kind === "done"
-          ? `${new Date(reconciliation.at).toISOString()}: ${reconciliation.corrected} corrected in the workspace`
+          ? `${new Date(reconciliation.at).toISOString().slice(0, 16).replace("T", " ")} UTC: ${reconciliation.corrected} corrected in the workspace`
           : "Not yet",
     },
   ];
@@ -318,10 +319,12 @@ export const retainerColumns: readonly Column<Saved>[] = [
   {
     label: "Period",
     value: ({ period }) =>
-      period.kind === "days" ? `${period.days} days` : period.kind,
+      period.kind === "days"
+        ? `${period.days} days`
+        : PERIOD_LABELS[period.kind],
   },
   { label: "Start day", value: ({ startDay }) => startDay },
   { label: "Time zone", value: ({ timeZone }) => timeZone },
-  { label: "Unused hours", value: ({ rollover }) => rollover },
+  { label: "Unused hours", value: ({ rollover }) => ROLLOVER_LABELS[rollover] },
   { label: "Amount", value: ({ amount }) => (amount ? money(amount) : "") },
 ];
