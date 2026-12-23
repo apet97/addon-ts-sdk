@@ -928,6 +928,10 @@ export interface ClockifyTokenCodec {
 export declare function createClockifyAesGcmTokenCodec(key: ClockifyAesGcmKey, { keyId }?: {
     readonly keyId?: string;
 }): ClockifyTokenCodec;
+/**
+ * A codec that writes with the new key and reads with either one. A `/define` add-on that starts with it saves each
+ * stored token and secret with the new key, and tells `onError` when the old key can go.
+ */
 export declare function createRotatingClockifyTokenCodec(newCodec: ClockifyTokenCodec, oldCodec: ClockifyTokenCodec): ClockifyTokenCodec & {
     migrate(encoded: string, context?: string): Promise<string>;
 };
@@ -4946,6 +4950,10 @@ export interface ClockifyTokenCodec {
 export declare function createClockifyAesGcmTokenCodec(key: ClockifyAesGcmKey, { keyId }?: {
     readonly keyId?: string;
 }): ClockifyTokenCodec;
+/**
+ * A codec that writes with the new key and reads with either one. A `/define` add-on that starts with it saves each
+ * stored token and secret with the new key, and tells `onError` when the old key can go.
+ */
 export declare function createRotatingClockifyTokenCodec(newCodec: ClockifyTokenCodec, oldCodec: ClockifyTokenCodec): ClockifyTokenCodec & {
     migrate(encoded: string, context?: string): Promise<string>;
 };
@@ -12276,6 +12284,7 @@ export interface AddonSecrets {
     /** Delete a secret. Returns whether there was one. */
     delete(name: string): Promise<boolean>;
 }
+export declare const secretContext: (workspaceId: string, addonId: string, name: string) => string;
 /** Secrets kept in `storage`. The name and the installation are authenticated, so a value read in another place fails. */
 export declare function addonSecrets(storage: WorkspaceData, workspaceId: string, addonId: string, codec: ClockifyTokenCodec | undefined, durable: boolean): AddonSecrets;
 ```
@@ -13761,6 +13770,8 @@ export declare function variableProblems(outside: OutsideDeclarations | undefine
 export interface OutsideTarget {
     /** The whole address. It can hold a token, so do not store or log it. */
     readonly address: string;
+    /** Whether a person types the address in the add-on. Otherwise only the owner of the add-on can correct it. */
+    readonly typed: boolean;
     /** Why the add-on does not call a typed address, as far as its text tells. `call` throws it too. */
     readonly refused: OutsideAddressError | undefined;
     /**
@@ -15140,6 +15151,7 @@ export {};
 ### runtime/shared.d.ts
 
 ```ts
+import { type ClockifyTokenCodec } from "../clockify/clockify-installation-store.js";
 import type { CompiledAddon, RuntimeEnv, Store } from "../define/index.js";
 export interface RuntimeOptions extends RuntimeEnv {
     readonly publicBaseUrl?: string;
@@ -15154,5 +15166,10 @@ export declare function configuration(addon: CompiledAddon, options: RuntimeOpti
     parentOrigin: string;
     developer: boolean;
 };
+/**
+ * The codec of the add-on. With `ADDON_KEY_NEW`, 32 random bytes in base64, it reads with either key and writes with
+ * the new one, and the start saves everything that is stored with the new key.
+ */
+export declare function configuredCodec(codec: ClockifyTokenCodec | undefined, env: Bindings): ClockifyTokenCodec | undefined;
 export declare function configuredStore(addon: CompiledAddon, options: RuntimeOptions, runtime: "node" | "worker"): Store | undefined;
 ```
