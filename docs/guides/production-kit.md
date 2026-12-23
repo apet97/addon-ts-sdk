@@ -66,6 +66,7 @@ migration is reported to `onError` and retried at the next startup or install.
 
 Saved settings need no migration: when an update does not take a saved value, handlers read the default of that setting,
 `onError` hears of it once for each workspace and setting, and the saved value stays for an update that takes it.
+A setting with a new ID is another setting: keep the ID and change its name.
 
 ## Request budget and 429 recovery
 
