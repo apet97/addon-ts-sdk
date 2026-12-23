@@ -770,6 +770,39 @@ describe.each(stores)("%s: deliveries about one record", (store) => {
     expect(await send("TIME_ENTRY_DELETED")).toBe(204);
   });
 
+  it.each([409, 429])(
+    "keeps a failure listed until a handler accepts it, when the handler answers %i",
+    async (refusal) => {
+      let answer = 500;
+      const { apps, ids, send } = await open(store, () =>
+        defineAddon({
+          ...base,
+          webhooks: {
+            entries: webhook({
+              events: ["TIME_ENTRY_DELETED"],
+              handler: () => httpResponse({ status: answer }),
+            }),
+          },
+        }),
+      );
+      const [app] = apps;
+      expect(await send("TIME_ENTRY_DELETED")).toBe(500);
+      answer = refusal;
+      // Clockify sends it again, and the handler still does not take it.
+      expect(await send("TIME_ENTRY_DELETED")).toBe(refusal);
+      expect(await app!.failedWebhooks(ids)).toMatchObject([{ error: "HTTP 500", attempts: 1 }]);
+      expect(await app!.replayWebhooks(ids)).toMatchObject([
+        { outcome: "failed", status: refusal },
+      ]);
+      expect(await app!.failedWebhooks(ids)).toMatchObject([
+        { error: `HTTP ${refusal}`, attempts: 2 },
+      ]);
+      answer = 204;
+      expect(await app!.replayWebhooks(ids)).toMatchObject([{ outcome: "done", status: 204 }]);
+      expect(await app!.failedWebhooks(ids)).toEqual([]);
+    },
+  );
+
   it("keeps a failure listed when its replay finds the record busy with another replay", async () => {
     const entered = gate();
     const resume = gate();

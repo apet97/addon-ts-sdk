@@ -142,7 +142,7 @@ export class AddonInstance extends ClockifyAddon<AddonPlan["manifest"]> {
     return this.runtime.kit.failures(identity.workspaceId, identity.addonId);
   }
 
-  /** Run each kept failed delivery again through the same deduplication. A success removes it. */
+  /** Run each kept failed delivery again through the same deduplication. An answer of 2xx removes it. */
   replayWebhooks(identity: Identity): Promise<ReplayOutcome[]> {
     return this.replay(identity.workspaceId, identity.addonId);
   }

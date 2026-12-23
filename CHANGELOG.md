@@ -732,6 +732,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- `replayWebhooks` answers `failed` and keeps the delivery when the handler refuses it with a 4xx, such as 429. Before, the
+  outcome was `done` and the event was lost. A repeat from Clockify that gets a 4xx keeps it listed too.
 - The reason of `ctx.deliver`, the error of `ctx.outside.<id>.fetch` and `problem` no longer repeat a typed address that is
   not a URL. A chat webhook that somebody pasted without its `https://` came back with its token.
 - The start of an add-on no longer deletes rows whose `workspace_id` is `NULL`, such as defaults for all workspaces that a

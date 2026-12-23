@@ -456,7 +456,8 @@ cannot return to an earlier state. Deliveries about one record run one after ano
 ([order](webhooks-and-idempotency.md#what-the-sdk-does)). A delivery whose handler throws or answers
 5xx is kept with its verified payload, until an attempt succeeds: Clockify sends it again for up to
 24 hours. `AddonInstance.failedWebhooks(identity)` lists each one with the number of its attempts.
-`replayWebhooks(identity)` runs them again through the same deduplication.
+`replayWebhooks(identity)` runs them again through the same deduplication. A replayed delivery leaves the list only
+when the handler answers 2xx, so one that the handler refuses each time stays.
 
 ## Logs and metrics without secrets
 

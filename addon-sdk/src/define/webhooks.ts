@@ -83,7 +83,7 @@ export async function reconcile(
 export interface ReplayOutcome {
   readonly id: string;
   readonly event: string;
-  /** `done` removed the failure. `failed` kept it for a later replay. `skipped` kept it because the installation is not active or the route is gone. */
+  /** `done` removed the failure. `failed` kept it for a later replay: the handler threw or did not answer 2xx. `skipped` kept it because the installation is not active or the route is gone. */
   readonly outcome: "done" | "failed" | "skipped";
   readonly status?: number;
 }
@@ -256,10 +256,15 @@ export function registerWebhooks(router: Router, services: Services) {
       throw error;
     }
     const status = result.response.status ?? 200;
-    // Clockify sends this one again, but nothing failed for it. A replayed one stays listed: it does not come again.
-    const failure = status >= 500 && (!result.sendAgain || replayed !== undefined);
+    const done = accepted(result.response);
+    // Clockify sends this one again, but nothing failed for it. A replayed one stays listed until a handler accepts it:
+    // it does not come again.
+    const failure = replayed === undefined ? status >= 500 && !result.sendAgain : !done;
     if (failure) await failed("HTTP " + status);
-    else if (failedAt !== undefined && (!result.waits || replayed !== undefined))
+    else if (
+      failedAt !== undefined &&
+      (replayed !== undefined || (!result.waits && (done || result.sendAgain)))
+    )
       await kit.settleFailure(workspaceId, addonId, id);
     observe({
       type: "webhook",
@@ -331,7 +336,7 @@ export function registerWebhooks(router: Router, services: Services) {
         outcomes.push({
           id: failure.id,
           event: failure.event,
-          outcome: status >= 500 ? "failed" : "done",
+          outcome: accepted(answer) ? "done" : "failed",
           status,
         });
       } catch {
