@@ -139,6 +139,8 @@ describe("the decisions of a request", { timeout: 300_000 }, () => {
     expect(proposal).toContain(
       "- `team-managers`: Only the records of the people who manage other users.",
     );
+    const owner = "- `owner`: The owner of the workspace alone. An admin is refused.";
+    expect(proposal).toContain(owner);
     expect(proposal).toContain("Asked because `jobs.check` calls `reports.weekly`");
     expect(proposal).toContain('the request says "managers".');
     // What the spec could do and the request does not mention stays visible, and blocks nothing.
@@ -182,6 +184,8 @@ describe("the decisions of a request", { timeout: 300_000 }, () => {
       "**Answer: `skipped`, a default that the requester did not give.** Reason: The request is about last week, which is over.",
     );
     expect(final).not.toContain("OPEN");
+    // It is newer than the first approvals, whose proposals have to stay as they were.
+    expect(final).not.toContain(owner);
     const approval = await approveAddon({ directory, by: "Reviewer", unattended: true });
     expect(approval.digest).toBe(answered.digest);
     await generateApprovedAddon({ directory });
@@ -674,7 +678,7 @@ describe("the decisions of a request", { timeout: 300_000 }, () => {
     const reads = ["reports.summary"];
     const openPage = viewPage(reads);
     const adminPage = viewPage(reads, "ADMINS");
-    for (const choice of ["admins", "recipients"])
+    for (const choice of ["admins", "owner", "recipients"])
       expect(risks(choice, openPage), choice).toEqual([
         expect.stringContaining("every person can open `components.page.views.list`"),
       ]);

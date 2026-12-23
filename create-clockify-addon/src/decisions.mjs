@@ -470,6 +470,13 @@ export const decisionPoints = Object.freeze([
           "Olga and Ana see the hours of all six people. Mark and Petra are refused, although the request can call them managers.",
       },
       {
+        id: "owner",
+        label: "The owner of the workspace alone. An admin is refused.",
+        added: true,
+        example:
+          "Olga sees the hours of all six people. Ana is refused, although she is an admin.",
+      },
+      {
         id: "team-managers",
         label:
           "The owner and the admins, for all records. A team manager, for the people whom they manage.",
@@ -1595,10 +1602,13 @@ export function renderDecisions(states) {
           : `**Answer: ${quoted(entry.choice)}, a default that the requester did not give.** Reason: ${entry.reason}`,
       "",
       ...(point.scene ? [`Example: ${point.scene}`, ""] : []),
-      ...point.options.map(
-        (option) =>
-          `- ${quoted(option.id)}${entry?.choice === option.id ? (open ? " (the code now)" : " (chosen)") : ""}: ${meaning(option)}`,
-      ),
+      // A person approved some proposals before an `added` option was there. Their text stays, so the approval does too.
+      ...point.options
+        .filter(({ id, added }) => !added || open || entry.choice === id)
+        .map(
+          (option) =>
+            `- ${quoted(option.id)}${entry?.choice === option.id ? (open ? " (the code now)" : " (chosen)") : ""}: ${meaning(option)}`,
+        ),
     );
     if (open)
       lines.push(
@@ -1645,7 +1655,7 @@ function viewerRisks(choice, spec) {
   const forEveryone = pages.filter((page) => page.accessLevel !== "ADMINS");
   const recorded = `${quoted("people.viewers")} is ${quoted(choice)}`;
   const names = (ids) => list(ids.map(quoted));
-  if (choice === "admins" || choice === "recipients") {
+  if (["admins", "owner", "recipients"].includes(choice)) {
     const found = [];
     // A page without views shows the add-on's own records without an operation in its uses.
     const reading = forEveryone.filter(
@@ -1655,7 +1665,7 @@ function viewerRisks(choice, spec) {
       found.push(
         `${recorded}, but every person can open ${names(reading.map(({ id }) => id))}. Set accessLevel ADMINS there, or correct the decision.`,
       );
-    if (choice === "admins" && links.length)
+    if (choice !== "recipients" && links.length)
       found.push(
         `${recorded}, but whoever holds the link ${names(links.map((id) => "links." + id))} sees what it shows. The choice for that is ${quoted("recipients")}.`,
       );

@@ -826,6 +826,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   can use it: answer 200, and name them in the page.
 - The advice for `period.weekStart` in a job or a webhook handler names `memberProfiles.get`. The settings in
   `users.list`, which it named before, say `MONDAY` for everybody.
+- The decision `people.viewers` has the answer `owner`: the owner of the workspace alone, and an admin is refused.
+  `decisions.tested` asks for a test with an admin then.
 - `checkInvariants` no longer blames a job that makes one total of all people and stops when the requests of one of them
   fail. A total without this person would be wrong.
 - `ctx.deliver` reads the messages that wait with one query for many. Before, 850 messages to addresses that fail used up
