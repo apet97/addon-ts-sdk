@@ -29,17 +29,23 @@ const isRandom = (text: string) =>
 const INSTANT = /\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z|\b1[6-9]\d{11}\b/g;
 const NEAR_NOW = 3_600_000;
 
-const steady = (value: unknown): unknown => {
-  if (value === undefined) return undefined;
-  const text = JSON.stringify(value)
+const isNow = (at: number) => Math.abs(at - Date.now()) < NEAR_NOW;
+const steadyText = (text: string) =>
+  text
     .replace(TOKEN, "~")
-    .replace(LONG, (text) => (isRandom(text) ? "~" : text))
-    .replace(INSTANT, (instant) => {
-      const at = /^\d+$/.test(instant) ? Number(instant) : Date.parse(instant);
-      return Math.abs(at - Date.now()) < NEAR_NOW ? "~now" : instant;
-    });
-  // A number that became a word needs quotes.
-  return JSON.parse(text.replace(/([:[,])~now(?=[,\]}])/g, '$1"~now"')) as unknown;
+    .replace(LONG, (long) => (isRandom(long) ? "~" : long))
+    .replace(INSTANT, (instant) =>
+      isNow(/^\d+$/.test(instant) ? Number(instant) : Date.parse(instant)) ? "~now" : instant,
+    );
+/** A JSON value without what differs from run to run. */
+const steady = (value: unknown): unknown => {
+  if (typeof value === "string") return steadyText(value);
+  if (typeof value === "number") return isNow(value) ? "~now" : value;
+  if (Array.isArray(value)) return value.map(steady);
+  if (value === null || typeof value !== "object") return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, item]) => [steadyText(key), steady(item)]),
+  );
 };
 
 const withIds = (text: string) =>
@@ -69,9 +75,12 @@ const withFields = (html: string) =>
       return isEmpty ? " " : filled(tag, attribute(tag, "value"));
     });
 
-/** The lines that a reader of a page sees. */
+/** A browser shows a line break of the source as a space, but for the text of these two. */
+const PRESERVED = /(<(pre|textarea)\b[^]*?<\/\2\s*>)|\s+/gi;
+
+/** The lines that a reader of a page sees, however the source is wrapped. */
 const lines = (html: string) =>
-  said(withFields(html).replace(/>/g, ">\n"))
+  said(withFields(html.replace(PRESERVED, (_, kept?: string) => kept ?? " ")).replace(/>/g, ">\n"))
     .split("\n")
     .map((line) => line.replace(/\s+/g, " ").trim())
     .filter(Boolean);

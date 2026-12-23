@@ -78,6 +78,15 @@ describe("everyAnswer", () => {
           html`<h1>Total</h1>
             <p>${"4 hours"}</p>`,
       }),
+      wrapped: component.widget({
+        path: "/wrapped",
+        label: "Wrapped",
+        accessLevel: "EVERYONE",
+        handler: () =>
+          new Response("<p>Four hours\n        on Monday</p>\n<pre>first\nsecond</pre>", {
+            headers: { "content-type": "text/html" },
+          }),
+      }),
       form: component.widget({
         path: "/form",
         label: "Form",
@@ -151,6 +160,13 @@ describe("everyAnswer", () => {
           await ctx.jobs.start("sweep", { subjectId: ctx.userId });
           return json({ started: true });
         },
+      }),
+      csv: action({
+        accessLevel: "EVERYONE",
+        handler: () =>
+          new Response(`project,exported at,hours\nWebsite,${new Date().toISOString()},4\n`, {
+            headers: { "content-type": "text/csv" },
+          }),
       }),
       broken: action({
         handler: () => {
@@ -248,6 +264,21 @@ describe("everyAnswer", () => {
       "Days",
       "Weeks [selected]",
     ]);
+  });
+
+  it("holds a text with the time of the run between two commas", async () => {
+    const { owner } = (await answers({ method: "POST", path: "/actions/csv", body: {} })) as {
+      owner: { status: number };
+    };
+    expect(owner.status).toBe(200);
+    expect(JSON.stringify(owner)).toContain("Website,~now,4");
+  });
+
+  it("holds the same lines however the source of a page is wrapped", async () => {
+    const { owner } = (await answers({ method: "PAGE", path: "/wrapped" })) as {
+      owner: { body: string[] };
+    };
+    expect(owner.body).toEqual(["Four hours on Monday", "first", "second"]);
   });
 
   it("holds the text of a page, and only the status of a failure", async () => {

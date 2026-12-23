@@ -732,6 +732,11 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- `everyAnswer` of `/testing` ended with a `SyntaxError` for a text that has the time of the run between two commas,
+  such as a CSV line.
+- `everyAnswer` of `/testing` broke a sentence of a page where its source had a line break, so a formatter changed the
+  recorded answers. It now holds the lines that a browser shows. Recorded answers can change once: run `npm run
+  answers`.
 - The workspace of `npm run ready` and of the generated end-to-end test has 51 expenses for an add-on that lists them:
   of three people, one of whom left, with and without a receipt, a note and a project, in a category with a price for
   each unit and in one without. Before, it had none, and ready skipped the forms and the names of an expense page with
