@@ -77,7 +77,7 @@ ADDON_KEY=
 
 | Variable                     | Meaning                                                                                                                                                 |
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `PUBLIC_BASE_URL`            | The public HTTPS origin. The manifest and the browser security helpers use it.                                                                          |
+| `PUBLIC_BASE_URL`            | The public HTTPS origin, without a path. The manifest and the browser security helpers use it.                                                          |
 | `CLOCKIFY_PARENT_ORIGIN`     | The exact Clockify origin that embeds the component: `https://developer.clockify.me` in a developer workspace, `https://app.clockify.me` in production. |
 | `DEVELOPER_MODE`             | `true` in a developer workspace, and only there.                                                                                                        |
 | `ADDON_KEY`                  | 32 random bytes in base64, for example from `openssl rand -base64 32`. It encrypts the stored tokens, so keep it secret and keep the same one.          |

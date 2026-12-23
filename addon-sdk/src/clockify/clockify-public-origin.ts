@@ -13,6 +13,11 @@ export function resolveClockifyPublicOrigin(options: ClockifyPublicOriginOptions
       throw new Error("Use an https:// URL for PUBLIC_BASE_URL.");
     if (configured.username || configured.password)
       throw new Error("Remove the user name and password from PUBLIC_BASE_URL.");
+    // The manifest has only the origin, so Clockify would call another place on this host.
+    if (configured.pathname !== "/" || configured.search || configured.hash)
+      throw new Error(
+        "Use only the origin for PUBLIC_BASE_URL, without a path. The add-on needs its own host name.",
+      );
     return configured.origin;
   }
   if (!options.allowLocalRequestOrigin)
