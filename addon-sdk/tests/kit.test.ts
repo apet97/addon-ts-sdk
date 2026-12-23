@@ -303,7 +303,8 @@ describe("production kit", { timeout: 30_000 }, () => {
       expect((await a.emulator.sendLifecycle("DELETED")).status).toBe(204);
       expect(await a.app.residualData(a.ids)).toEqual({});
       expect(await b.app.residualData(b.ids)).toMatchObject({
-        clockify_addon_data: 2,
+        // The note, the value that the migration wrote, and the kit's claim for the migration.
+        clockify_addon_data: 3,
         app_notes: 1,
       });
       expect((await b.call("read")).body.note).toEqual({ value: "from B" });
