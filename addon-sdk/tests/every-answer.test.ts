@@ -138,7 +138,11 @@ describe("everyAnswer", () => {
         accessLevel: "ADMINS",
         uses: ["users.list"],
         async handler(ctx) {
-          const people = await ctx.clockify.users.list({ status: "ACTIVE", "page-size": 200 });
+          const people = await ctx.clockify.users.list({
+            status: "ACTIVE",
+            "page-size": 200,
+            "include-roles": false,
+          });
           return json(people.map(({ name }) => name));
         },
       }),
@@ -162,7 +166,7 @@ describe("everyAnswer", () => {
         const twin = await openTwin({
           addon,
           emulate: emulateAddon,
-          emulator: edgeWorkspace(DAY),
+          emulator: { ...edgeWorkspace(DAY) },
           database: async () => {
             const db = createSqliteDatabase(":memory:");
             return { db, close: () => db.close() };
