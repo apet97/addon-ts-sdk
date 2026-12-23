@@ -215,6 +215,51 @@ onEachStore("an import", (store) => {
     assert.equal(writes, rows + 1, "Start looks again and sends nothing.");
   });
 
+  test(`${store}: when no row of a page gets an answer, the import stops, Start sends the rows that wait, and a new preview adds the lost ones`, async () => {
+    let writes = 0;
+    let down = false;
+    let up = false;
+    const failing: Transport = (clock) => async (input, init) => {
+      const request = new Request(input, init);
+      if (isEntryWrite(request) && ++writes > PAGE_SIZE && !up) down = true;
+      if (down) throw new TypeError("fetch failed");
+      return clock.fetch(request);
+    };
+    await using run = await lab({
+      store,
+      transport: failing,
+      emulator: { rateLimit: false },
+    });
+    const rows = 4 * PAGE_SIZE;
+    const file = csv(validRows(rows));
+    const preview = await previewed(run, file);
+    assert.equal((await run.action("/actions/start")).status, "started");
+    assert.equal(await run.settled(preview.importId), "failed");
+    assert.equal(writes, 2 * PAGE_SIZE, "One page went into the outage.");
+    const stopped = [...(await outcomes(run.db, preview.importId)).values()];
+    assert.equal(count(stopped, "created"), PAGE_SIZE);
+    assert.equal(count(stopped, "uncertain"), PAGE_SIZE);
+    assert.equal(count(stopped, "pending"), 2 * PAGE_SIZE);
+    assert.match(
+      await run.page(),
+      /Clockify did not answer\. Try again later\./,
+    );
+
+    up = true;
+    down = false;
+    assert.equal((await run.action("/actions/start")).status, "started");
+    assert.equal(await run.settled(preview.importId), "failed");
+    const resumed = [...(await outcomes(run.db, preview.importId)).values()];
+    assert.equal(count(resumed, "created"), 3 * PAGE_SIZE);
+    assert.equal(count(resumed, "uncertain"), PAGE_SIZE);
+    assert.match(await run.page(), /preview the same file again/);
+
+    const again = await previewed(run, file);
+    assert.equal((await run.action("/actions/start")).status, "started");
+    assert.equal(await run.settled(again.importId), "completed");
+    assertEachOnce(run.clock, rows);
+  });
+
   test(`${store}: Clockify's own 429 on every send stops the import with nothing stored, and a later run sends the row again`, async () => {
     let writes = 0;
     let throttling = true;

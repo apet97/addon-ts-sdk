@@ -822,6 +822,12 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - The example migration-kit keeps the project choices of the admin when the source is read again, imports a row with rate
   0 as not billable, names billable rows without a project as the blocker `RATE_PROJECT`, and names on its page the rows
   that the read left out. Its Harvest form takes a first and a last day, for an account with more than 20,000 entries.
+- The example csv-time-import and the shape `import` stop when no row of a page of 20 gets an answer or each gets a 5xx.
+  Before, the job sent the rest of the file into the outage, and Start never sent those rows. Now they wait, and Start
+  sends them. The page says how to import the unknown rows that Clockify does not have: preview the same file again.
+- The example csv-time-import and the shape `import` show the HTTP status of Clockify's answer as the problem of an unknown
+  row. For a 400 they name a required custom field as a possible reason. The README says that the import does not fill
+  custom fields.
 - The example retainer-pace says on its page and in its README that its amounts are for unrounded time when the workspace
   rounds the time in reports. The hours beside them are rounded.
 - The example csv-time-import and the shape `import` store a preview on D1 also when the file has 12 rows or more. One

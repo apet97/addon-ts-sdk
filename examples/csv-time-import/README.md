@@ -32,14 +32,18 @@ The first row names the columns: `user`, `project`, `task`, `tags`, `description
 | Case                                                                                        | What happens to the row                                                             |
 | ------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
 | A name matches no user, active project, active task or tag, or more than one                | not valid                                                                           |
-| A field that the workspace requires is empty                                                | not valid                                                                           |
+| A project, task, tag or description that the workspace requires is empty                    | not valid                                                                           |
 | The entry is over a limit of Clockify, such as 999 hours or 3,000 characters of description | not valid                                                                           |
 | It repeats an earlier row of the file                                                       | not valid                                                                           |
 | Clockify has a finished entry with the same user, start, end, description, project and task | already in Clockify                                                                 |
 | Clockify refuses the write for its rate limit                                               | sent again after a pause; after 10 refusals the import stops and Start continues it |
 | Clockify answers with another error, or the answer is lost                                  | not sent again; the add-on looks for the entry                                      |
+| No row of a page of 20 gets an answer, or each gets a 5xx                                   | the import stops; the rows that were not sent wait, and Start sends them            |
 | The search finds exactly one matching entry, with the same tags and billable flag           | created                                                                             |
 | The search finds no entry, two entries or a different one                                   | unknown; the import stops at the end and Start looks again                          |
+
+An unknown row is never sent again by its own import. To import the unknown rows that Clockify does not have, preview the
+same file again and press Start: the rows that Clockify has stay out.
 
 An entry that was deleted or moved in Clockify after an import is not there any more, so the same file imports it again.
 
@@ -49,6 +53,8 @@ An entry that was deleted or moved in Clockify after an import is not there any 
   the BASIC plan on. So BASIC is the lowest plan of the add-on. It was not measured on a FREE workspace.
 - It does not change or delete an entry.
 - It does not create a user, project, task or tag.
+- It does not fill or check custom fields. When a time entry field is required, Clockify answers each row with an error,
+  and the row stays unknown with that error as its problem.
 - It does not start a timer, and a running timer does not count as an entry that is already there.
 - It does not find a project or task that is archived or done.
 - It does not check whether a user is active. Clockify decides whether it accepts the entry.
