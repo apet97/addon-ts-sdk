@@ -44,21 +44,21 @@ const MINIMUMS = [
   { minutes: 30, seconds: 1800 },
 ] as const;
 /** The minimum that the steps of one run sent last, in seconds. The rules never read it from the add-on's own tables. */
-const minimums = new WeakMap<object, number>();
-const minimumSeconds = (world: InvariantWorld) =>
-  minimums.get(world.clock) ?? 0;
+const minimums = new WeakMap<object, (typeof MINIMUMS)[number]>();
+const minimumOf = (world: InvariantWorld) =>
+  minimums.get(world.clock) ?? MINIMUMS[0];
 
 /** The sidebar's count and hours equal the finished entries that Clockify holds at or above the minimum. */
 async function pageDifference(
   world: InvariantWorld,
 ): Promise<string | undefined> {
-  const minimum = minimumSeconds(world);
+  const minimum = minimumOf(world);
   const counted = twinEntries(world).filter(
-    (entry) => secondsOf(entry) >= minimum,
+    (entry) => secondsOf(entry) >= minimum.seconds,
   );
   world.compared(counted.length, "a finished entry at or above the minimum");
   const seconds = counted.reduce((sum, entry) => sum + secondsOf(entry), 0);
-  const want = `${counted.length} finished entries, ${(seconds / 3600).toFixed(2)} hours in total.`;
+  const want = `${counted.length} finished entries${minimum.minutes ? ` of at least ${minimum.minutes} minutes` : ""}, ${(seconds / 3600).toFixed(2)} hours in total.`;
   const clock = world.clock as unknown as {
     sendComponent(path: string): Promise<Response>;
   };
@@ -119,7 +119,7 @@ export const ledgerInvariants = defineInvariants({
       name: "a user logs an entry as long as the minimum, or a second shorter",
       weight: 2,
       async run(world) {
-        const minimum = minimumSeconds(world);
+        const minimum = minimumOf(world).seconds;
         if (!minimum) return;
         const { clock, workspaceId } = world;
         // Clockify keeps the start and the end of an entry in whole seconds.
@@ -161,13 +161,14 @@ export const ledgerInvariants = defineInvariants({
     {
       name: "an admin changes the minimum",
       async run(world) {
-        const { minutes: value, seconds } = world.random.pick(MINIMUMS)!;
+        const minimum = world.random.pick(MINIMUMS)!;
+        const value = minimum.minutes;
         const response = await world.clock.sendLifecycle("SETTINGS_UPDATED", {
           settings: [{ id: "minimumMinutes", name: "Minimum", value }],
         });
         if (!response.ok)
           throw new Error(`SETTINGS_UPDATED returned ${response.status}.`);
-        minimums.set(world.clock, seconds);
+        minimums.set(world.clock, minimum);
         world.note(`minimum ${value} min`);
       },
     },

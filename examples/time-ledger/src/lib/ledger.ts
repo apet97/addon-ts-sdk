@@ -10,35 +10,32 @@ export function database(db: SqlDatabase | undefined): SqlDatabase {
   return db;
 }
 
-/**
- * Create the workspace's row once. A repeated installation keeps its minimum. No code reads the name and the two
- * backfill columns.
- */
-export function open(
-  db: SqlDatabase,
-  workspaceId: string,
-  minimumMinutes: number,
-): Promise<unknown> {
+/** Create the workspace's row once. No code reads the name, the minimum and the two backfill columns. */
+export function open(db: SqlDatabase, workspaceId: string): Promise<unknown> {
   return db.run(
     sql(
-      "INSERT INTO ledger_workspaces (workspace_id, name, active, minimum_minutes, backfilled_users, backfill_total) VALUES (?, '', 1, ?, 0, 0) ON CONFLICT (workspace_id) DO UPDATE SET active = 1",
-      [workspaceId, minimumMinutes],
+      "INSERT INTO ledger_workspaces (workspace_id, name, active, minimum_minutes, backfilled_users, backfill_total) VALUES (?, '', 1, 0, 0, 0) ON CONFLICT (workspace_id) DO UPDATE SET active = 1",
+      [workspaceId],
     ),
   );
 }
 
 /**
  * The count and seconds of the finished entries that are not shorter than the minimum. The setting is any number, such
- * as 8.3. SQLite makes 498000.00000000006 of 60000 * 8.3, so the minimum is rounded to a millisecond.
+ * as 8.3. 60000 * 8.3 is 498000.00000000006, so the minimum is rounded to a millisecond.
  */
-export async function totals(db: SqlDatabase, workspaceId: string) {
+export async function totals(
+  db: SqlDatabase,
+  workspaceId: string,
+  minimumMinutes: number,
+) {
   const row = await firstRow(
     db,
     sql(
       `SELECT COUNT(*) AS entries, COALESCE(SUM(ended_at - started_at), 0) AS milliseconds FROM entries
        WHERE workspace_id = ? AND gone = 0 AND ended_at - started_at >=
-         ROUND(60000 * COALESCE((SELECT minimum_minutes FROM ledger_workspaces WHERE workspace_id = ?), 0))`,
-      [workspaceId, workspaceId],
+         ?`,
+      [workspaceId, Math.round(60000 * minimumMinutes)],
     ),
   );
   return {

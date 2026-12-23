@@ -18,10 +18,7 @@ export function startJob(job: string) {
 export const handlers = handlersFor(settings);
 export type LifecycleHandler<
   K extends
-    | "lifecycle.installed"
-    | "lifecycle.statusChanged"
-    | "lifecycle.settingsUpdated"
-    | "lifecycle.deleted",
+    "lifecycle.installed" | "lifecycle.statusChanged" | "lifecycle.deleted",
 > = (ctx: Context[K]) => HandlerResponse | Promise<HandlerResponse>;
 export type ComponentHandler<K extends "components.ledger"> = (
   ctx: Context[K],

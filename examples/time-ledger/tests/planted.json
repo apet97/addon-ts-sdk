@@ -14,8 +14,8 @@
   {
     "bug": "a page that counts one entry too many",
     "file": "src/handlers/components.ledger.ts",
-    "from": "${String(entries)} finished",
-    "to": "${String(entries + 1)} finished"
+    "from": "${entries} finished",
+    "to": "${entries + 1} finished"
   },
   {
     "bug": "a page that counts deleted entries",
@@ -28,6 +28,18 @@
     "file": "src/lib/ledger.ts",
     "from": "ended_at - started_at >=",
     "to": "ended_at - started_at >= 0 *"
+  },
+  {
+    "bug": "a page that names no minimum",
+    "file": "src/handlers/components.ledger.ts",
+    "from": "minimum > 0 ?",
+    "to": "minimum < 0 ?"
+  },
+  {
+    "bug": "a page that shows a part of the entries as the whole total",
+    "file": "src/handlers/components.ledger.ts",
+    "from": "read?.state === \"succeeded\"",
+    "to": "true"
   },
   {
     "bug": "a page that rounds the hours down",

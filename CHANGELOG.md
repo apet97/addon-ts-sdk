@@ -823,6 +823,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - The example weekly-report asks for the ID of a project when a saved project was renamed and another one has its old
   name now, or when two saved projects have one name. It kept the wrong project or refused its own form. When Clockify
   does not let the job read the workspace, the page says so. Migration 3 adds the column `read_problem`.
+- The example time-ledger says on its page when the last read of all entries did not finish, so that the total can be
+  incomplete, and names a minimum above 0. The page takes the minimum from the settings that the kit stores for the
+  installation. Its own copy could keep the value of an installation that was removed while the server was down.
 - The advice of `E_BARE_WRITE` names the `read` of `writeOnce` for a write that does not name its record, such as
   `invoiceItems.delete`. Without it, `writeOnce` gives up after one refusal for the rate limit.
 - `npm run ready` no longer takes the word "since" in the title of a test for a test of the first day of a new rate

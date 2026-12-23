@@ -11,11 +11,6 @@ export interface Context {
     Uses<"lifecycle.statusChanged">,
     Settings
   >;
-  "lifecycle.settingsUpdated": SDK.LifecycleContext<
-    import("@apet97/clockify-addon-sdk").ClockifySettingsUpdatedLifecyclePayload,
-    Uses<"lifecycle.settingsUpdated">,
-    Settings
-  >;
   "lifecycle.deleted": SDK.DeletedContext;
   "components.ledger": SDK.ComponentContext<
     Uses<"components.ledger">,
