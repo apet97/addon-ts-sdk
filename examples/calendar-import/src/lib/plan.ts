@@ -21,6 +21,7 @@ import {
 } from "./events.js";
 import { followSeries } from "./series.js";
 import {
+  addRow,
   addressOf,
   adopt,
   follow,
@@ -68,7 +69,11 @@ export const refusalKey = ({ occurrence, day, write, after }: Line) =>
   hash([occurrence, day, write, after && fingerprint(after)]);
 
 /** A stored row whose event has the key that the calendar gives it now. `key` is the stored one. */
-type Known = Row & { readonly key: string };
+type Known = Row & {
+  readonly key: string;
+  /** The person's own entry for this event is still there, as it was. */
+  readonly equal?: boolean;
+};
 
 const NEEDED = {
   project: "a project",
@@ -116,6 +121,10 @@ async function settle(
   const settled = [];
   for (const row of rows) {
     const { key, day, state, next, entryId } = row;
+    if (state === "out" && row.written) {
+      settled.push({ ...row, equal: Boolean(equalTo(row.written)) });
+      continue;
+    }
     if (!entryId && state !== "out") {
       // No equal entry was there before the create, so an equal one now is the entry of this event.
       const made = equalTo(row.written);
@@ -153,19 +162,25 @@ function problemOf(
     : `The project or a tag of the rule ${keyword} is archived or gone. Add the rule again with another one.`;
 }
 
-/** What the page says about an event that gets no entry because of its row. */
+const EQUAL = "You have an equal entry already, so there is no second one.";
+
+/** What the page says about an event that gets no entry because of its row. `written` is what the entry would be. */
 function withheld(
   row: Known | undefined,
+  written: string | undefined,
   now: number,
 ): Pick<Line, "note" | "choice"> {
   if (!row) return { note: "The event stays out." };
+  if (row.equal && row.written === written) return { note: EQUAL };
   if (isSending(row, now))
     return {
       note: "The entry is being written now. Open the page again in two minutes.",
     };
   const note =
     row.state === "out"
-      ? "You left it out."
+      ? row.written
+        ? "You had an entry of your own for this event, so it gets no second one."
+        : "You left it out."
       : row.state === "written"
         ? "You deleted its entry in Clockify, so it gets no new one."
         : "Clockify did not say whether it made this entry. Look for it in Clockify. Bring the event in only when it is not there.";
@@ -334,14 +349,20 @@ export async function loadPlan(
       ...(line.write && problem && { problem }),
     });
   };
-  for (const { occurrence, day, entry } of plan.create)
-    if (inside(day) && takeEqual(fingerprint(entry)))
-      add({
+  for (const { occurrence, day, entry } of plan.create) {
+    const written = fingerprint(entry);
+    if (inside(day) && takeEqual(written)) {
+      // Stored, so that the event gets no second entry when it moves or when the person corrects theirs.
+      await addRow(owner, {
         occurrence,
         day,
-        note: "You have an equal entry already, so there is no second one.",
+        state: "out",
+        origin,
+        written,
+        changedAt: ctx.now(),
       });
-    else
+      add({ occurrence, day, note: EQUAL });
+    } else
       add({
         occurrence,
         day,
@@ -350,6 +371,7 @@ export async function loadPlan(
         note: "New entry.",
         choice: { to: "out", occurrence, day },
       });
+  }
   for (const { occurrence, day, entryId } of [...plan.remove, ...ended.remove])
     add({
       occurrence,
@@ -383,7 +405,9 @@ export async function loadPlan(
         was.day,
       );
   }
-  const wanted = new Set(source.map(placeOf));
+  const wanted = new Map(
+    source.map((piece) => [placeOf(piece), fingerprint(piece.entry)]),
+  );
   for (const { occurrence, day, entryId, by, moved: to } of [
     ...plan.left,
     ...ended.left,
@@ -411,6 +435,7 @@ export async function loadPlan(
         day: to?.day ?? day,
         ...withheld(
           rows.find((row) => placeOf(row) === placeOf(place)),
+          wanted.get(placeOf(to ?? place)),
           ctx.now(),
         ),
       });

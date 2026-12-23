@@ -64,6 +64,10 @@ the page says "You changed this entry in Clockify, so it stays as it is.", and n
 When they deleted it, it does not come back. The billable flag and custom fields are different: what the person set
 there stays, and the entry still moves with its event. Only a rule with another project sets the billable flag again.
 
+**An entry of your own.** When you have an equal entry already, the event gets no second one, also after the event
+moves or you correct your entry. The add-on does not change your entry. The page then says "You had an entry of your own
+for this event, so it gets no second one.", and **Bring in** offers the event as a new entry.
+
 **Leave out** keeps a new event out of Clockify, also after it or its series moved. **Bring in** takes this back, and it
 also brings back an event whose entry was deleted. An event of several days has a line and a button for each day.
 

@@ -889,3 +889,46 @@ test("an event that has no length any more loses its entry with the true reason"
   await world.accept();
   assert.deepEqual(world.times(), []);
 });
+
+test("an event that equals an entry of the person gets no entry later either, until the person brings it in", async (t) => {
+  const mine = async (world: Awaited<ReturnType<typeof open>>) => {
+    const { status, body } = await world.twin.user("POST", "/time-entries", {
+      start: "2026-12-07T09:00:00Z",
+      end: "2026-12-07T10:00:00Z",
+      description: "Acme call",
+      projectId: world.project,
+    });
+    assert.equal(status, 201, JSON.stringify(body));
+  };
+  const equal = "You have an equal entry already, so there is no second one.";
+  const own =
+    "You had an entry of your own for this event, so it gets no second one.";
+  const twice = CALL.replace("UID:a@x", "UID:b@x");
+
+  // The event moves.
+  const world = await open(t, { calendar: [CALL, twice] });
+  await mine(world);
+  const first = [`2026-12-07 ${equal}`, "2026-12-07 New entry."];
+  assert.deepEqual(await notes(world), first);
+  assert.deepEqual(await notes(world), first);
+  world.events = [
+    event("a@x", "Acme call", "20261209T090000", "20261209T100000"),
+  ];
+  assert.deepEqual(await notes(world), [`2026-12-09 ${own}`]);
+  assert.match((await world.page()).text, /There is nothing to accept/);
+  const [line] = (await world.page()).lines;
+  await world.press("choose", line?.button);
+  assert.deepEqual(await notes(world), ["2026-12-09 New entry."]);
+  await world.accept();
+  assert.deepEqual(world.times(), [
+    "2026-12-07T09:00 10:00 Acme call",
+    "2026-12-09T09:00 10:00 Acme call",
+  ]);
+
+  // The person corrects the entry.
+  const other = await open(t, { calendar: [CALL] });
+  await mine(other);
+  assert.deepEqual(await notes(other), [`2026-12-07 ${equal}`]);
+  await other.edit({ end: "2026-12-07T09:45:00Z" });
+  assert.deepEqual(await notes(other), [`2026-12-07 ${own}`]);
+});
