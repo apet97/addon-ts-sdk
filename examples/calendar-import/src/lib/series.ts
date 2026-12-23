@@ -1,5 +1,5 @@
 import { addDays, type Calendar, type Occurrence, type Series } from "./ics.js";
-import type { Place } from "./store.js";
+import type { Row } from "./store.js";
 
 /** How far from the shown days the add-on looks for the other occurrences of a series. */
 export const NEAR_DAYS = 31;
@@ -28,6 +28,7 @@ interface Lost {
   readonly original: string;
   /** The original start, or the day of an event that did not repeat. */
   readonly at: string;
+  readonly unsure: boolean;
 }
 
 /** Whether the series still has the weekday and time of a stored occurrence that it lacks: then it was deleted. */
@@ -67,28 +68,41 @@ function bestShift(
     .at(0)?.[0];
 }
 
+/** The minutes between the two nearest days of the occurrences, or no limit for one day. */
+function stepOf(walls: readonly string[]) {
+  const days = [...new Set(walls.map(dayOf))].sort();
+  const gaps = days
+    .slice(1)
+    .map((day, index) => minuteOf(day) - minuteOf(days[index] ?? day));
+  return Math.min(...gaps);
+}
+
 /**
  * Read the occurrences near the shown days, and find the new key of each stored one whose series moved.
  *
  * "All events" gives each occurrence another original start, so the stored key names an occurrence that the series does
  * not have. "This and following events" does the same in a new event. Such a stored occurrence belongs to the one that
  * is as far away as for the others, in the same week, or for a monthly or yearly series in the same month or year.
+ *
+ * An occurrence `unsure` of its entry can have one, so a new occurrence must not get a second one. It belongs to the
+ * nearest new occurrence in any week that is less than one step of the series away.
  */
 export function followSeries(
   calendar: Calendar,
-  stored: readonly Place[],
+  stored: readonly Pick<Row, "occurrence" | "day" | "state">[],
   { from, to }: { readonly from: string; readonly to: string },
   weekOf: (day: string) => string,
 ) {
   const near = daysOf(addDays(from, -NEAR_DAYS), addDays(to, NEAR_DAYS));
   const lost = new Map<string, Lost>();
-  for (const { occurrence, day } of stored) {
+  for (const { occurrence, day, state } of stored) {
     const [event, original] = JSON.parse(occurrence) as [string, string];
     lost.set(occurrence, {
       key: occurrence,
       event,
       original,
       at: original || day,
+      unsure: state === "unsure" || state === "creating",
     });
   }
   const events = Map.groupBy(calendar.series, ({ event }) => event);
@@ -134,6 +148,17 @@ export function followSeries(
           free.delete(wall);
           return false;
         });
+      }
+      const step = stepOf(items.map(({ wall }) => wall));
+      for (const { key, at } of missing) {
+        if (!lost.get(key)?.unsure || moved.has(key)) continue;
+        const apart = (wall: string) => Math.abs(minuteOf(wall) - minuteOf(at));
+        const [wall] = [...free.keys()].sort((a, b) => apart(a) - apart(b));
+        const target = wall === undefined ? undefined : free.get(wall);
+        if (wall === undefined || target === undefined || apart(wall) >= step)
+          continue;
+        moved.set(key, target);
+        free.delete(wall);
       }
     }
   }

@@ -128,8 +128,11 @@ export async function open(
             `${start.slice(0, 16)} ${end?.slice(11, 16)} ${description}`,
         )
         .sort(),
-    async edit(change: object) {
-      const [entry] = world.entries();
+    /** Change the one entry, or the first one of a day. */
+    async edit(change: object, day = "") {
+      const entry = world
+        .entries()
+        .find(({ timeInterval: { start } }) => start.startsWith(day));
       assert.ok(entry);
       const { status, body } = await twin.user(
         "PUT",

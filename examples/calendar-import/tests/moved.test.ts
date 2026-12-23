@@ -375,6 +375,63 @@ test("an entry that the person edits after its create lost the answer gets no se
   ]);
 });
 
+for (const [how, moved, note] of [
+  ["to another day", mondays("20261201", "090000", "100000"), "2026-12-08"],
+  ["to another time", mondays("20261130", "140000", "150000"), "2026-12-07"],
+] as const)
+  test(`a series that moves ${how} makes no second entry for the one that waits for the person`, async (t) => {
+    const { loss, transport } = losing("POST");
+    const world = await open(t, {
+      calendar: [mondays("20261130", "090000", "100000")],
+      transport,
+    });
+    await world.accept("2026-12-01");
+    loss.on = true;
+    await world.accept();
+    loss.on = loss.blind = false;
+    await world.edit({ description: "Acme review with Ann" }, "2026-12-07");
+    world.events = [moved];
+    assert.deepEqual(notes(await world.page()), [
+      `${note} Clockify did not say whether it made this entry. Look for it in Clockify. Bring the event in only when it is not there.`,
+    ]);
+    await world.accept("2026-12-01");
+    await world.accept();
+    assert.equal(world.entries().length, 2);
+  });
+
+test("a series of every second week that moves by one week makes no second entry for the one that waits", async (t) => {
+  const { loss, transport } = losing("POST");
+  const everySecond = (day: string, ...more: string[]) =>
+    event(
+      "s@x",
+      "Acme review",
+      `${day}T090000`,
+      `${day}T100000`,
+      "RRULE:FREQ=WEEKLY;INTERVAL=2",
+      ...more,
+    );
+  const world = await open(t, {
+    calendar: [everySecond("20261207")],
+    transport,
+  });
+  loss.on = true;
+  await world.accept();
+  loss.on = loss.blind = false;
+  await world.edit({ description: "Acme review with Ann" });
+  world.events = [everySecond("20261214")];
+  const [line] = (await world.page(NEXT_WEEK)).lines;
+  assert.match(line?.note ?? "", /^Clockify did not say whether it made this/);
+  await world.accept("2026-12-16");
+  assert.deepEqual(world.times(), [
+    "2026-12-07T09:00 10:00 Acme review with Ann",
+  ]);
+  // The next one of a series that lost only this occurrence is another event.
+  world.events = [everySecond("20261207", "EXDATE:20261207T090000")];
+  assert.deepEqual(notes(await world.page("day=2026-12-21&span=week")), [
+    "2026-12-21 New entry.",
+  ]);
+});
+
 test("a change that lost its answer is one of the add-on and not of the person", async (t) => {
   const { loss, transport } = losing("PUT");
   const world = await open(t, {
