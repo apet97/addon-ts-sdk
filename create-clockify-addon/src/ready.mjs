@@ -674,10 +674,11 @@ export async function checkAddonReadiness(options = {}) {
   return {
     directory,
     ready: checks.every((check) => check.status !== "fail"),
-    checks: checks.map((check) =>
-      readinessGuidance[check.id]
-        ? { ...check, guidance: readinessGuidance[check.id] }
-        : check,
-    ),
+    checks: checks.map((check) => ({
+      ...check,
+      ...(readinessGuidance[check.id] && {
+        guidance: readinessGuidance[check.id],
+      }),
+    })),
   };
 }
