@@ -763,7 +763,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   PostgreSQL at `localhost`, was only "[redacted]".
 - The Express adapter gives a handler the query of the address, as the other adapters do. With Express 4, or the extended
   query parser of Express 5, `f[status]=open` and more than 20 values of one name arrived as "[object Object]". A change
-  that a middleware makes to `req.query` no longer reaches the handler when the address has a query.
+  that a middleware makes to `req.query` no longer reaches the handler when the address has a query. Migration: make
+  such a change in `req.url` too.
 - `ClockifyAddonClient` works in Cloudflare Workers without a `fetch` option. Each call failed there with
   "Illegal invocation", and no request left the Worker.
 - The `signal` of `ClockifyAddonClient` and of its `request()` also ends the body that the caller reads. A connection that
