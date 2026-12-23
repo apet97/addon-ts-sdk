@@ -1,10 +1,10 @@
 import { spawn } from "node:child_process";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it, onTestFinished } from "vitest";
-import { load, run } from "../../create-clockify-addon/src/project-tools.mjs";
+import { load, removeFolder, run } from "../../create-clockify-addon/src/project-tools.mjs";
 
 const module = pathToFileURL(
   join(process.cwd(), "../create-clockify-addon/src/project-tools.mjs"),
@@ -25,6 +25,19 @@ describe("the shared tools of the creator", () => {
     await mkdir(own, { recursive: true });
     await writeFile(join(own, "index.js"), 'module.exports = { version: "own" };');
     expect(load("typescript", directory).version).toBe("own");
+  });
+
+  it("deletes a folder in which a process still writes its last files", async () => {
+    const directory = await folder();
+    const writer = `const { writeFileSync } = require("node:fs");
+      const end = Date.now() + 300;
+      console.log("on");
+      for (let file = 0; Date.now() < end; file++)
+        try { writeFileSync(${JSON.stringify(directory)} + "/" + file, ""); } catch {}`;
+    const child = spawn(process.execPath, ["-e", writer], { stdio: ["ignore", "pipe", "ignore"] });
+    await new Promise((resolve) => child.stdout.once("data", resolve));
+    await removeFolder(directory);
+    await expect(access(directory)).rejects.toThrow("ENOENT");
   });
 
   it("says how a command ended, with its output", async () => {

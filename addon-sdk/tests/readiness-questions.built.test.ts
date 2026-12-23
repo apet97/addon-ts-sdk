@@ -1,9 +1,19 @@
 import { mkdir, writeFile } from "node:fs/promises";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { compileSpec } from "../../create-clockify-addon/src/compile.mjs";
 import { decisionsOf } from "../../create-clockify-addon/src/decisions.mjs";
 import { checkAddonReadiness } from "../../create-clockify-addon/src/index.mjs";
-import { generated, readinessTimeoutMs } from "./readiness-projects";
+import { generated, project, readinessTimeoutMs } from "./readiness-projects";
+
+// Each test here leaves the planted bugs out, except the one about a check that breaks.
+vi.mock("../../create-clockify-addon/src/planted/run.mjs", () => ({
+  checkPlantedBugs: () =>
+    Promise.reject(
+      Object.assign(new Error("ENOTEMPTY: directory not empty, rmdir 'copy'"), {
+        code: "ENOTEMPTY",
+      }),
+    ),
+}));
 
 /** Rounds each stopped timer up to a step that the admins set. */
 const spec = {
@@ -80,6 +90,25 @@ it(
       message: "No question of the spec is open.",
       proposed: [],
     });
+  },
+  readinessTimeoutMs,
+);
+
+it(
+  "names a check that ended with an error of its own as a failed one, and keeps the others",
+  async () => {
+    const { directory } = await generated(project);
+    const { ready, checks } = await checkAddonReadiness({
+      directory,
+      audit: false,
+      invariants: false,
+    });
+    expect(ready).toBe(false);
+    expect(checks.find(({ id }) => id === "planted")).toMatchObject({
+      status: "fail",
+      message: expect.stringContaining("The error: ENOTEMPTY: directory not empty, rmdir 'copy'"),
+    });
+    expect(checks.find(({ id }) => id === "spec")?.status).toBe("pass");
   },
   readinessTimeoutMs,
 );

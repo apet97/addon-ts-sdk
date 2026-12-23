@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { mkdtemp, readFile, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cleanupCheck } from "./cleanup.mjs";
@@ -127,7 +127,7 @@ export async function watchTests(checks) {
           checks[checks.indexOf(check)] = rest;
         });
       } finally {
-        await rm(folder, { recursive: true, force: true });
+        await removeFolder(folder);
       }
     },
   };
