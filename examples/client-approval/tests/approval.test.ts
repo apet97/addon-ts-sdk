@@ -379,8 +379,11 @@ for (const store of stores) {
         it.state.approvals.unshift(
           ...Array.from({ length: MAX_PAGES * PAGE_SIZE }, (_, index) => ({
             ...it.request,
-            id: index.toString(16).padStart(24, "0"),
-            status: { ...it.request.status },
+            id: "f" + index.toString(16).padStart(23, "0"),
+            status: {
+              ...it.request.status,
+              updatedAt: "2027-01-01T00:00:00Z",
+            },
           })),
         );
       const logged = t.mock.method(console, "error", () => {});
@@ -403,6 +406,44 @@ for (const store of stores) {
       assert.deepEqual(it.standIn.patches, []);
       assert.deepEqual(await it.trail(), { prepared: 1, viewed: 1 });
     });
+
+  test(`${store}: with 2,000 people who submit a week, a new timesheet is on the first page and an old one is found`, async (t) => {
+    const it = await lab(t, store, { without: ["beta", "internal"] });
+    const others = (updatedAt: string) =>
+      Array.from({ length: 1_999 }, (_, index) => ({
+        ...it.request,
+        id: "f" + index.toString(16).padStart(23, "0"),
+        status: { ...it.request.status, updatedAt },
+      }));
+    it.state.approvals.unshift(...others("2026-01-01T00:00:00Z"));
+    await it.deliver();
+    assert.equal(it.standIn.reads, 1);
+    it.state.approvals.splice(0, 1_999, ...others("2027-01-01T00:00:00Z"));
+    it.standIn.reads = 0;
+    assert.equal((await it.view(await only(it.links()))).status, 200);
+    assert.equal(it.standIn.reads, 10);
+  });
+
+  test(`${store}: a request that moves to an earlier page while the add-on reads the list keeps its review`, async (t) => {
+    const it = await lab(t, store, { without: ["beta", "internal"] });
+    await it.deliver();
+    const link = await only(it.links());
+    // The request is the first one of the second page until somebody decides one of the first page.
+    const newer = Array.from({ length: PAGE_SIZE }, (_, index) => ({
+      ...it.request,
+      id: "f" + index.toString(16).padStart(23, "0"),
+      status: { ...it.request.status, updatedAt: "2027-01-01T00:00:00Z" },
+    }));
+    it.state.approvals.unshift(...newer);
+    it.standIn.turned = () => {
+      it.standIn.turned = undefined;
+      const [decided] = newer;
+      assert.ok(decided);
+      decided.status.state = "APPROVED";
+    };
+    assert.equal((await it.view(link)).status, 200);
+    assert.deepEqual(await it.phases(), [`${ACME}:open`]);
+  });
 
   test(`${store}: a rejection needs a note, and a decision covers the entries that the approver saw`, async (t) => {
     const it = await lab(t, store, { without: ["beta", "internal"] });
@@ -882,6 +923,27 @@ for (const store of stores) {
     assert.deepEqual(cleared.body, { message: "Saved 1 approver." });
     await it.deliver();
     assert.deepEqual(await it.phases(), [`${BETA}:open`]);
+  });
+
+  test(`${store}: each of 1,000 clients can get an approver`, async (t) => {
+    const it = await lab(t, store);
+    const { clients } = it.clock.state as unknown as {
+      clients: { id: string; name: string }[];
+    };
+    const [client] = clients;
+    assert.ok(client);
+    for (let index = clients.length; index < 1_000; index++)
+      clients.push({
+        ...client,
+        id: "f" + index.toString(16).padStart(23, "0"),
+        name: `Client ${index}`,
+      });
+    const fields = [
+      ...(await it.page("/settings")).matchAll(/id="approvers-(client-\w+)"/g),
+    ].map(([, id = ""]) => [id, "Jane Doe"]);
+    assert.equal(fields.length, 1_000);
+    const saved = await it.action("/actions/save", Object.fromEntries(fields));
+    assert.deepEqual(saved.body, { message: "Saved 1000 approvers." });
   });
 
   test(`${store}: the settings page never shows a list of clients that comes in part as the whole list`, async (t) => {

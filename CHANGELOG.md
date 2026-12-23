@@ -496,6 +496,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   does the same again, or when it has not ended after 20 runs. The check also runs the schedules at the hours of
   a week, first at one hour of each day, because a job can have more to do on one weekday. After 30 seconds it starts no
   other hour, and it says how many of the 168 it saw.
+- `jobs.people` of `--ready` warns about a job of a Worker that fits with 300 people and does not end with 2,000: the kit
+  stops each run before the limit of D1, and the next one begins with the first person again. Before, the check passed.
 - `input.wrong` of `--ready` names the action that accepted a wrong value when a page breaks on that value later. It
   blamed the query of the page before.
 - `secrets.stored` of `--ready` fails also when a page shows a secret again that a person typed, because everybody who
@@ -897,6 +899,17 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   import that a stopped process left goes on before a newer one starts.
 - `csv-time-import`: Start and Cancel act on the file whose rows the page shows. Before, Start ran the newest preview, also
   when another admin had made it after the page was opened. The page names the person who previewed each file.
+- `client-approval` works when more than 1,000 timesheets wait for approval. Before, it read the first 1,000 only, so in a
+  company of 2,000 people the webhook of each other timesheet failed and its links answered with an error. It now reads
+  up to 10,000, the newest change first, so a new timesheet is on the first page. A decision about another timesheet during
+  that read no longer ends a review: the list moved up, and the request on the edge of a page was taken for withdrawn.
+- `client-approval`: every active client can get an approver. Before, the settings page listed the first 200 by name, and a
+  timesheet with time for any other client could never be approved from links.
+- `approval-nudges` sends up to 60 reminders in a run. Before, it sent 20, which is 720 in the three hours of a morning. In a
+  company with more people than that in one time zone, the others got no reminder at all.
+- `approval-payroll`: the hourly check asks once for the time of a person in weeks that follow one another. Before, it asked
+  for each of the last 26 weeks: 52,000 requests in a company of 2,000 people, which is 22 minutes of each hour at the
+  kit's 40 requests a second.
 - `client-approval`: its list request no longer asks for a sort order, which no recording of Clockify shows, so
   `--ready` no longer stops at it. When Clockify's event about a decision comes before the answer to it, or when the
   answer is lost, the audit trail says that the decision is applied.

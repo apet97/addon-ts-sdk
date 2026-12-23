@@ -133,6 +133,8 @@ export async function lab(
     },
     role: "owner",
     now,
+    // The emulator's clock stands still, so its limit for one second would never end.
+    rateLimit: false,
     seed: {
       clients: [
         { id: ACME, name: "Acme" },

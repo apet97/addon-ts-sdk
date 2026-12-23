@@ -28,6 +28,8 @@ export interface ApprovalsStandIn {
    * return an HTTP status to answer instead.
    */
   interrupt?: (approval: StandInApproval) => number | undefined;
+  /** Runs after each page of approval requests that the add-on read. It can decide a request as another person would. */
+  turned?: () => void;
   /** The end of the path of a list whose rows are missing from the answer, which says so in Content-Range. */
   cut?: "/approval-requests" | "/clients";
 }
@@ -63,7 +65,12 @@ export function approvalsStandIn(
         target.endsWith(standIn.cut)
       )
         return Response.json([], { headers: { "Content-Range": "items */2" } });
-      if (request.method === "GET" && target === route) standIn.reads += 1;
+      if (request.method === "GET" && target === route) {
+        const page = await clock.fetch(request);
+        standIn.reads += 1;
+        standIn.turned?.();
+        return page;
+      }
       const id = target.startsWith(route + "/")
         ? target.slice(route.length + 1)
         : undefined;

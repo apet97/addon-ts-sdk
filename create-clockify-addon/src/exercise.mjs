@@ -1071,6 +1071,7 @@ export function createExercise(options) {
       await peopleCheck(before, work, {
         ...(schedules?.length && { week: week() }),
         withoutStop: options.worker.withoutStop,
+        asIf: options.worker.asIf,
         done: () => workDone(storage.db, clock, start),
       }),
     );

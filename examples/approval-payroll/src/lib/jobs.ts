@@ -6,6 +6,7 @@ import {
   digestsOf,
   flagChange,
   readPeriod,
+  runsOf,
   sendAttempted,
   SYSTEM,
   update,
@@ -184,34 +185,41 @@ export async function reconcileJob(ctx: Context["jobs.reconcile"]) {
   const periods = (await allPeriods(ctx.storage)).slice(0, WATCHED_PERIODS);
   let flagged = 0;
   const errors: unknown[] = [];
-  for (const [done, period] of periods.entries()) {
+  for (const period of periods)
+    if (period.stage === "preparing") await startPrepare(ctx.jobs, period);
+  const watched = periods.filter(
+    ({ stage }) => stage !== "preparing" && stage !== "changed",
+  );
+  let done = 0;
+  for (const run of runsOf(watched)) {
     await ctx.progress({
       done,
-      total: periods.length,
+      total: watched.length,
       message: "Checking periods",
     });
-    if (period.stage === "preparing") {
-      await startPrepare(ctx.jobs, period);
-      continue;
-    }
-    if (period.stage === "changed") continue;
-    const read = await readLines(ctx.clockify, period.start);
-    const digests = digestsOf(period, read.lines);
-    for (const userId of read.unread) digests.delete(userId);
-    await ctx.fence();
-    const checked = await recheck(ctx.storage, period, digests, ctx.now());
-    if (typeof checked !== "string") flagged++;
+    const read = await readLines(
+      ctx.clockify,
+      run.map(({ start }) => start),
+    );
     if (read.unread.size) errors.push(read.error);
-    const current: Period | undefined =
-      typeof checked === "string" ? period : checked;
-    if (
-      current.stage === "confirmed" &&
-      current.export &&
-      current.export.status !== "refused" &&
-      // Before it sends, an export compares everybody's time. After that it only asks for the answer.
-      !(current.export.status === "queued" && read.unread.size)
-    )
-      await startExport(ctx.jobs, current);
+    for (const period of run) {
+      const digests = digestsOf(period, read.lines.get(period.start)!);
+      for (const userId of read.unread) digests.delete(userId);
+      await ctx.fence();
+      const checked = await recheck(ctx.storage, period, digests, ctx.now());
+      if (typeof checked !== "string") flagged++;
+      const current: Period | undefined =
+        typeof checked === "string" ? period : checked;
+      if (
+        current.stage === "confirmed" &&
+        current.export &&
+        current.export.status !== "refused" &&
+        // Before it sends, an export compares everybody's time. After that it only asks for the answer.
+        !(current.export.status === "queued" && read.unread.size)
+      )
+        await startExport(ctx.jobs, current);
+    }
+    done += run.length;
   }
   if (errors.length) throw errors[0];
   return { periods: periods.length, flagged };

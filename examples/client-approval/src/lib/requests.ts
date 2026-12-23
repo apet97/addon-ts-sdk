@@ -1,6 +1,10 @@
 import { writeOnce } from "@apet97/clockify-addon-sdk/define";
 import { policy } from "@apet97/clockify115-sdk/behavior";
-import { iterPages, type PaginatedRequest } from "@apet97/clockify115-sdk/iter";
+import {
+  iterPages,
+  type IterOptions,
+  type PaginatedRequest,
+} from "@apet97/clockify115-sdk/iter";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import type { Context } from "../generated/context.js";
@@ -9,10 +13,10 @@ type Reader = Pick<Context["webhooks.approvals"]["clockify"], "approvals">;
 type Writer = Pick<Context["links.review"]["clockify"], "approvals">;
 type Listed = Awaited<ReturnType<Reader["approvals"]["list"]>>[number];
 
-/** Approval requests on each page of a list read. */
-export const PAGE_SIZE = policy.addon.approvalSize;
-/** Pages of pending approval requests that one look-up reads before it stops. */
-export const MAX_PAGES = policy.addon.approvalPages;
+/** Items on each page of a list read. Clockify gives at most 200. */
+export const PAGE_SIZE = policy.addon.directorySize;
+/** Pages of approval requests that one look-up reads before it stops. */
+export const MAX_PAGES = policy.addon.directoryPages;
 
 /** One time entry of a submitted timesheet on a project of a client. */
 export interface Entry {
@@ -112,8 +116,11 @@ export function submission(item: Listed): Submission {
 }
 
 /**
- * Find approval requests with one bounded walk over the list of one status. unknown: the walk stopped at its bound, or
- * a page came incomplete, so a request that the walk did not see may still be there.
+ * Find approval requests in the list of one status. The newest change comes first, so a new timesheet is on the first
+ * page. A decision about another request moves the rest of the list up while the add-on reads it, and a request can move
+ * from a page that comes next to one that was read. So before it says unlisted it reads the pages again from the last
+ * one to the first. unknown: the walk stopped at its bound, or a page came incomplete, so a request that the walk did
+ * not see may still be there.
  */
 export async function findAll(
   clockify: Reader,
@@ -122,24 +129,34 @@ export async function findAll(
 ): Promise<(requestId: string) => Found> {
   const listed = new Map<string, Found>();
   let end: Found = { kind: "unlisted" };
+  let last = 1;
   const incomplete = () => (end = { kind: "unknown" });
-  for await (const { items } of iterPages(
-    (page: PaginatedRequest) => clockify.approvals.list({ ...page, status }),
-    {},
-    {
-      pageSize: PAGE_SIZE,
-      maxPages: MAX_PAGES,
-      onTruncated: incomplete,
-      onPartialPage: incomplete,
-    },
-  )) {
-    for (const item of items) {
-      const id = item.approvalRequest?.id;
-      if (id && requestIds.includes(id))
-        listed.set(id, { kind: "listed", item });
+  /** Read pages until every request is found. */
+  const read = async (options: IterOptions) => {
+    for await (const { items, page } of iterPages(
+      (request: PaginatedRequest) =>
+        clockify.approvals.list({
+          ...request,
+          status,
+          "sort-column": "UPDATED_AT",
+          "sort-order": "DESCENDING",
+        }),
+      {},
+      { pageSize: PAGE_SIZE, onPartialPage: incomplete, ...options },
+    )) {
+      last = page;
+      for (const item of items) {
+        const id = item.approvalRequest?.id;
+        if (id && requestIds.includes(id))
+          listed.set(id, { kind: "listed", item });
+      }
+      if (listed.size === requestIds.length) break;
     }
-    if (listed.size === requestIds.length) break;
-  }
+    return listed.size < requestIds.length && end.kind === "unlisted";
+  };
+  let missing = await read({ maxPages: MAX_PAGES, onTruncated: incomplete });
+  for (let page = last - 1; missing && page > 0; page--)
+    missing = await read({ startPage: page, maxPages: 1 });
   return (requestId) => listed.get(requestId) ?? end;
 }
 

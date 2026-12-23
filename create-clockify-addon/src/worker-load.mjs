@@ -31,6 +31,8 @@ export const weekHours = weekDays * hours.length;
  */
 const rise = 1.1;
 export const people = 300;
+/** A large workspace. Nobody waits here for that many people: the kit stops a job as early as if they were there. */
+const manyPeople = 2_000;
 /** How many records of each kind a new person gets. */
 const recordsEach = 2;
 /** The start of the IDs that no other record of the emulator has. */
@@ -42,10 +44,20 @@ const notes =
 
 /**
  * The same database, with `note()` called for each query that it gets. `atomic` sends one batch. The kit counts the
- * queries too, and stops a job before the limit of D1. It stops none while `act` of `withoutStop` runs.
+ * queries too, and stops a job before the limit of D1. It stops none while `act` of `withoutStop` runs, and while `act`
+ * of `asIf` runs each query counts so many `times` for it.
  */
 export function countedDatabase(db, note) {
-  let stops = true;
+  let times = 1;
+  /** Let one query count as `each` for the kit while `act` runs. */
+  const counting = async (each, act) => {
+    times = each;
+    try {
+      return await act();
+    } finally {
+      times = 1;
+    }
+  };
   const counted = (send) => (statements) => {
     note();
     return send(statements);
@@ -55,16 +67,10 @@ export function countedDatabase(db, note) {
       ...db,
       run: counted(db.run),
       atomic: counted(db.atomic),
-      ...(db.queries && { queries: () => (stops ? db.queries() : 0) }),
+      ...(db.queries && { queries: () => db.queries() * times }),
     },
-    async withoutStop(act) {
-      stops = false;
-      try {
-        return await act();
-      } finally {
-        stops = true;
-      }
-    },
+    withoutStop: (act) => counting(0, act),
+    asIf: counting,
   };
 }
 
@@ -158,8 +164,15 @@ const inOneQuery =
  * The kit stops a job before the limit of D1. That is right when the next runs do the rest, so such a job runs on as long
  * as each round does something new, which `done` tells. A job that only did the same again would never end. One more run
  * `withoutStop` shows how many queries it needs.
+ *
+ * A job that fits here can still never end in a larger workspace. So a job that sends about one query for each person
+ * runs once more `asIf` each query was as many as `manyPeople` need. That tells whether its next runs would do the rest.
  */
-export async function peopleCheck(jobs, work, { week, withoutStop, done }) {
+export async function peopleCheck(
+  jobs,
+  work,
+  { week, withoutStop, asIf, done },
+) {
   const id = "jobs.people";
   // `ends` holds the run that ended the work of a job each time, and `parts` the most runs that shared it.
   const all = jobs.map((job) => ({ ...job, runs: [], ends: [], parts: 1 }));
@@ -172,13 +185,13 @@ export async function peopleCheck(jobs, work, { week, withoutStop, done }) {
   let repeated = [];
   let unfinished = [];
   /** Start the jobs, and those that the kit stops again until their work is done. */
-  const toTheEnd = async (start) => {
+  const toTheEnd = async (start, some = all) => {
     let at;
     const from = new Map(all.map((one) => [one, one.runs.length]));
     const since = (one) => one.runs.length - from.get(one);
     const stopped = () =>
-      all.filter((one) => since(one) && one.runs.at(-1).atLimit);
-    await runOnce(all, start);
+      some.filter((one) => since(one) && one.runs.at(-1).atLimit);
+    await runOnce(some, start);
     // A job that goes on moves the clock, and its work began before that.
     if (start) at = hourOf(week.now());
     let open = stopped();
@@ -198,7 +211,7 @@ export async function peopleCheck(jobs, work, { week, withoutStop, done }) {
     }
     if (again) repeated = open;
     else unfinished = open;
-    for (const one of all.filter(since)) {
+    for (const one of some.filter(since)) {
       one.ends.push({ ...one.runs.at(-1), at });
       if (one.runs.slice(from.get(one)).some(({ atLimit }) => atLimit))
         one.parts = Math.max(one.parts, since(one));
@@ -244,6 +257,7 @@ export async function peopleCheck(jobs, work, { week, withoutStop, done }) {
       );
       const sum = runs.reduce((total, { queries }) => total + queries, 0);
       return {
+        job,
         queries: top.queries,
         heavy: repeated.includes(one) || top.queries > maxQueries,
         unfinished: unfinished.includes(one),
@@ -275,6 +289,23 @@ export async function peopleCheck(jobs, work, { week, withoutStop, done }) {
   ].filter(Boolean);
   if (wrong.length) return { id, status: "fail", message: wrong.join(" ") };
   const inParts = list("inParts", "parts");
+  const linear = ran.filter(
+    ({ runs, parts }) =>
+      parts === 1 && runs.some(({ queries }) => queries >= people / 2),
+  );
+  if (linear.length)
+    await asIf(manyPeople / people, () => toTheEnd(undefined, linear));
+  const tooLarge = found
+    .filter(({ job }) =>
+      repeated.some(
+        (one) =>
+          one.job === job &&
+          // The kit stops no query that the job itself sends, so a longer run does not show where it would break off.
+          one.runs.at(-1).queries <= (maxQueries * people) / manyPeople,
+      ),
+    )
+    .map(({ most }) => most.replace(/\)$/, ` with ${people})`))
+    .join(", ");
   const missed = all
     .filter(({ runs }) => !runs.length)
     .map(({ job }) => job)
@@ -282,8 +313,10 @@ export async function peopleCheck(jobs, work, { week, withoutStop, done }) {
   return {
     id,
     // A job can have its work on one day only, and the first seven steps are the days.
-    status: week && seen < weekDays ? "warn" : "pass",
+    status: tooLarge || (week && seen < weekDays) ? "warn" : "pass",
     message: [
+      tooLarge &&
+        `In a workspace with ${number(manyPeople)} people these jobs would not come to their end: ${tooLarge}. The kit stops a run before the ${number(maxQueries)} queries that Cloudflare allows, and the next one begins with the first person again or waits for the next period of the job. Do a part in each run: a projection keeps everybody's entries, ctx.processRow and ctx.deliver know what is done, and any other job stores how far it came and runs every 5 minutes. Ignore this when no workspace gets that large.`,
       `In a workspace with ${people} people, each run of a job sends at most ${number(maxQueries)} queries to D1. The most: ${found[0].most}.`,
       week &&
         (seen < week.steps
