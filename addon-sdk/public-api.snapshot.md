@@ -9377,8 +9377,8 @@ export interface LimitedSettings {
     }): Promise<string[]>;
     /**
      * Send the add-on one request with `send`, and refuse each of its writes until it answers. Without `send`, an admin
-     * saves the managed settings with other values. Returns the first refused write, and how long the answer took on the
-     * emulator's clock, on which an add-on of `openTwin` pauses. The emulator ends a request that gets no answer.
+     * saves the managed settings with other values. Returns the first refused write, and how long after it the answer came on
+     * the emulator's clock, on which an add-on of `openTwin` pauses. The emulator ends a request that gets no answer.
      */
     whileLimited(send?: () => Promise<unknown>): Promise<{
         readonly write?: string;
