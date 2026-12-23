@@ -39,10 +39,10 @@ describe("secure server example", () => {
       workspaceId: "ws-test",
       addonId: "addon-test",
       backendUrl: "https://backend.example/api",
-      workspaceRole: "OWNER",
     } as const;
     const token = await signTestToken(privateKey, key, claims);
-    const component = await addon.handle(createTestComponentRequest(token));
+    const pageToken = await signTestToken(privateKey, key, { ...claims, workspaceRole: "OWNER" });
+    const component = await addon.handle(createTestComponentRequest(pageToken));
     expect(component.headers?.["content-security-policy"]).toContain(
       "frame-ancestors " + parentOrigin,
     );

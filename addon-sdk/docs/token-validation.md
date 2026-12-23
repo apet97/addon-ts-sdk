@@ -98,6 +98,8 @@ A plain JavaScript caller that omits the event type or the stored token gets a t
 
 The lifecycle and component helpers read their header or query parameter. They reject duplicate `x-addon-lifecycle-token` headers and duplicate `auth_token` parameters.
 
+The lifecycle helpers refuse a token with a `workspaceRole`, with the reason `invalid-token`. Clockify signs every token of an add-on with one key, and puts the component token into the address of the page. So each person who opens a page has a token with a valid signature, and could otherwise change the settings or remove the installation with it. Only the component token has a role.
+
 | Wrapper                                   | Behavior                                                                                                                                                                                                                                                       |
 | ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `withClockifyVerifiedRequest()`           | Returns `401` for any failed verification                                                                                                                                                                                                                      |

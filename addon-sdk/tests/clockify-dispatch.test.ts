@@ -79,11 +79,10 @@ describe("verified endpoint registration", () => {
     const keys = await generateTestKeys();
     const parser = new ClockifySignatureParser(base.key, keys.publicKey);
     const payload = buildInstalledPayload();
-    const token = await signTestToken(keys.privateKey, base.key, {
-      workspaceId: payload.workspaceId,
-      addonId: payload.addonId,
-      workspaceRole: "ADMIN",
-    });
+    const { workspaceId, addonId } = payload;
+    const sign = (claims: object) =>
+      signTestToken(keys.privateKey, base.key, { workspaceId, addonId, ...claims });
+    const [token, pageToken] = [await sign({}), await sign({ workspaceRole: "ADMIN" })];
     const addon = new ClockifyAddon({ ...base });
     const roles: ClockifyWorkspaceRole[] = ["ADMIN"];
     const component = {
@@ -98,7 +97,7 @@ describe("verified endpoint registration", () => {
       (_req, claims) => ({ body: claims.workspaceRole }),
     );
     roles.length = 0;
-    expect((await addon.handle(createTestComponentRequest(token, { path: "/ui" }))).body).toBe(
+    expect((await addon.handle(createTestComponentRequest(pageToken, { path: "/ui" }))).body).toBe(
       "ADMIN",
     );
     addon.registerVerifiedComponent(
@@ -106,9 +105,12 @@ describe("verified endpoint registration", () => {
       { parser, requiredRoles: ["OWNER"] },
       () => ({}),
     );
-    expect(await addon.handle(createTestComponentRequest(token, { path: "/owner" }))).toMatchObject(
-      { status: 403, headers: { "content-type": "application/json; charset=utf-8" } },
-    );
+    expect(
+      await addon.handle(createTestComponentRequest(pageToken, { path: "/owner" })),
+    ).toMatchObject({
+      status: 403,
+      headers: { "content-type": "application/json; charset=utf-8" },
+    });
     addon.registerVerifiedInstalledLifecycle("/installed", { parser }, (_req, body, claims) => ({
       body: [body.workspaceId, claims.workspaceId],
     }));

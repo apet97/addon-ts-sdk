@@ -700,6 +700,11 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- A lifecycle route refuses the token of a page. Clockify signs all tokens of an add-on with one key and puts the token
+  of a page into its address, so each member who opened a page could send `SETTINGS_UPDATED`, `STATUS_CHANGED`, `DELETED`
+  or `INSTALLED` with it: change the settings of the admins, or remove the installation with its data.
+  `verifyClockifyLifecycleRequest` and every route that uses it now answer 401 to a token with a `workspaceRole`. Update
+  each add-on that runs an earlier version.
 - `jobs.people` of `--ready` starts the jobs at 09:00 UTC of each day first, and goes on with the next hour when a run sends
   more queries than ever before. Before, the 30 seconds could end before the busiest hour. The check warns when they end
   before the seventh day. That stood in a line with `pass`.
