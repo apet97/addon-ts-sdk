@@ -1,8 +1,17 @@
 import { client, peer, sdk } from "./compile.mjs";
 import { wraps } from "./syntax.mjs";
 
-/** The handlers that run again after an error: a job by itself, and a webhook because Clockify sends the delivery again. */
-const repeated = ["Job", "ProjectionReconciled", "Webhook"];
+/**
+ * The handlers that run again after an error: a job by itself, and one that gets a delivery because Clockify sends the
+ * delivery again.
+ */
+const repeated = [
+  "Job",
+  "ProjectionReconciled",
+  "ProjectionChanged",
+  "Webhook",
+];
+const getsDelivery = /^(?:webhooks\.|projections\.[^.]+\.changed$)/;
 
 /** The operations that make a new record. The other writes change one that exists. */
 const makesRecord = /\.(?:create|duplicate|copy|submit)/;
@@ -124,7 +133,7 @@ export function writeChecks(analysis) {
       says: (id, at) =>
         `${id} sends ${operation} at ${at} ${waysOf(access, id).includes("bare") ? "without writeOnce" : "in a function that the check cannot follow to writeOnce"}, and Clockify applies this write again each time that it comes.`,
       advice: (id) => {
-        const inWebhook = id.startsWith("webhooks.");
+        const inWebhook = getsDelivery.test(id);
         const unnamed = findOperation(operation)?.actsOnCurrent !== undefined;
         const send = makesRecord.test(operation)
           ? `Send a new record with ctx.processRow({ rowKey, marker, send, readBack }), which stores the key before the send and sends once for each key. Its send makes the create with runWrite(() => ctx.clockify.${operation}(…)) from "${client}/write-outcome".`

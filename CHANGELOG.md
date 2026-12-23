@@ -1379,6 +1379,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   as `examples/long-entry-flag` does; `--workflow verify` writes it on every passing run.
 - `create-clockify-addon --host --offline` was refused as an unknown option combination; `--offline` is accepted
   again.
+- `create-clockify-addon --check` reports `E_BARE_WRITE` in the `changed` handler of a projection too. Clockify sends its
+  delivery again after an error, as for a webhook, so such an add-on made an expense twice without a word from the check.
 
 ### Maintainer tools
 
