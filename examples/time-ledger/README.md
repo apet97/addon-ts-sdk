@@ -49,7 +49,7 @@ rate limits, repeated pages, lost and repeated deliveries, an upgrade from migra
 [`tests/overlap.test.ts`](tests/overlap.test.ts) changes an entry while the add-on still handles its last webhook, and
 refuses the add-on's reads.
 
-[`tests/planted.json`](tests/planted.json) lists bugs. `npm run planted` plants each in a copy of the app and warns
+[`tests/planted.json`](tests/planted.json) lists bugs. `npm run planted` plants each in a copy of the app and fails
 when no test notices it.
 
 | Output or input          | Values in the runs                                                  | Planted bug                                 |

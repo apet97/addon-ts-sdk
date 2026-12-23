@@ -109,7 +109,7 @@ read through `timeEntriesIn` loses one of the two:
 - an approved value never changes silently (after the work settles)
 - every confirmed week whose time did not change is exported, once (after the work settles)
 
-[`tests/planted.json`](tests/planted.json) lists bugs. `npm run planted` plants each in a copy of the app and warns
+[`tests/planted.json`](tests/planted.json) lists bugs. `npm run planted` plants each in a copy of the app and fails
 when no test notices it. Eleven break an invariant (among them a swapped approver and confirmer, a Monday-to-Monday week,
 a week that drops Sunday, a line that pays only billable time, one that counts a running timer and one that sends
 the week to Clockify's entry list as two UTC instants), one breaks the

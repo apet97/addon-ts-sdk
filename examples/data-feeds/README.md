@@ -75,7 +75,7 @@ missing, a second currency):
 4. a revoked feed or an owner without admin access serves nothing
 5. uninstall leaves no rows and no working feed
 
-[`tests/planted.json`](tests/planted.json) lists bugs. `npm run planted` plants each in a copy of the app and warns when no test
+[`tests/planted.json`](tests/planted.json) lists bugs. `npm run planted` plants each in a copy of the app and fails when no test
 notices it: skipping the owner's access check, serving hidden amounts as 0, labelling every amount with one currency,
 a report range that drops the last day, a report read in UTC, rows that read money from the time report's group
 instead of their own measure's, a feed that ignores its project, client or user filter, eight changes to the
