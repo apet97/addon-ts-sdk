@@ -58,7 +58,7 @@
     "people.covered": {
       "choice": "everyone",
       "by": "open",
-      "reason": "The page lists the entries of every person."
+      "reason": "The page lists the entries of every person. Clockify documents that its list of people leaves out limited accounts, such as people who only use a kiosk. Their entries can be missing."
     },
     "people.inactiveUsers": {
       "choice": "included",
