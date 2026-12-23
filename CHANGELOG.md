@@ -828,6 +828,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   `users.list`, which it named before, say `MONDAY` for everybody.
 - The decision `people.viewers` has the answer `owner`: the owner of the workspace alone, and an admin is refused.
   `decisions.tested` asks for a test with an admin then.
+- The local host waits for the jobs that an event started before it reports the event, and `--host` waits for all of
+  them before it uninstalls. So an error of a job no longer counts for the next event, or gets lost. `host.settled()`
+  does the same in a test.
 - `checkInvariants` no longer blames a job that makes one total of all people and stops when the requests of one of them
   fail. A total without this person would be wrong.
 - `ctx.deliver` reads the messages that wait with one query for many. Before, 850 messages to addresses that fail used up

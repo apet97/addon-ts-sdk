@@ -1189,6 +1189,8 @@ export interface LocalHost {
       readonly value: unknown;
     }[],
   ): Promise<{ readonly status: number }>;
+  /** Wait until no job of the add-on runs. It gives false when one still does after 15 seconds. */
+  settled(): Promise<boolean>;
   /** Uninstall and count, by table, the rows of any table that still hold the workspace's ID. A clean uninstall leaves none. */
   uninstall(): Promise<{
     readonly status: number;

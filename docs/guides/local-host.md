@@ -128,7 +128,8 @@ secrets.
 
 `db` and `codec` are those of `addon.ready`. Without a `codec` the host makes a key of its own, so `ctx.secrets` and signed
 links work, and nothing can read the stored values after the host ends. `host.errors` holds what the add-on reported,
-each with the text of the error and of its causes in `message`.
+each with the text of the error and of its causes in `message`. `trigger(event)` waits for the jobs that
+the event started, so an error of such a job belongs to this event. `host.settled()` waits for the jobs that something else started.
 
 An add-on that declares outside services talks to a stand-in on this machine, and no call reaches the internet.
 `host.outside.calls` holds what the add-on sent. The stand-in answers 200 until `host.outside.answerNext` says otherwise:

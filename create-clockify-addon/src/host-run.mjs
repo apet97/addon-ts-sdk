@@ -111,11 +111,23 @@ export async function main(load, input) {
     report.webhooks = [];
     for (const event of options.triggers ?? declared)
       report.webhooks.push(await host.trigger(event));
+    const ended = await host.settled();
+    report.uninstall = await host.uninstall();
     const state = await host.state();
     report.clockifyRequests = state.requests.length;
     report.refusals = state.refusals;
-    report.errors = state.errors;
-    report.uninstall = await host.uninstall();
+    report.errors = [
+      ...state.errors,
+      ...(ended
+        ? []
+        : [
+            {
+              source: "job",
+              message:
+                "A job still ran after 15 seconds, so this report does not show how it ends.",
+            },
+          ]),
+    ];
     report.blocked = [...host.blocked];
   } finally {
     await host.close();
