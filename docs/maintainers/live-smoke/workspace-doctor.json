@@ -1,0 +1,46 @@
+{
+  "example": "workspace-doctor",
+  "startedAt": "2026-12-23T15:41:21.687Z",
+  "finishedAt": "2026-12-23T15:42:36.797Z",
+  "environment": "developer.clockify.me",
+  "workspaceSha256": "5c6c23d8e43014286aa8df936a528671be1a5be92e5315a51a752bf432f7a4a1",
+  "steps": [
+    {
+      "step": "Clockify installs the add-on",
+      "ms": 8792
+    },
+    {
+      "step": "Clockify signs a token for the person who opens the page",
+      "ms": 490
+    },
+    {
+      "step": "A change in Clockify: NEW_TIME_ENTRY",
+      "ms": 247
+    },
+    {
+      "step": "POST /actions/diagnose is accepted",
+      "ms": 1672
+    },
+    {
+      "step": "The page shows the time that is not billable, with the entry as evidence",
+      "ms": 76
+    },
+    {
+      "step": "A change in Clockify: TIME_ENTRY_DELETED",
+      "ms": 411
+    },
+    {
+      "step": "Clockify uninstalls the add-on",
+      "ms": 55487
+    },
+    {
+      "step": "The add-on's database holds no row of the workspace",
+      "ms": 2
+    },
+    {
+      "step": "The records of the run are gone from Clockify",
+      "ms": 1133
+    }
+  ],
+  "refusedDeliveries": 0
+}
