@@ -1368,6 +1368,8 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 
 ### Added
 
+- `npm run deploy` asks the D1 database which migrations ran, and does not deploy a spec that has other statements for one
+  of them. The add-on refuses to start on such a database, so every installation got 503 until the next deploy.
 - `create-clockify-addon --regenerate` says when a structured setting seems to have a new ID. Each workspace keeps what it
   saved under the old ID, and the add-on used the default of the new one without a word.
 - `ADDON_KEY_NEW` changes the key that encrypts the stored tokens and `ctx.secrets`. A start with both keys saves every

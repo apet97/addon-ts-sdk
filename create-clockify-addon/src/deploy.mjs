@@ -10,6 +10,7 @@ import { workerVariables } from "./outside.mjs";
 import { run } from "./project-tools.mjs";
 import { placeholderKey } from "./spec-rules.mjs";
 import { refuse } from "./schema.mjs";
+import { ownMigrations } from "./stored-tables.mjs";
 import { bundleAddon, placeholderD1, tail, workerConfig } from "./workflow.mjs";
 
 const deployFolder = "dist/deploy";
@@ -34,9 +35,63 @@ function setVar(text, name, value) {
     : `${text.trimEnd()}\n\n[vars]\n${line}\n`;
 }
 
+/** The rows in the output of `wrangler d1 execute --json`, which can start with other lines. */
+function readRows(output) {
+  try {
+    const [{ results }] = JSON.parse(output.slice(output.search(/^\[/m)));
+    return Array.isArray(results) ? results : [];
+  } catch {
+    return [];
+  }
+}
+
 async function hasMigrations(target) {
   const names = await readdir(join(target, "migrations")).catch(() => []);
   return names.some((name) => name.endsWith(".sql"));
+}
+
+/**
+ * Why the add-on would not start on its database: a migration that ran there has other statements now. `rows` holds the
+ * version and the digest of each one that ran. The SDK itself compares them, in a database in memory.
+ */
+async function changedMigration({ key, spec, rows, target }) {
+  const { migrate, sql } = peer(
+    "@apet97/clockify-addon-sdk/stores/sql",
+    target,
+  );
+  const { createSqliteDatabase } = peer(
+    "@apet97/clockify-addon-sdk/stores/sqlite",
+    target,
+  );
+  const namespace = `addon:${key}`;
+  const ran = new Set(rows.map(({ version }) => version));
+  const migrations = ownMigrations(spec).filter(({ version }) =>
+    ran.has(version),
+  );
+  if (!migrations.length) return;
+  const db = createSqliteDatabase(":memory:");
+  try {
+    // The first call makes the two tables and stores what is there now. Then they get what the real database has.
+    await migrate(db, {
+      namespace,
+      migrations: migrations.map(({ version }) => ({
+        version,
+        statements: ["SELECT 1"],
+      })),
+    });
+    for (const { version, digest } of rows)
+      await db.run(
+        sql(
+          "UPDATE clockify_migration_digests SET digest = ? WHERE version = ?",
+          [digest, version],
+        ),
+      );
+    await migrate(db, { namespace, migrations });
+  } catch (error) {
+    return error.message;
+  } finally {
+    db.close();
+  }
 }
 
 async function checkManifest(url, expected, sdk, { attempts = 20 } = {}) {
@@ -156,6 +211,29 @@ export async function deployAddon({
 
   // D1: reuse the database named in wrangler.toml, or create it, and keep its ID in wrangler.toml.
   const database = wrangler && tomlValue(wrangler, "database_name");
+  if (database && spec.migrations && !wrangler.includes(placeholderD1)) {
+    const found = await wranglerRun(
+      [
+        "d1",
+        "execute",
+        database,
+        "--remote",
+        "--json",
+        "--command",
+        `SELECT version, digest FROM clockify_migration_digests WHERE namespace = 'addon:${manifest.key.replaceAll("'", "''")}'`,
+      ],
+      "wrangler d1 execute",
+    );
+    // Without an answer, as before the first request, the add-on still checks them when it starts.
+    const rows = found.code === 0 ? readRows(found.output) : [];
+    const changed = await changedMigration({
+      key: manifest.key,
+      spec,
+      rows,
+      target,
+    });
+    if (changed) fail(`${changed} Nothing was deployed.`);
+  }
   if (database && wrangler.includes(placeholderD1)) {
     const info = await wranglerRun(
       ["d1", "info", database, "--json"],
