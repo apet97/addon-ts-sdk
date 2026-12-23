@@ -27,7 +27,15 @@ import { loadSubject, recoverSubject } from "../jobs/repair";
 import { isOpenConflict, openKey } from "../jobs/subjects";
 import { reportAddonError, type AddonErrorReporter } from "../shared/addon";
 import { sleepOrAbort } from "../shared/retry";
-import { firstRow, sql, sqlInt, sqlOptionalText, sqlText, type SqlDatabase } from "../stores/sql";
+import {
+  firstRow,
+  sql,
+  sqlInt,
+  sqlOptionalText,
+  sqlText,
+  type SqlDatabase,
+  type SqlStatement,
+} from "../stores/sql";
 import { AddonDefinitionError } from "./common";
 import { InstallationRemoved, type Fence, type WaitUntil } from "./context";
 import { deliveries, type Deliver, type DeliveryRules } from "./deliver";
@@ -638,12 +646,28 @@ export async function startRunners(
               const result = await run({
                 ...visible,
                 ...bound,
+                // `start` answers for itself when the invocation has no room.
+                jobs: { ...asking(own, spend), start: own.start },
+                ...(room && {
+                  db: {
+                    ...visible.db,
+                    ...asking(
+                      {
+                        run: (statement: SqlStatement) => db!.run(statement),
+                        atomic: (statements: readonly SqlStatement[]) => db!.atomic(statements),
+                      },
+                      spend,
+                    ),
+                  },
+                  storage: asking(bound.storage, spend),
+                  secrets: asking(bound.secrets, spend),
+                  links: asking(bound.links, spend),
+                }),
                 workspaceId,
                 addonId,
                 subjectId,
                 kind,
                 data: context.subject.data,
-                jobs: forInstallation({ workspaceId, addonId }, bind, waitUntil, `job ${name}`),
                 deliver: messages.deliver,
                 async sleep(ms) {
                   if (!Number.isFinite(ms) || ms < 0)
@@ -844,6 +868,18 @@ export async function startRunners(
       return local.accepting();
     },
   };
+}
+
+/** The same methods, each of which calls `ask` first. What it throws rejects the call. */
+function asking<T extends object>(target: T, ask: () => void): T {
+  const methods = Object.entries(target).map(([name, method]) => [
+    name,
+    async (...input: unknown[]) => {
+      ask();
+      return (method as (...input: unknown[]) => unknown).apply(target, input);
+    },
+  ]);
+  return Object.fromEntries(methods) as T;
 }
 
 function publicJobContext(
