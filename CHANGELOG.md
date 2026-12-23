@@ -732,6 +732,11 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- The error log and `onError` name Clockify only for a failure of Clockify. When a calendar, a chat or a bank answered with
+  an error, or a webhook or a job threw the kit's own `HttpError`, the line said "Clockify request failed". An `HttpError`
+  now shows its own text, and another error with a status says "A request failed (HTTP 503).".
+- The error log names each error that one error collects. A refused connection to a host name with two addresses, such as
+  PostgreSQL at `localhost`, was only "[redacted]".
 - The Express adapter gives a handler the query of the address, as the other adapters do. With Express 4, or the extended
   query parser of Express 5, `f[status]=open` and more than 20 values of one name arrived as "[object Object]". A change
   that a middleware makes to `req.query` no longer reaches the handler when the address has a query.

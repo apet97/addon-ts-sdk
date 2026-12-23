@@ -1,3 +1,4 @@
+import { NotFoundError } from "@apet97/clockify115-sdk/errors";
 import { describe, expect, it, vi } from "vitest";
 import { handleFetchRequest } from "../src/adapters/fetch";
 import { Addon } from "../src/shared/addon";
@@ -11,6 +12,7 @@ import {
   formatAddonError,
   redactClockifyError,
 } from "../src/clockify/clockify-observability";
+import { HttpError } from "../src/define";
 import type { AddonRequest } from "../src/shared/request";
 
 function csp(options: ClockifySecurityHeaderOptions) {
@@ -239,9 +241,57 @@ describe("Clockify error redaction", () => {
     [{ message: "private does not have permission PRIVATE_NAME." }, ""],
     [{ message: "You don't have permission to see private" }, ""],
   ])("names only the scope of the answer %j", (body, scope) => {
-    const upstream = Object.assign(new Error("private answer"), { statusCode: 401, body });
+    const upstream = Object.assign(new Error("private answer"), {
+      name: "ClockifyApiError",
+      statusCode: 401,
+      body,
+    });
     expect(redactClockifyError(upstream).message).toBe(
       `Clockify request failed (HTTP 401).${scope && ` The add-on lacks the scope${scope}`}`,
+    );
+  });
+
+  it.each([
+    ["the kit's HttpError", new HttpError(502, "The bank did not take the invoice.")],
+    [
+      "the kit's HttpError with a secret",
+      new HttpError(502, "The bank refused token value."),
+      "[redacted]",
+    ],
+    [
+      "another service",
+      Object.assign(new Error("private answer"), {
+        statusCode: 503,
+        body: "private",
+        rawResponse: { url: "https://api.bank.test/v1/private?x=1" },
+        cause: new Error("private"),
+      }),
+      "A request failed (HTTP 503). Caused by: A request failed.",
+    ],
+    ["a Clockify answer", new NotFoundError({}), "Clockify request failed (HTTP 404)."],
+    [
+      "a service that failed after Clockify did",
+      Object.assign(new Error("private"), { status: 500, cause: new NotFoundError({}) }),
+      "A request failed (HTTP 500). Caused by: Clockify request failed (HTTP 404).",
+    ],
+  ])("names Clockify only for its own failures: %s", (_, error, line = error.message) => {
+    expect(formatAddonError(error, { source: "job" })).toBe(`[clockify-addon] job: ${line}`);
+  });
+
+  it("names each error of a list, also when the list has no message", () => {
+    const refused = ["connect ECONNREFUSED ::1:1", "connect ECONNREFUSED 127.0.0.1:1"];
+    // As Node makes it for a host name with two addresses: the empty message is no field of the error.
+    const connection = new AggregateError(refused.map((text) => new Error(text)));
+    const line = `Several errors [${refused.join("; ")}]`;
+    expect(formatAddonError(connection, { source: "storage" })).toBe(
+      `[clockify-addon] storage: ${line}`,
+    );
+    const writes = new AggregateError(
+      [new Error("one", { cause: connection }), new NotFoundError({})],
+      "Two writes failed.",
+    );
+    expect(formatAddonError(writes, { source: "job" })).toBe(
+      `[clockify-addon] job: Two writes failed. [one Caused by: ${line}; Clockify request failed (HTTP 404).]`,
     );
   });
 
