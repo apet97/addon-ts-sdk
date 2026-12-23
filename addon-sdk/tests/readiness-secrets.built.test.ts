@@ -209,7 +209,7 @@ it.each([
     "pass",
     "ctx.secrets",
     save('await ctx.secrets.put("signing", signing.secret);'),
-    /No table holds a typed secret/,
+    /No page and no table holds a typed secret/,
   ],
   [
     "warn",
@@ -230,6 +230,37 @@ it.each([
     expect(check?.status).toBe(status);
     expect(check?.message).toMatch(message);
     expect(found("logs.redacted")?.status).toBe("pass");
+  },
+  readinessTimeoutMs,
+);
+
+it(
+  "fails when a page shows a saved secret, which every other admin can then read",
+  async () => {
+    const { found } = await ready(spec, async (at) => {
+      await mkdir(dirname(at("src/lib/fields.ts")), { recursive: true });
+      await writeFile(at("src/lib/fields.ts"), fields);
+      await writeFile(
+        at("src/handlers/settings.ts"),
+        settings
+          .replace("form, secret", "form, html")
+          .replace(
+            "= (ctx) =>\n  defineComponent",
+            '= async (ctx) => {\n  const saved = await ctx.secrets.get("signing");\n  return defineComponent',
+          )
+          .replace("body: form(", "body: html`<p>${saved}</p>${form(")
+          .replace('submit: "Save" }),', 'submit: "Save" })}`,')
+          .replace("})(ctx);", "})(ctx);\n};"),
+      );
+      await writeFile(
+        at("src/handlers/actions.save.ts"),
+        save('await ctx.secrets.put("signing", signing.secret);'),
+      );
+    });
+    expect(found("secrets.stored")).toMatchObject({
+      status: "fail",
+      message: expect.stringMatching(/signing of \/actions\/save.*GET \/settings/),
+    });
   },
   readinessTimeoutMs,
 );

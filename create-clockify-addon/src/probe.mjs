@@ -236,6 +236,8 @@ export async function main(load, output, again) {
     Boolean(findOperation(operation) && pagesOf(behavior, operation));
   const { pathname: basePath } = new URL(manifest.baseUrl);
   const names = watchNames();
+  /** The pages that showed a secret which a person typed. */
+  const secretPages = new Set();
   /** Let the checks look at each answer of the add-on. `other` tells that the second workspace got it. */
   const shown = (handler, other) => async (request) => {
     const response = await handler(request);
@@ -247,6 +249,8 @@ export async function main(load, output, again) {
       text: await cloneOf(response).text(),
     };
     names.answer(answer);
+    if (request.method === "GET" && answer.text.includes(typed))
+      secretPages.add(answer.at);
     second.answer(answer, other);
     return response;
   };
@@ -467,6 +471,7 @@ export async function main(load, output, again) {
         pages,
         errors,
         typed,
+        secretPages,
         directory,
         fixtures,
         exampleDeliveries,

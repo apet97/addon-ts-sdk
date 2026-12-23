@@ -717,7 +717,8 @@ that a tool can read. The checks are:
   the add-on has a scheduled job, which may repair the write later.
 - `tokens.stored`: no table of the database holds the installation token in
   plain text, read just before removal.
-- `secrets.stored`: no table holds a secret that a person types in plain text.
+- `secrets.stored`: no table holds a secret that a person types in plain text, and no
+  page shows it again.
   When the check fills in a form with a `secret` field, it types an example there
   and looks for it in every table. It is a warning when the action does not accept
   the form. Keep such a secret with `ctx.secrets`.
