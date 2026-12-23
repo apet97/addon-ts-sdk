@@ -100,7 +100,7 @@ const apart = [
 it("finds a query that has a value of a request in its text", async () => {
   const directory = await mkdtemp(join(tmpdir(), "row-scope-"));
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
-  await generateFromSpec({ directory, spec: { ...spec, store: "sqlite" } as AddonSpec });
+  await generateFromSpec({ directory, spec: { ...spec, store: "sqlite" } as unknown as AddonSpec });
   await symlink(modules, join(directory, "node_modules"), "dir");
   const source = [
     'import { sql } from "@apet97/clockify-addon-sdk/stores/sql";',
