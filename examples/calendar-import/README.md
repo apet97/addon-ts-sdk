@@ -98,6 +98,8 @@ also brings back an event whose entry was deleted. An event of several days has 
   occurrence in another time zone, with a length of its own, or without a time.
 - A series that moves into other weeks counts as new: its old entries go and new ones come. The same holds when a
   calendar gives the later part of a split series an ID that does not name the first part, as Google does.
+- When Clockify did not say whether it made an entry, the event waits for you, also after its series moved into other
+  weeks. It gets a second entry only with **Bring in**.
 - It does not compare events with each other. An all-day event and a meeting on the same day both get an entry, so
   Clockify counts these hours twice. **Leave out** one of them.
 - It does not read holidays and time off of Clockify. An all-day event on such a day gets a working day.

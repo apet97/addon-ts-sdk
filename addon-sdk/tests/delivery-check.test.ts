@@ -358,6 +358,25 @@ export const helper = <M>(message: M) => ({ ...message, headers: { authorization
   return ctx.deliver("chat", { id, to: "", body: {} });`,
         null,
       ],
+      storedLate: [
+        `const id = crypto.randomUUID();
+  const result = await ctx.deliver("chat", { id, to: "", body: {} });
+  await ctx.storage.put("messages", id, result);`,
+        "E_MESSAGE_ID",
+      ],
+      timedLate: [
+        `const at = ctx.now();
+  const result = await ctx.deliver("chat", { id: \`report-\${at}\`, to: "", body: {} });
+  if (result.status === "delivered") await ctx.storage.put("sent", "last", { at });`,
+        "E_MESSAGE_ID",
+      ],
+      storedByName: [
+        `const id = crypto.randomUUID();
+  const send = () => ctx.deliver("chat", { id, to: "", body: {} });
+  await ctx.storage.put("messages", id, {});
+  return send();`,
+        null,
+      ],
     };
     const { findings } = await checked(
       {

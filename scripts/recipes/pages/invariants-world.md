@@ -38,7 +38,7 @@ Some things depend on what the request says, so the harness cannot add them. Wri
 - A client or a project is deleted while the add-on holds numbers about it.
 - A person removes a receiver while a job sends its messages.
 
-Each write that a handler declares in `uses` must reach Clockify in one run at least. A rule says nothing about a write that never happened, so the check fails and names the handler and the operation. Add the step or the record after which the add-on makes the write. When no run can make it, say why, and the report and the proposal show the reason: `untriedWrites: { "jobs.close timeEntries.update": "The emulator has no answer to it" }`.
+Each write that a handler declares in `uses` must reach Clockify in one run at least. A rule says nothing about a write that never happened, so the check fails and names the handler and the operation. Add the step or the record after which the add-on makes the write. When no run can make it, say why, and the report and the proposal show the reason: `untriedWrites: { "jobs.close timeEntries.update": "The emulator has no answer to it" }`. An outside service that gets data must get a request in one run too: `"outside.mail request"`.
 
 `--ready` asks for less: its check `work.seen` fails only when no write of the whole add-on was seen, neither in its own run nor in a test of the project. It prints the reasons that you give here.
 

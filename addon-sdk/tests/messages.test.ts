@@ -16,6 +16,7 @@ import {
   defineInvariants,
   formatInvariantReport,
   INVARIANT_REFUSED_MESSAGE,
+  outsideReceiver,
   seededRandom,
   type AddonInvariant,
   type InvariantWorld,
@@ -80,6 +81,11 @@ const hourly = {
 };
 const suite = (invariants: readonly AddonInvariant[] = []) =>
   defineInvariants({ ...failingWorld, steps: [hourly], invariants, runs: 4, length: 6 });
+
+const anyRule: AddonInvariant = {
+  name: "the job may run",
+  check: (world) => world.compared(1, "a run"),
+};
 
 const nobodyActs = {
   change: () => Promise.resolve(undefined),
@@ -239,7 +245,8 @@ describe("a refused message", { timeout: 120_000 }, () => {
   it.each([
     ["one run took them all, and then two shared them", [6, 3]],
     ["two runs shared them, and then one took them all", [3, 6]],
-    ["the two runs shared them in another way", [4, 1]],
+    // A run with one message shows nothing, so the world comes once more.
+    ["the two runs shared them in another way", [4, 1, 2]],
   ])("passes a job that goes on when %s", async (_how, split) => {
     const { options, ran } = twoRuns(
       (world) => split[world - 1]!,
@@ -249,7 +256,7 @@ describe("a refused message", { timeout: 120_000 }, () => {
       const report = await checkInvariants(options);
       expect(report.ok, formatInvariantReport(report)).toBe(true);
     });
-    expect(ran).toEqual([2, 2]);
+    expect(ran).toEqual(split.map(() => 2));
     expect(written).toEqual([
       "checkInvariants: the job remind went on to its other messages when chat refused one.",
     ]);
@@ -272,6 +279,41 @@ describe("a refused message", { timeout: 120_000 }, () => {
       expect(ran.slice(0, 2)).toEqual([2, 2]);
     },
   );
+
+  it("fails a job that stops at it when the run beside it takes the other messages each time", async () => {
+    let queue: string[] = [];
+    const addon = hourlyJob(async (ctx) => {
+      for (let id = queue.shift(); id; id = queue.shift()) {
+        const { status } = await ctx.deliver("chat", { id, to: "messages", body: { id } });
+        if (status === "refused") return;
+      }
+    });
+    const twice = {
+      name: "two events come at the same time",
+      async run(world: InvariantWorld) {
+        queue = ["message-0", "message-1", "message-2"];
+        await world.runSchedules();
+        const started = await world.action("/actions/again");
+        await world.finished(((await started.json()) as { subjectId: string }).subjectId);
+      },
+    };
+    const report = await checkInvariants({
+      addon,
+      ...suite(),
+      steps: [twice],
+      runs: 1,
+      length: 1,
+      faultRate: 0,
+    });
+    expect(report.failures).toMatchObject([
+      {
+        invariant: INVARIANT_REFUSED_MESSAGE,
+        message: expect.stringMatching(
+          /"message-0" of the job remind with HTTP 422, the job ended, and only another run at the same time sent its other messages for chat\./,
+        ),
+      },
+    ]);
+  });
 
   it("fails a job that leaves its other messages to the run an hour later", async () => {
     let open: string[] = [];
@@ -304,6 +346,40 @@ describe("a refused message", { timeout: 120_000 }, () => {
         message: expect.stringContaining("did not send 2 of the 2 other messages"),
       },
     ]);
+  });
+
+  it("fails a suite in which no job sends anything, and takes a reason for it", async () => {
+    // The job compares the day with a word that no day has, so it never sends.
+    const addon = hourlyJob(async (ctx) => {
+      const day = new Date(ctx.now()).toLocaleDateString("en-US", { weekday: "long" });
+      if (day !== "monday") return;
+      await ctx.deliver("chat", { id: day, to: "messages", body: { day } });
+    });
+    const report = await checkInvariants({ addon, ...suite([anyRule]) });
+    expect(report).toMatchObject({ ok: false, failures: [], untried: ["outside.chat request"] });
+    expect(formatInvariantReport(report)).toContain(
+      "No run sent anything to outside.chat in 4 runs, so a job that never sends would pass too.",
+    );
+    const untriedWrites = { "outside.chat request": "The rules of this suite are about pages" };
+    expect((await checkInvariants({ addon, ...suite([anyRule]), untriedWrites })).ok).toBe(true);
+    // The generated suite of the projections has no rule about messages.
+    expect((await checkInvariants({ addon, ...suite() })).ok).toBe(true);
+  });
+
+  it("asks for no message of a suite whose own receiver takes them", async () => {
+    const addon = reminders((send) => send("ana"));
+    const own = await outsideReceiver(addon.definition.outside);
+    try {
+      const report = await checkInvariants({
+        addon,
+        ...suite([anyRule]),
+        env: { variables: own.variables },
+      });
+      expect(report).toMatchObject({ ok: true, untried: [] });
+      expect(own.calls.length).toBeGreaterThan(0);
+    } finally {
+      await own.close();
+    }
   });
 
   it("says that a job never had two messages in one run", async () => {

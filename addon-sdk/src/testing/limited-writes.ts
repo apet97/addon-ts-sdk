@@ -38,7 +38,21 @@ export interface LimitedSettings {
    * `settled` waits for the jobs that the event started, and `later` runs the scheduled jobs, which may repair it.
    */
   lost(options?: { settled?(): Promise<unknown>; later?(): Promise<unknown> }): Promise<string[]>;
+  /**
+   * Send the add-on one request with `send`, and refuse each of its writes until it answers. Without `send`, an admin
+   * saves the managed settings with other values. Returns the first refused write, and how long after it the answer came on
+   * the emulator's clock, on which an add-on of `openTwin` pauses. The emulator ends a request that gets no answer.
+   */
+  whileLimited(send?: () => Promise<unknown>): Promise<{ readonly write?: string; ms: number }>;
 }
+
+interface Refusal {
+  readonly write: string;
+  readonly at: number;
+}
+
+/** A loop that sends again without a pause would never end. */
+const MOST_REFUSALS = 100;
 
 /** Stand between the add-on and the emulator. Call it before the add-on starts. */
 export function limitedSettings(clock: TwinEmulator, settings: unknown): LimitedSettings {
@@ -48,11 +62,17 @@ export function limitedSettings(clock: TwinEmulator, settings: unknown): Limited
   /** The refused writes that did not come again yet. */
   const waiting = new Map<string, string>();
   let limits = false;
+  /** The writes that were refused while a request of `whileLimited` waits for its answer. */
+  let refusals: Refusal[] | undefined;
   const fetch: typeof send = async (input, init) => {
     const request = new Request(input, init);
     if (!isWrite(request) || !request.headers.has(TOKEN)) return send(request);
     const path = new URL(request.url).pathname.replace(/^.*\/workspaces\/[^/]+/, "");
     const write = `${request.method} ${path}`;
+    if (refusals && refusals.length < MOST_REFUSALS) {
+      refusals.push({ write, at: clock.now() });
+      return limited();
+    }
     const kind = write.replace(/[0-9a-f]{24}/g, "{id}");
     const same = write + (await newRecord(request));
     if (limits && !met.has(kind)) {
@@ -65,21 +85,21 @@ export function limitedSettings(clock: TwinEmulator, settings: unknown): Limited
     return response;
   };
   Object.assign(clock, { fetch });
+  const save = (round: number) =>
+    clock.sendLifecycle("SETTINGS_UPDATED", { settings: otherSettings(settings, round) });
   return {
     get refused() {
       return met.size > 0;
     },
     async lost({ settled, later } = {}) {
-      const save = async (round: number) => {
-        const { ok } = await clock.sendLifecycle("SETTINGS_UPDATED", {
-          settings: otherSettings(settings, round),
-        });
+      const saved = async (round: number) => {
+        const { ok } = await save(round);
         await settled?.();
         return ok;
       };
       // A handler that takes none of these values says nothing about the limit.
-      limits = await save(1);
-      const ok = limits && (await save(2).finally(() => (limits = false)));
+      limits = await saved(1);
+      const ok = limits && (await saved(2).finally(() => (limits = false)));
       if (ok && waiting.size) await later?.();
       const lost = [...waiting.values()].map(
         (write) =>
@@ -87,8 +107,22 @@ export function limitedSettings(clock: TwinEmulator, settings: unknown): Limited
           `(HTTP 429). Let it start a job with ctx.jobs.start, and send each write there with writeOnce, which waits and ` +
           `sends it again.`,
       );
-      await save(0);
+      await saved(0);
       return lost;
+    },
+    async whileLimited(send = () => save(3)) {
+      const found: Refusal[] = [];
+      refusals = found;
+      try {
+        await send();
+      } catch (error) {
+        if (!(error instanceof Error && error.name === "TimeoutError")) throw error;
+      } finally {
+        refusals = undefined;
+      }
+      const first = found.at(0);
+      // Clockify delivers a webhook some time after the change, and that time is not the add-on's.
+      return first ? { write: first.write, ms: clock.now() - first.at } : { ms: 0 };
     },
   };
 }

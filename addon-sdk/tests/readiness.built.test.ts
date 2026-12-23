@@ -62,6 +62,8 @@ it(
       "pages.outage": "pass",
       // Its settings page is its own, so Clockify sends no event for it.
       "settings.limited": "skip",
+      // None of its requests writes to Clockify.
+      "requests.limited": "skip",
       "workspaces.apart": "pass",
       // The page shows only the workspace's own name.
       "names.escaped": "skip",

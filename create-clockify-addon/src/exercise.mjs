@@ -23,11 +23,16 @@ const nextScheduleMs = 8 * 24 * 3_600_000;
 /** After this time each job that runs every hour or more often is due again. Links and viewers last longer. */
 const nextHourMs = 61 * 60_000;
 const hourMs = 3_600_000;
+/** After this time a clock shows another hour, another minute and another second. */
+const otherTimeMs = nextHourMs + 1_000;
 /** How soon the timer of a Worker checks the schedules again. */
 const nextCheckMs = 5 * 60_000;
 /** How often the check presses the buttons that the last ones and the jobs left on the pages. */
 const maxRounds = 4;
 const pollMs = 20;
+/** The time that the kit gives an event of Clockify and a person for the answer: see request-time.ts of the SDK. */
+const eventMs = 7_000;
+const personMs = 25_000;
 const shownReason = 100;
 const token = /eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,}/g;
 const exampleValues = {
@@ -786,6 +791,7 @@ export function createExercise(options) {
           (await hiddenFailure(page, {
             empty: () => quietly(() => traffic.withoutRecords(open)),
             usual: () => quietly(open),
+            later: () => clock.advance(otherTimeMs),
           }));
         if (emptied) {
           silent.statuses.push(status);
@@ -848,6 +854,67 @@ export function createExercise(options) {
                 ? "The settings event wrote nothing to Clockify."
                 : "The add-on does nothing when an admin saves the settings.",
             },
+    );
+  }
+
+  /**
+   * How long each request that writes takes while Clockify refuses its writes. A loop of the add-on's own that waits and
+   * tries again passes every check that refuses a write once, and is still busy when nobody waits for it any more.
+   */
+  async function limitedRequests() {
+    const { limits, limited } = options;
+    if (!limits) return;
+    const requests = [
+      ...(limited ? [{ name: "SETTINGS_UPDATED", most: eventMs }] : []),
+      ...webhookExamples.flatMap(({ event, path, payload }) =>
+        options
+          .exampleDeliveries(event, payload, clock.state)
+          .filter(({ about }) => about !== gone)
+          .map((example) => ({
+            name: event,
+            most: eventMs,
+            send: () =>
+              clock.sendWebhook(
+                event,
+                { ...example.payload, workspaceId: clock.workspaceId },
+                { path },
+              ),
+          })),
+      ),
+      ...slots
+        .filter(({ type }) => type === "Action")
+        .map((slot) => ({
+          name: nameOf(slot),
+          most: personMs,
+          send: () => call(slot, formOf(slot) ?? sampleOf(slot, clock, true)),
+        })),
+    ];
+    const failures = new Map();
+    let writes = false;
+    for (const { name, most, send } of requests) {
+      if (failures.has(name)) continue;
+      const { value: took } = await expecting(() =>
+        traffic.withoutTime(() => limits.whileLimited(send)),
+      );
+      await runs.settle();
+      writes ||= took.write !== undefined;
+      if (took.write && took.ms > most)
+        failures.set(
+          name,
+          `${name} (${Math.round(took.ms / 1000)} s for ${took.write}, and it has ${most / 1000} s)`,
+        );
+    }
+    checks.push(
+      verdict("requests.limited", {
+        none: writes
+          ? undefined
+          : "No settings event, webhook or action wrote to Clockify in this run.",
+        failures: [...failures.values()],
+        failed:
+          "These requests wait and send a write again and again while Clockify refuses it for its rate limit (HTTP 429), so their answer comes when nobody waits for it any more. Clockify then sends a webhook again, and the change of a settings event can be lost. Start a job with ctx.jobs.start, and send each write there with writeOnce, which waits as long as Clockify asks. In a request, writeOnce stops in time. The requests:",
+        passed:
+          "Each request that writes answers in time, also while Clockify refuses its writes for the rate limit.",
+      }),
     );
   }
 
@@ -1110,6 +1177,8 @@ export function createExercise(options) {
       if (stored) checks.push(stored);
       await messages();
       await runs.settle();
+      await limitedRequests();
+      // It ends with the settings that the add-on declares.
       await savedSettings();
       await access();
       if (options.addPeople) await manyPeople();

@@ -19,6 +19,7 @@ import {
   signTestToken,
   openTwin,
 } from "../src/testing";
+import { countedD1 } from "./counted-d1";
 import { ownDatabase, postgresUrl } from "./own-database";
 
 const base = {
@@ -35,9 +36,11 @@ const refusal = () => Response.json({ code: 4017, message: "Token is not valid" 
  * A Clockify that refuses the installation token until the add-on has answered INSTALLED, and then `lag` more calls.
  * With `state.answer` it answers every later call so.
  */
-async function install(addon: CompiledAddon, { lag = 0, env = {} as RuntimeEnv } = {}) {
+async function install(
+  addon: CompiledAddon,
+  { lag = 0, env = {} as RuntimeEnv, db = createSqliteDatabase(":memory:") as SqlDatabase } = {},
+) {
   const { manifest } = await addon.compile();
-  const db = createSqliteDatabase(":memory:");
   const state = {
     answered: false,
     refused: 0,
@@ -66,7 +69,7 @@ async function install(addon: CompiledAddon, { lag = 0, env = {} as RuntimeEnv }
   onTestFinished(async () => {
     await app.shutdown();
     await emulator.close();
-    await db.close();
+    await db.close?.();
   });
   const send = async () => {
     state.answered = false;
@@ -539,6 +542,53 @@ describe("onInstalled: { start }", { timeout: 20_000 }, () => {
       expect(await marks()).toBe(0);
     },
   );
+
+  it("goes on in later invocations when D1's query limit stops it", async () => {
+    const LIMIT = 60;
+    const steps = 80;
+    const d1 = countedD1();
+    const clock = { now: Date.now() };
+    const starts: number[] = [];
+    const addon = defineAddon({
+      ...base,
+      store: "d1",
+      onInstalled: { start: "setup" },
+      jobs: {
+        setup: job({
+          async run({ storage }) {
+            const from = (await storage.get<number>("progress", "step"))?.value ?? 0;
+            starts.push(from);
+            for (let step = from; step < steps; step++)
+              await storage.put("progress", "step", step + 1);
+          },
+        }),
+      },
+    });
+    const { waitUntil, finished } = background();
+    const { app, state, send, marks, ended } = await install(addon, {
+      db: d1.db,
+      env: { now: () => clock.now, onError: () => undefined },
+    });
+    state.app = { fetchHandler: (request) => app.fetchHandler(request, waitUntil) };
+    d1.invocation(LIMIT);
+    expect(await send()).toBe(204);
+    await finished();
+    // The limit also refuses the query that would store how the run ended, and the next check takes the job over.
+    for (let checks = 0; checks < 10 && starts.length < 10; checks++) {
+      d1.invocation();
+      if (!(await marks())) break;
+      clock.now += 1_440 * 60_000;
+      d1.invocation(LIMIT);
+      await app.runSchedules({ waitUntil }).catch(() => undefined);
+      await finished();
+    }
+    d1.invocation();
+    expect(await marks()).toBe(0);
+    expect(await ended()).toBe("succeeded");
+    // Each run went on where the one before it stopped.
+    expect(starts.length).toBeGreaterThan(1);
+    expect(starts).toEqual([...new Set(starts)].sort((a, b) => a - b));
+  });
 
   const noop = () => undefined;
   it.each<[object, string]>([

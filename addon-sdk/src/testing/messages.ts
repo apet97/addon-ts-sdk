@@ -36,6 +36,8 @@ export interface FirstMessage {
   readonly place: number;
   /** How many other messages the run gave to the service after it, together with the runs beside it. */
   readonly others: number;
+  /** How many of them the run gave to it itself. */
+  readonly own: number;
   /** Whether another run of the job beside it had messages for the service. */
   readonly shared: boolean;
 }
@@ -66,8 +68,13 @@ export interface WatchedMessages {
   readonly over: boolean;
   /** Whether the runs beside it have ended too, so that `leftUndone` can say what is missing. */
   readonly judged: boolean;
-  /** What that run left undone, as a sentence. */
-  leftUndone(): string | undefined;
+  /**
+   * Whether that run sent none of its own other messages, and a run beside it sent them. A job that stops at a refusal
+   * does so each time. One that goes on does so only when the run beside it was quicker and left it one message.
+   */
+  readonly unclear: boolean;
+  /** What that run left undone, as a sentence. With `strict`, that is also so when it is `unclear`. */
+  leftUndone(strict?: boolean): string | undefined;
 }
 
 /** The request header that tells the receiver which message a call brings. */
@@ -177,6 +184,8 @@ export function watchMessages(
         other.messages.some((message) => message.service === service),
     );
   };
+  const unclear = () =>
+    judged() && refused!.own > 0 && !othersAfter(runs[refused!.run]!.messages, refused!.place);
   const over = () => Boolean(target()?.sent && runs[refused!.run]!.ended);
   const judged = () =>
     over() && besides(refused!.run, refused!.service).every(({ ended }) => ended);
@@ -223,10 +232,11 @@ export function watchMessages(
             (each) => each.ended && !each.changed,
           );
           const others = whole && place >= 0 ? othersAfter(messages, place, beside) : 0;
+          const own = others && othersAfter(messages, place);
           const shared = beside.length > 0;
           const first =
-            others && (!known?.first || (known.first.shared && !shared))
-              ? { job, service, run, place, others, shared }
+            own && (!known?.first || (known.first.shared && !shared))
+              ? { job, service, run, place, others, own, shared }
               : known?.first;
           const several = known?.several || othersAfter(messages, given) > 0;
           if (failed && !several) continue;
@@ -240,13 +250,19 @@ export function watchMessages(
     get judged() {
       return judged();
     },
-    leftUndone() {
+    get unclear() {
+      return unclear();
+    },
+    leftUndone(strict) {
       if (!judged()) return undefined;
       const { job, service, run, place, others } = refused!;
       const { messages } = runs[run]!;
       const missing = others - othersAfter(messages, place, besides(run, service));
-      return missing > 0
-        ? `When ${service} refused the message ${JSON.stringify(messages[place]!.id)} of the job ${job} with HTTP 422, the job did not send ${missing} of the ${others} other ${others === 1 ? "message" : "messages"} that it had for ${service}. Note the result of each message, and go on with the next one.`
+      const refusal = `When ${service} refused the message ${JSON.stringify(messages[place]!.id)} of the job ${job} with HTTP 422, the job`;
+      if (missing > 0)
+        return `${refusal} did not send ${missing} of the ${others} other ${others === 1 ? "message" : "messages"} that it had for ${service}. Note the result of each message, and go on with the next one.`;
+      return strict && unclear()
+        ? `${refusal} ended, and only another run at the same time sent its other messages for ${service}. Without that run they stay unsent. Note the result of each message, and go on with the next one.`
         : undefined;
     },
   };
