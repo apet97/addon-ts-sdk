@@ -13,6 +13,7 @@ import {
 import { AddonDefinitionError, type JsonOf, type JsonValue } from "./common";
 import { InstallationRemoved } from "./context";
 import { DELIVERIES_TABLE_SQL } from "./deliver";
+import { KIT_COLLECTIONS } from "./kit-collections";
 import { REQUEST_BUDGET_TABLE_SQL } from "./shared-budget";
 
 /** One stored value with the revision that a conditional write compares. */
@@ -85,7 +86,10 @@ export interface InstallMigrationContext {
   readonly fromVersion: number;
 }
 
-/** A per-installation data migration. Each installation runs each version once, in order, at install and at startup. */
+/**
+ * A per-installation data migration. Each installation runs each version once, in order, at install and at startup. When
+ * several processes start together, one runs it and the others wait. A version whose process ends midway runs again.
+ */
 export interface InstallMigration {
   readonly version: number;
   readonly description?: string;
@@ -958,6 +962,44 @@ export function checkInstallMigrations(migrations: readonly InstallMigration[] |
   }
 }
 
+/** How long the claim of a process that ended keeps the others from the migrations of an installation. */
+const MIGRATION_CLAIM_MS = 30_000;
+const MAX_CLAIM_POLL_MS = 250;
+
+/** Do `work` while no other process migrates this installation. */
+async function whileClaimed<T>(own: WorkspaceData, work: () => Promise<T>): Promise<T> {
+  const key = "claim";
+  const write = (until: number, expectedRevision: number) =>
+    own.put(KIT_COLLECTIONS.migrations, key, { until }, { expectedRevision });
+  const claim = (from: number) => write(Date.now() + MIGRATION_CLAIM_MS, from);
+  let revision: number | undefined;
+  for (let delay = 5; revision === undefined; delay = Math.min(delay * 2, MAX_CLAIM_POLL_MS)) {
+    const held = await own.get<{ until: number }>(KIT_COLLECTIONS.migrations, key);
+    const taken =
+      held && held.value.until > Date.now() ? undefined : await claim(held?.revision ?? 0);
+    if (taken?.ok) revision = taken.revision;
+    else await new Promise((resolve) => setTimeout(resolve, delay));
+  }
+  let renewal = Promise.resolve();
+  const timer = setInterval(() => {
+    renewal = renewal
+      .then(async () => {
+        const renewed = await claim(revision!);
+        if (renewed.ok) revision = renewed.revision;
+      })
+      // The next renewal tries again. Without one, the claim ends.
+      .catch(() => undefined);
+  }, MIGRATION_CLAIM_MS / 3);
+  try {
+    return await work();
+  } finally {
+    clearInterval(timer);
+    await renewal;
+    // The claim ends by itself when this fails, as it does without the installation.
+    await write(0, revision).catch(() => undefined);
+  }
+}
+
 /** Run the pending install migrations of one installation in order. Returns the versions applied. */
 export async function upgradeInstallation(
   kit: Kit,
@@ -967,8 +1009,22 @@ export async function upgradeInstallation(
   addonId: string,
   report: (version: number, outcome: "applied" | "failed") => void = () => undefined,
 ): Promise<number[]> {
+  const last = migrations?.at(-1)?.version ?? 0;
+  if (!migrations || (await kit.dataVersion(workspaceId, addonId)) >= last) return [];
+  return whileClaimed(kit.own(workspaceId, addonId), () =>
+    runMigrations(kit, migrations, db, workspaceId, addonId, report),
+  );
+}
+
+async function runMigrations(
+  kit: Kit,
+  migrations: readonly InstallMigration[],
+  db: SqlDatabase | undefined,
+  workspaceId: string,
+  addonId: string,
+  report: (version: number, outcome: "applied" | "failed") => void,
+): Promise<number[]> {
   const applied: number[] = [];
-  if (!migrations?.length) return applied;
   let current = await kit.dataVersion(workspaceId, addonId);
   for (const migration of migrations) {
     if (migration.version <= current) continue;

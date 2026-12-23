@@ -732,6 +732,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- An install migration runs once for an installation when several processes or Worker isolates start together. Before,
+  each of them ran it, so a migration that converts a stored value could convert it twice.
 - SQLite: `db.run` no longer runs inside the transaction of another caller. When two loops of one handler wrote side by
   side and a batch of one failed, a write of the other was rolled back too, although it had been answered. A second
   connection of the process waits for its turn and does not fail with "database is locked".

@@ -1,7 +1,7 @@
 import { globSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import ts from "typescript";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { InstallationRemoved } from "../src/define/context";
 import {
   checkInstallMigrations,
@@ -252,6 +252,69 @@ describe.each(["memory", "sqlite"] as const)("%s kit", (kind) => {
     expect(await kit.dataVersion(W, A)).toBe(2);
     expect(await upgradeInstallation(kit, migrations.slice(0, 2), db, W, A)).toEqual([]);
     expect(await upgradeInstallation(kit as Kit, undefined, db, W, A)).toEqual([]);
+  });
+
+  it("runs an install migration once when two processes start together", async () => {
+    const { kit, db } = await fixture(kind);
+    const data = kit.data(W, A);
+    await data.put("rates", "ann", { hours: 2 });
+    let runs = 0;
+    const migrations = [
+      {
+        version: 1,
+        async run() {
+          const first = !runs++;
+          const { value } = (await data.get<{ hours: number }>("rates", "ann"))!;
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          if (first) throw new Error("Down");
+          await data.put("rates", "ann", { hours: value.hours * 60 });
+        },
+      },
+    ];
+    const start = () => upgradeInstallation(kit, migrations, db, W, A);
+    // The first one fails. It gives way to the second one at once, and the third one finds the version done.
+    const starts = await Promise.allSettled([start(), start(), start()]);
+    expect(starts.map(({ status }) => status).sort()).toEqual([
+      "fulfilled",
+      "fulfilled",
+      "rejected",
+    ]);
+    expect(starts.flatMap((it) => (it.status === "fulfilled" ? it.value : []))).toEqual([1]);
+    expect(runs).toBe(2);
+    expect((await data.get("rates", "ann"))?.value).toEqual({ hours: 120 });
+  });
+
+  it("takes over the migrations of a process that ended, and not those of one that still works", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const { kit, db } = await fixture(kind);
+    const runs: string[] = [];
+    const start = (name: string, work: () => Promise<unknown>) =>
+      upgradeInstallation(kit, [{ version: 1, run: () => (runs.push(name), work()) }], db, W, A);
+    let end!: () => void;
+    const slow = start("slow", () => new Promise<void>((resolve) => (end = resolve)));
+    await vi.advanceTimersByTimeAsync(0);
+    const next = start("next", async () => undefined);
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(runs).toEqual(["slow"]);
+    end();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(await Promise.all([slow, next])).toEqual([[1], []]);
+
+    // The claim of a process that ended: nothing renews it.
+    await kit.own(W, A).put(KIT_COLLECTIONS.migrations, "claim", { until: Date.now() + 30_000 });
+    const later = upgradeInstallation(
+      kit,
+      [{ version: 2, run: () => void runs.push("later") }],
+      db,
+      W,
+      A,
+    );
+    await vi.advanceTimersByTimeAsync(29_000);
+    expect(runs).toEqual(["slow"]);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(await later).toEqual([2]);
+    expect(runs).toEqual(["slow", "later"]);
   });
 });
 

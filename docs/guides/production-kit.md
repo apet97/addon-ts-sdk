@@ -60,8 +60,9 @@ installMigrations: [
 ```
 
 Each installation runs each version once, in order: at `INSTALLED`, and at startup for
-installations that already exist, so a deploy upgrades stored data for every workspace. A failing
-migration is reported to `onError` and retried at the next startup or install.
+installations that already exist, so a deploy upgrades stored data for every workspace. When several
+processes start together, one runs the migration and the others wait for it. When its process ends
+midway, another one runs it again after 30 seconds. A failing migration is reported to `onError` and retried at the next startup or install.
 `AddonInstance.migrateInstallations()` runs the pending ones on demand.
 
 Saved settings need no migration: when an update does not take a saved value, handlers read the default of that setting,
