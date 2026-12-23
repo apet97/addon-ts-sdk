@@ -513,7 +513,8 @@ that a tool can read. The checks are:
   person's record: Clockify has adding and changing other people's time from
   BASIC. The check fails when a webhook, a job, a lifecycle hook or a link page
   uses one, because these act for the whole workspace. In a page or an action it
-  is a warning, because the spec does not say whose record it is.
+  is a warning, because the spec does not say whose record it is. The strict
+  `spec:check` of `npm run verify` fails for the same reasons, without the warning.
 - `storage` and `deployment`: the store keeps installations, `.gitignore`
   excludes `.env` and `.dev.vars`, and a D1 project has a cron trigger that keeps the period of
   each scheduled job and no `ADDON_KEY` in `wrangler.toml`. When the installation starts a job, a

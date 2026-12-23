@@ -1605,6 +1605,7 @@ export const invariants = defineInvariants({
         const report = await checkAddonReadiness({ directory, audit: false, planted: false });
         const found = (id: string) => report.checks.find((check) => check.id === id);
         return {
+          directory,
           report,
           found,
           status: Object.fromEntries(report.checks.map((c) => [c.id, c.status])),
@@ -1635,7 +1636,18 @@ export const invariants = defineInvariants({
       expect(memory.found("plan")?.message).toBe(
         "Raise minimalSubscriptionPlan in addon.spec.json or remove the operation: invoices.list needs STANDARD (invoicing).",
       );
-      expect(memory.found("source.hosts")?.message).toContain("src/lib/api.ts:1.");
+      // The check of npm run verify says it too, not only --ready.
+      const strict = spawnSync(
+        process.execPath,
+        [creatorBin, memory.directory, "--check", "--strict"],
+        { encoding: "utf8" },
+      );
+      expect(strict.status).toBe(1);
+      expect(strict.stderr).toContain(`E_NOT_READY plan: ${memory.found("plan")?.message}`);
+      expect(memory.found("source.hosts")?.message).toContain(
+        "Clockify hosts in src/lib/api.ts:2.",
+      );
+      expect(memory.found("source.logging")?.message).toContain("src/lib/api.ts:4.");
       expect(memory.found("runtime")?.message).toBe(
         "@apet97/clockify-addon-sdk does not load from this project. Run npm install, or npm run build in a linked SDK checkout.",
       );

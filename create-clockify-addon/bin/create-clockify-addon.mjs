@@ -47,6 +47,7 @@ const { shownFile, verifyProject } = await import("../src/last-verify.mjs");
 const { complete, plantedCheck, provesMiss } =
   await import("../src/planted/report.mjs");
 const { shapes } = await import("../src/shapes.mjs");
+const { planRule } = await import("../src/spec-rules.mjs");
 const { counted } = await import("../src/text.mjs");
 const { shapeStart, waysToStart } = await import("../src/ways-to-start.mjs");
 
@@ -652,6 +653,17 @@ try {
     // An unwritten handler is pending while the work goes on. The strict check, which npm run verify runs, fails on it.
     const pending = values.strict ? [] : findings.filter(({ stub }) => stub);
     const failed = findings.filter((finding) => !pending.includes(finding));
+    if (values.strict) {
+      const file = spec ?? join(result.directory, "addon.spec.json");
+      const plan = planRule(
+        result.directory,
+        result.manifest,
+        JSON.parse(await readFile(file, "utf8")),
+      );
+      // A warning about the records of other people is a question for --ready.
+      if (plan.status === "fail")
+        failed.push({ code: "E_NOT_READY", message: `plan: ${plan.message}` });
+    }
     for (const { code, message } of pending)
       console.log(`pending ${code} ${message}`);
     // It waits for a person, so it does not fail the check. --ready and --deploy refuse it.
