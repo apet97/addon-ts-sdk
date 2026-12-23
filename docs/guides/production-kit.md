@@ -6,7 +6,7 @@ An add-on needs no storage, queue or metrics code of its own.
 
 ## Storage confined to the installation
 
-Every handler, webhook, lifecycle hook, link page and job gets `ctx.storage`. It reads and writes
+Every handler, webhook, link page, job and lifecycle hook except `onDeleted` gets `ctx.storage`. It reads and writes
 JSON values only for the verified workspace and add-on of the request; there is no way to name
 another workspace.
 
@@ -33,7 +33,10 @@ revision writes unconditionally. Values are at most 1 MiB of JSON. Add your own 
 On `DELETED` the SDK removes the stored installation and then deletes the installation's rows from
 every SQL table that has a `workspace_id` column (and `addon_id`, where present), including your
 own tables. It deletes a table before the tables its foreign keys reference. `onDeleted` runs
-afterwards, for clean-up outside the database and for tables keyed another way.
+afterwards, for clean-up outside the database and for tables keyed another way. It has no `ctx.storage`
+and no `ctx.secrets`: their values are deleted by then. Keep what the clean-up needs, such as the ID of a
+webhook at another service, in an own table without a `workspace_id` column. Read it through `ctx.db`, and
+delete the row there. The kit does not encrypt such a table.
 
 If that deletion fails, for example because a table without `workspace_id` still references a row
 through a foreign key without `ON DELETE CASCADE`, the error goes to `onError` with source
@@ -335,8 +338,8 @@ const sent = await ctx.deliver("receiver", {
 
 - **One text for one ID.** The first call stores the exact body. Every send posts that text, and carries
   the ID in the `idempotency-key` header. The same ID for another service is another message.
-- **No waiting in the job.** A call sends at most once. After a 429 the message waits as long as
-  `Retry-After` says, else 5 minutes, doubled after each send. A later call for the same ID sends it.
+- **No waiting in the job.** A call sends at most once. After a 429 the message waits 5 minutes,
+  doubled after each send up to 12 hours, or as long as `Retry-After` says when that is longer. A later call for the same ID sends it.
   So call `ctx.deliver` in a scheduled job for each message that is not final. On D1 a job with hundreds of messages to
   send goes on at the next check of the schedules: see [Cloudflare limits](#cloudflare-limits).
 - **A slow receiver holds up a run once.** A request ends after 10 seconds. The other messages to
@@ -364,7 +367,7 @@ const sent = await ctx.deliver("receiver", {
 ## Secrets of an installation
 
 `ctx.secrets` keeps the secrets that a person types in the add-on, or that the add-on makes, for one
-installation: a signing secret, the token of a bot, a private calendar address. Every handler and job has it.
+installation: a signing secret, the token of a bot, a private calendar address. Every handler and job except `onDeleted` has it.
 The kit encrypts each value with the key that protects the installation token (`ADDON_KEY`), and uninstall
 deletes them.
 

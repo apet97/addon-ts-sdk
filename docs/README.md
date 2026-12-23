@@ -26,7 +26,7 @@
 - [API reference](../addon-sdk/docs/api-reference.md): entry points and exported contracts.
 - [Creator README](../create-clockify-addon/README.md): commands, options, layout and configuration.
 
-Each generated project has its own README.
+Each generated project has its own `AGENTS.md` and `llms.txt`.
 
 ## Development and security
 
