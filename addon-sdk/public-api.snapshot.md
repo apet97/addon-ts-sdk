@@ -37,6 +37,10 @@ export type AddonErrorSource = "router" | "job" | "storage" | "health" | "expres
 export interface AddonErrorContext {
     readonly source: AddonErrorSource;
     readonly request?: AddonRequest;
+    /** The job that failed, by its name in `jobs`. */
+    readonly job?: string;
+    /** The workspace of the job or of the install migration that failed. */
+    readonly workspaceId?: string;
     /** @deprecated Adapters omit native requests because they can contain credentials. */
     readonly nativeRequest?: unknown;
 }
@@ -861,8 +865,8 @@ export interface RedactedClockifyError extends Error {
 }
 /** Copy bounded error chains without provider text, headers, payloads, or original stacks. */
 export declare function redactClockifyError(error: unknown): RedactedClockifyError;
-/** Format an add-on failure as one redacted line: its source, the request method and path, and each message in its cause chain. */
-export declare function formatAddonError(error: unknown, { source, request }: AddonErrorContext): string;
+/** Format an add-on failure as one redacted line: its source, the job, the workspace, the request method and path, and each message in its cause chain. */
+export declare function formatAddonError(error: unknown, { source, request, job, workspaceId }: AddonErrorContext): string;
 /** Write an add-on failure to stderr as one redacted line. The runtime uses it when the application passes no onError. */
 export declare function logAddonError(error: unknown, context: AddonErrorContext): void;
 ```
@@ -4879,8 +4883,8 @@ export interface RedactedClockifyError extends Error {
 }
 /** Copy bounded error chains without provider text, headers, payloads, or original stacks. */
 export declare function redactClockifyError(error: unknown): RedactedClockifyError;
-/** Format an add-on failure as one redacted line: its source, the request method and path, and each message in its cause chain. */
-export declare function formatAddonError(error: unknown, { source, request }: AddonErrorContext): string;
+/** Format an add-on failure as one redacted line: its source, the job, the workspace, the request method and path, and each message in its cause chain. */
+export declare function formatAddonError(error: unknown, { source, request, job, workspaceId }: AddonErrorContext): string;
 /** Write an add-on failure to stderr as one redacted line. The runtime uses it when the application passes no onError. */
 export declare function logAddonError(error: unknown, context: AddonErrorContext): void;
 ```
