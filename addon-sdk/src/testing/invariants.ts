@@ -79,6 +79,8 @@ const REPAIR_RUNS = 3;
 const REQUEST_BUDGET = { shared: false } as const;
 /** Virtual time between steps, so the twin's per-second rate limit applies to each step rather than to the whole run. */
 const STEP_MS = 1_000;
+/** How often a world comes again when another run sent the messages after a refused one. */
+const UNCLEAR_PLAYS = 2;
 /** A bound on redelivery rounds while the world settles, so a misbehaving twin cannot loop forever. */
 const MAX_REDELIVERY_ROUNDS = 1_000;
 const MINUTE_MS = 60_000;
@@ -973,7 +975,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     /** The one run in a big workspace. It has a default step in place of the author's. */
     big: boolean,
     /** A message that the service refuses for good. */
-    refuse?: FirstMessage,
+    refuse?: FirstMessage & { readonly strict?: boolean },
   ): Promise<{ failure: InvariantFailure | typeof AGAIN | undefined; jobs: WatchedMessages }> => {
     let failure: InvariantFailure | typeof AGAIN | undefined;
     const random = seededRandom(seed);
@@ -1372,7 +1374,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     /** End the run when the job whose message was refused has ended, because nothing later is to be shown. */
     const endWithRefused = (phase: InvariantPhase) => {
       if (!jobs.over) return;
-      const undone = jobs.leftUndone();
+      const undone = jobs.leftUndone(refuse?.strict);
       if (undone) fail(INVARIANT_REFUSED_MESSAGE, phase, undone);
       throw new Violation("The job went on.");
     };
@@ -1890,7 +1892,13 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       if (sender.wentOn && (first.shared || sender.alone)) continue;
       const before = counting;
       counting = false;
-      const again = await attempt(seed, drawn, upgrade, undefined, big, first);
+      let again = await attempt(seed, drawn, upgrade, undefined, big, first);
+      // Which run takes a message is a matter of a moment, and a job that goes on does not lose each time.
+      for (let left = UNCLEAR_PLAYS; left && !again.failure && again.jobs.unclear; left--)
+        again = await attempt(seed, drawn, upgrade, undefined, big, {
+          ...first,
+          strict: left === 1,
+        });
       counting = before;
       if (again.failure) return again.failure;
       if (!again.jobs.judged) continue;

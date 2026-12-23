@@ -649,7 +649,8 @@ export async function main(load, output, again) {
   const messages = {
     now,
     senders: jobs.senders(),
-    over: jobs.over,
+    // A run beside it that sent the rest shows nothing about the job.
+    over: jobs.over && !jobs.unclear,
     undone: jobs.leftUndone(),
   };
   await writeFile(output, JSON.stringify({ checks, refusals, messages }));

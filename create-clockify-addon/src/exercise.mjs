@@ -23,6 +23,8 @@ const nextScheduleMs = 8 * 24 * 3_600_000;
 /** After this time each job that runs every hour or more often is due again. Links and viewers last longer. */
 const nextHourMs = 61 * 60_000;
 const hourMs = 3_600_000;
+/** After this time a clock shows another hour, another minute and another second. */
+const otherTimeMs = nextHourMs + 1_000;
 /** How soon the timer of a Worker checks the schedules again. */
 const nextCheckMs = 5 * 60_000;
 /** How often the check presses the buttons that the last ones and the jobs left on the pages. */
@@ -784,6 +786,7 @@ export function createExercise(options) {
           }));
         if (emptied) {
           silent.statuses.push(status);
+            later: () => clock.advance(otherTimeMs),
           silent.emptied = emptied;
         }
         // The kit answers for a page that did not catch Clockify's error, with a document that says what to do.

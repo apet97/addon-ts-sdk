@@ -722,8 +722,9 @@ that a tool can read. The checks are:
   without a document, or nothing, fails. A page also fails when it catches the
   error and shows no records: its text is then the same as in a workspace
   without them, and a person believes that there are none. So does a view that
-  answers so. A page that says that Clockify did not answer passes, and so does
-  one that shows what it stored before.
+  answers so. A time or a number that changes on each request does not count. A
+  page that says that Clockify did not answer passes, and so does one that shows
+  what it stored before.
 - `settings.limited`: an admin saves other values of the managed settings while
   Clockify refuses the first write of each kind for its rate limit, and each
   refused write comes again. The generated end-to-end test checks it too, unless
