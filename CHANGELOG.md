@@ -716,6 +716,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   bytes and `content-disposition: attachment`, the page script saves the file and keeps the choices of the form. Before, the
   page showed the whole file as the message of the action, and no link could fetch it, because a link cannot send the page
   credential.
+- `E_FIRST_PAGE` gives the call that reads a whole list of invoices, expenses or time off. Their rows stand inside an
+  object, so `listAll` alone does not take them, and the advice was to write a loop. `view-action.md` shows the call too.
 - `csv` takes a `filename` with letters such as `ć` or `Ж`. Before, the answer failed, because a header cannot hold them.
 - `jobs.people` of `--ready` starts the jobs at 09:00 UTC of each day first, and goes on with the next hour when a run sends
   more queries than ever before. Before, the 30 seconds could end before the busiest hour. The check warns when they end
