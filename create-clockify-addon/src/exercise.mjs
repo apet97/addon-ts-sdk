@@ -4,7 +4,7 @@ import { openLinks } from "./link-pages.mjs";
 import { memberAccess } from "./member-access.mjs";
 import { hiddenFailure, withHidden } from "./outage-pages.mjs";
 import { asks } from "./page-forms.mjs";
-import { pagesCheck } from "./page-load.mjs";
+import { oftenCheck, oftenMinutes, pagesCheck } from "./page-load.mjs";
 import { pageUse, personIn, recordNames } from "./page-use.mjs";
 import { cloneOf } from "./planted/clone.mjs";
 import { handlerFile } from "./scopes.mjs";
@@ -1063,7 +1063,33 @@ export function createExercise(options) {
       }),
     );
     checks.push(pagesCheck(visits));
-    if (!options.worker || !jobs.length) return;
+    const often = jobs.filter(
+      ({ job }) =>
+        schedules?.includes(job) &&
+        minutesOf(plan.spec?.jobs?.[job]?.every ?? "hour") <= oftenMinutes,
+    );
+    /** What these jobs asked in this workspace: each run since it has many people. */
+    const judgeOften = () => {
+      if (often.length)
+        checks.push(
+          oftenCheck(
+            often.map(({ job }) => ({
+              job,
+              runs: runs.of(job).slice(earlier.get(job)),
+            })),
+          ),
+        );
+    };
+    if (!options.worker || !jobs.length) {
+      if (often.length)
+        await there(async () => {
+          await clock.advance(nextScheduleMs);
+          await runSchedules();
+          await runs.settle();
+        });
+      judgeOften();
+      return;
+    }
     const newRuns = (wanted) =>
       wanted.map(({ job }) => {
         const all = runs.of(job);
@@ -1127,6 +1153,7 @@ export function createExercise(options) {
         next(step) {
           let at = daily
             ? from + (step + 1) * 25 * hourMs
+    const earlier = new Map(seen);
             : weekStep(step, from);
           // A job that the kit stopped can have moved the clock past that hour. The same hour comes again.
           while (at <= clock.now()) at += weekHours * hourMs;
@@ -1188,3 +1215,4 @@ export function createExercise(options) {
     },
   };
 }
+    judgeOften();

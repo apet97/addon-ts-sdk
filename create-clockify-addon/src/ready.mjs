@@ -132,6 +132,8 @@ export const readinessGuidance = {
     "local check: the jobs of a Worker stay below the limits of D1 with 300 people",
   webhooks: checklist + "#webhooks",
   "jobs.schedules": "local check: scheduled jobs start and succeed",
+  "jobs.requests":
+    "local check: a job that starts every few minutes leaves requests for the pages with 300 people",
   "jobs.work": "local check: each job runs and calls Clockify",
   "jobs.messages":
     "local check: a job goes on when an outside service refuses one message",

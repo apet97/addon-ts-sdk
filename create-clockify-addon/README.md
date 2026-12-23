@@ -692,6 +692,10 @@ that a tool can read. The checks are:
 - `jobs.people`, for a Worker only: the check runs the jobs once more in that
   workspace with 300 people. Then it runs the schedules at the hours of a week,
   first at 09:00 UTC on each day from Monday on, because a job can have more to do
+- `jobs.requests`, for an add-on with a job that starts every 15 minutes or more
+  often: such a job runs in that workspace too. One that sends more than two
+  requests for each person in a run is a warning, because the pages wait for the
+  same 50 requests a second.
   on one weekday. After a run that sends clearly more queries than ever before,
   it also starts the next one of that hour. After 30 seconds it starts no other
   hour, and it says how many of the 168 it saw. A job with much to do in each run
