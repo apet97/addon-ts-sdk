@@ -716,6 +716,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   start for each of them. The `.env` of "Getting started" missed `DEVELOPER_MODE=true`. `codec` of `serve` and `worker`
   also takes a function, which runs with these checks. A project gets it with a new `src/index.ts`:
   `codec: () => tokenCodec(process.env.ADDON_KEY)`.
+- `create-clockify-addon --check` refuses a time that is text and becomes a number with `+` or `Number`, such as
+  `ctx.now() < +clockHourIn(day, 15, zone)`, with `E_TIME_TEXT`. The type check accepts it, the result is `NaN`, and each
+  comparison with it is false. `propose` refuses it in `workflow/invariants.ts`, where such a rule never fails.
+  Migration: write `Date.parse(text)`.
 - `jobs.people` of `--ready` starts the jobs at 09:00 UTC of each day first, and goes on with the next hour when a run sends
   more queries than ever before. Before, the 30 seconds could end before the busiest hour. The check warns when they end
   before the seventh day. That stood in a line with `pass`.

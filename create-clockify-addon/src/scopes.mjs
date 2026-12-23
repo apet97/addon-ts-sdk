@@ -35,6 +35,7 @@ import { storedTables } from "./stored-tables.mjs";
 import { handlerStubs, logicSlots } from "./stubs.mjs";
 import { bare, elementName, memberName, returned, wraps } from "./syntax.mjs";
 import { timeChecks } from "./time-checks.mjs";
+import { timeText, timeTextAdvice } from "./time-text.mjs";
 import { valueReader } from "./values.mjs";
 import { decisionAdvice, wideWindow, zoneSources } from "./viewer-zone.mjs";
 import { workerGlobals } from "./worker-globals.mjs";
@@ -75,6 +76,15 @@ const rawReads = {
     advice: `A day with a clock change has 23 or 25 hours, so the result is another clock hour or another day. Use clockHourIn(day, hour, timeZone) from ${sdk}/define for a clock hour, and the start of the later day for a number of days.`,
   },
 };
+/** The finding for a time as text that the code turns into a number. No comment accepts it: it is never right. */
+const textAsNumber = (what) =>
+  what && {
+    code: "E_TIME_TEXT",
+    what,
+    advice: timeTextAdvice,
+    says: (id, at) =>
+      `${id} turns a time that is text into a number with ${what} at ${at}.`,
+  };
 /** The finding for an expression that does one of these. `what` is the part of the code that shows it. */
 function rawRead(code, what) {
   if (!what) return;
@@ -456,6 +466,7 @@ function analyse(ts, directory, catalog, library = false) {
     }
     return false;
   }
+  const timeAsNumber = timeText(ts, checker);
   const zones = zoneSources({ ts, checker, packageOf, bare });
   /** The keys that a spread adds: those of its type, or `undefined` when the type can hold any key. */
   function spreadKeys(expression) {
@@ -1106,6 +1117,7 @@ function analyse(ts, directory, catalog, library = false) {
         note(rawRead("E_RAW_CLOCK", clockRead(node)), node);
         note(rawRead("E_ROUNDED_AMOUNT", roundedAmount(node)), node);
         note(rawRead("E_RAW_DAY_HOUR", dayHour(node)), node);
+        note(textAsNumber(timeAsNumber(node)), node);
       }
       const key = memberName(ts, node);
       if (

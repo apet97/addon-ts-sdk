@@ -657,6 +657,7 @@ export interface ScopeFinding {
     | "E_ROUNDED_AMOUNT"
     | "E_EXPENSE_UNITS"
     | "E_RAW_DAY_HOUR"
+    | "E_TIME_TEXT"
     | "E_SCOPE_MISSING"
     | "E_SCOPE_UNUSED";
   /**
@@ -750,7 +751,8 @@ export interface ScopeReport {
  * the finding E_RAW_CLOCK: a handler reads the time from `ctx.now()`. A read of `amount` of a detailed report row,
  * which Clockify rounds, is the finding E_ROUNDED_AMOUNT. An expense whose `amount`, which Clockify takes in major
  * units, is a value times 100 is the finding E_EXPENSE_UNITS. Time added to or taken off the start of a local day,
- * which is wrong around a clock change, is the finding E_RAW_DAY_HOUR.
+ * which is wrong around a clock change, is the finding E_RAW_DAY_HOUR. A time
+ * that is text and becomes a number with `+` or `Number`, which gives NaN, is the finding E_TIME_TEXT.
  * A call that shows another reading than `decisions` in the spec records is the finding E_DECISION_CONTRADICTED:
  * the time zone that `ctx.days`, `dayWindow`, `startOfDayIn`, `localPeriod` or a report request gets against
  * `period.timeZone` (a `// wide-window: <reason>` comment accepts a window that only has to hold every entry), the first

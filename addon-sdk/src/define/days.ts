@@ -97,8 +97,8 @@ export function instantOf(
 }
 
 /**
- * The instant when a clock in a time zone shows `hour` on a YYYY-MM-DD day, as an ISO string. 9 is 09:00 and 9.5 is
- * 09:30. Use it instead of adding hours to the start of a day: on the day of a clock change the start of the day plus
+ * The instant when a clock in a time zone shows `hour` on a YYYY-MM-DD day, as an ISO string: compare it with `ctx.now()`
+ * through `Date.parse`. 9 is 09:00 and 9.5 is 09:30. Use it instead of adding hours to the start of a day: on the day of a clock change the start of the day plus
  * nine hours is 08:00 or 10:00. An hour that the clock shows twice is the first one. An hour that the clock skips is
  * read with the offset before the change, so 02:30 becomes 03:30. Throws a RangeError for a bad day, hour or zone.
  */
