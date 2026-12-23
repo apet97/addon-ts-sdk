@@ -42,7 +42,7 @@ const handler: JobHandler<"jobs.summary"> = async (ctx) => {
     const address = await ctx.secrets.get("hook");
     let sent: DeliveryResult | undefined;
     if (service === "mail")
-      // A path continues the declared address: MAIL_API_URL + "/messages".
+      // A path continues the declared address: MAIL_API_URL + "/messages". "" adds nothing.
       sent = await ctx.deliver("mail", {
         id,
         to: "/messages",

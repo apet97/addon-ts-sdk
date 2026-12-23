@@ -57,6 +57,7 @@ signatures, a signed offline test and the agent skill. Write the handlers in `sr
 
 ```sh
 npm run format
+npm run answers   # with pages or actions: records what they answer
 npm run verify
 ```
 
@@ -66,8 +67,8 @@ when the rules hold.
 `npm run format` formats the files you wrote. `npm run verify` type-checks, checks that the spec,
 handlers and generated files agree, and runs the signed offline test against the Clockify emulator.
 Then it plants bugs in copies of the project and fails when a run proves that no test notices one.
-`npm run answers` records the answers of your pages and actions for `tests/answers.test.ts`, which
-notices most of them. Read what it recorded.
+`tests/answers.test.ts` notices most of them, with the answers that `npm run answers` recorded. Read them: they
+show what the code does, not what is right.
 `npm run verify` also fails while a handler that calls Clockify, or a webhook, job, action, view, link or projection, is
 still the generated stub.
 
