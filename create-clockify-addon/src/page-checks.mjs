@@ -7,6 +7,8 @@ import { textReader, unknown } from "./code-texts.mjs";
 
 const generated = /\/src\/generated\//;
 const blocks = { table: "rows", list: "items" };
+/** The format of a day, without a time after it. */
+const typedDay = /\bYYYY-MM-DD\b(?![ T]*HH)/i;
 /** A query that gives only its first rows. LIMIT 1 reads one record. */
 const limited = /\bSELECT\b[^]*\bLIMIT\s+(?!1\b)[?\d\0$:@]/i;
 
@@ -40,6 +42,7 @@ function calls(text, path) {
  * `E_ROWS_CUT`: a table or list without `total` whose rows come from `.slice(0, …)`, a query with a LIMIT or the
  * first page of `ctx.storage.list`.
  * `E_FIELD_EMPTY`: a field of a form that a person may leave empty, for an action whose `body` refuses an empty one.
+ * `E_DATE_TYPED`: a text field that asks a person to type a day as YYYY-MM-DD.
  */
 export function pageFindings({
   ts,
@@ -278,6 +281,12 @@ export function pageFindings({
     }
     return false;
   }
+  /** The text that a property of a form field always has, such as its type. */
+  function literalOf(field, key) {
+    const property = checker.getTypeAtLocation(field).getProperty(key);
+    const type = property && checker.getTypeOfSymbolAtLocation(property, field);
+    return type?.isStringLiteral() ? type.value : undefined;
+  }
   /** The fields of a form that a person may leave empty and that its action does not take without a value. */
   function emptyFields(form) {
     const options = bare(form.arguments[0]);
@@ -291,17 +300,12 @@ export function pageFindings({
     );
     const { initializer, name } = option("fields") ?? {};
     return (listOf(initializer ?? name) ?? []).flatMap((field) => {
-      const literal = (key) => {
-        const property = checker.getTypeAtLocation(field).getProperty(key);
-        const type =
-          property && checker.getTypeOfSymbolAtLocation(property, field);
-        return type?.isStringLiteral() ? type.value : undefined;
-      };
       // A box that is not checked sends false. The two others have a value, or a rule of their own for an empty text.
-      if (["CHECKBOX", "HIDDEN", "SECRET"].includes(literal("type"))) return [];
+      if (["CHECKBOX", "HIDDEN", "SECRET"].includes(literalOf(field, "type")))
+        return [];
       if (["required", "readOnly"].some((key) => sets(field, key) !== false))
         return [];
-      const id = literal("id");
+      const id = literalOf(field, "id");
       return takers
         .filter(({ descriptor }) => /[^?]$/.test(descriptor.body[id] ?? ""))
         .map((slot) => ({ id, slot, at: where(field) }));
@@ -311,6 +315,7 @@ export function pageFindings({
   const texts = [];
   const cuts = [];
   const empty = [];
+  const typed = [];
   const visit = (node) => {
     if (
       ts.isStringLiteralLike(node) ||
@@ -321,6 +326,18 @@ export function pageFindings({
     if (ts.isCallExpression(node) && node.arguments.length) {
       const declaration = checker.getResolvedSignature(node)?.declaration;
       const block = declaration?.name?.getText();
+      if (
+        declaration &&
+        !own(declaration) &&
+        literalOf(node, "type") === "TXT" &&
+        node.arguments[0].properties?.some(
+          (item) =>
+            /^(?:name|placeholder|description)$/.test(item.name?.getText()) &&
+            item.initializer &&
+            textsOf(item.initializer).some((text) => typedDay.test(text)),
+        )
+      )
+        typed.push(where(node));
       if (
         (block === "form" || Object.hasOwn(blocks, block)) &&
         !own(declaration) &&
@@ -376,6 +393,13 @@ export function pageFindings({
       message: `A person may leave the field ${id} empty (${at}), but the body of ${slot.id} has "${id}": "${type}", which refuses an empty field with HTTP 400. Write "${id}": "${type}?" in addon.spec.json: ctx.body.${id} is then undefined for an empty field. When the action needs a value, give the field required: true.`,
     });
   }
+  for (const at of typed)
+    findings.push({
+      code: "E_DATE_TYPED",
+      item: at,
+      at,
+      message: `The text field at ${at} asks a person to type a day as YYYY-MM-DD, and refuses the way they write it at home, such as 16.12.2026. Use date({ id, name }) from "@apet97/clockify-addon-sdk/ui/blocks": the browser shows a calendar in the person's own format, and the action still gets YYYY-MM-DD.`,
+    });
   for (const { block, at, cut } of cuts)
     findings.push({
       code: "E_ROWS_CUT",

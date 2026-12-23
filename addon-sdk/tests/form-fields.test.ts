@@ -7,7 +7,10 @@ import { expect, it, onTestFinished } from "vitest";
 const repository = resolve(import.meta.dirname, "../..");
 
 /** The forms of a page with an action for each entry, whose body and field are those of the entry. */
-async function findings(cases: Record<string, readonly [type: string | undefined, field: string]>) {
+async function findings(
+  cases: Record<string, readonly [type: string | undefined, field: string]>,
+  wanted = "E_FIELD_EMPTY",
+) {
   const directory = await mkdtemp(join(tmpdir(), "form-fields-"));
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
   const actions = Object.fromEntries(
@@ -47,7 +50,7 @@ export default handler;
 `,
   );
   const report = await checkAddonScopes({ directory });
-  return report.findings.filter(({ code }) => code === "E_FIELD_EMPTY");
+  return report.findings.filter(({ code }) => code === wanted);
 }
 
 it("refuses a field that a person may leave empty when its action needs a value", async () => {
@@ -86,4 +89,29 @@ it("refuses a field that a person may leave empty when its action needs a value"
   expect(message).toContain("src/handlers/components.panel.ts:");
   expect(message).toContain('Write "value": "string?" in addon.spec.json');
   expect(message).toContain("required: true");
+}, 300_000);
+
+it("refuses a text field that asks a person to type a day in one format", async () => {
+  const refused = {
+    hint: [
+      "string",
+      'text({ id: "value", name: "From", required: true, placeholder: "YYYY-MM-DD" })',
+    ],
+    more: [
+      "string",
+      'text({ id: "value", name: "From", required: true, description: `YYYY-MM-DD, at most ${3} days` })',
+    ],
+  } as const;
+  const accepted = {
+    day: ["string", 'date({ id: "value", name: "From (YYYY-MM-DD)", required: true })'],
+    // HTML has a field for a day. The kit has none for a day with a time.
+    time: [
+      "string",
+      'text({ id: "value", name: "From", required: true, placeholder: "YYYY-MM-DD HH:MM" })',
+    ],
+    other: ["string", 'text({ id: "value", name: "Day of the week", required: true })'],
+  } as const;
+  const found = await findings({ ...refused, ...accepted }, "E_DATE_TYPED");
+  expect(found).toHaveLength(2);
+  expect(found[0]!.message).toContain("Use date({ id, name })");
 }, 300_000);
