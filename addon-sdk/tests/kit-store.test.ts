@@ -78,6 +78,26 @@ describe.each(["memory", "sqlite"] as const)("%s kit", (kind) => {
     expect(await data.put("rows", "b", { n: 3 })).toEqual({ ok: true, revision: 3 });
     expect(await data.get("rows", "b")).toEqual({ key: "b", value: { n: 3 }, revision: 3 });
     expect(await data.get("rows", "missing")).toBeUndefined();
+    interface Goal {
+      readonly hours: number;
+      readonly note?: string;
+      readonly days: readonly { readonly day: string }[];
+    }
+    const goal: Goal = { hours: 32, days: [{ day: "2026-12-04" }] };
+    await data.put("goals", "u", goal);
+    expect((await data.get<Goal>("goals", "u"))?.value).toEqual(goal);
+    // Type checks only: JSON does not keep these.
+    void (() => {
+      const text: string | undefined = goal.note;
+      // @ts-expect-error A Date comes back as text.
+      void data.put("goals", "u", { at: new Date(0) });
+      // @ts-expect-error A function is lost.
+      void data.put("goals", "u", { run: () => 1 });
+      // @ts-expect-error A key without a value is lost.
+      void data.put("goals", "u", { text });
+      // @ts-expect-error A bigint throws.
+      void data.put("goals", "u", 1n);
+    });
     for (const key of ["a", "x:1", "x:2", "x:3"]) await data.put("rows", key, key);
 
     expect(await data.list("rows", { prefix: "x:", limit: 2 })).toEqual({

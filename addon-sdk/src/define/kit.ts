@@ -10,7 +10,7 @@ import {
   type SqlMigration,
   type SqlStatement,
 } from "../stores/sql";
-import { AddonDefinitionError, type JsonValue } from "./common";
+import { AddonDefinitionError, type JsonOf, type JsonValue } from "./common";
 import { InstallationRemoved } from "./context";
 import { DELIVERIES_TABLE_SQL } from "./deliver";
 import { REQUEST_BUDGET_TABLE_SQL } from "./shared-budget";
@@ -32,10 +32,10 @@ export type DataWrite = { readonly ok: true; readonly revision: number } | { rea
 export interface WorkspaceData {
   get<T = JsonValue>(collection: string, key: string): Promise<DataItem<T> | undefined>;
   /** Write a value. With `expectedRevision`, write only if the stored revision matches; 0 means the key must not exist. */
-  put(
+  put<T>(
     collection: string,
     key: string,
-    value: JsonValue,
+    value: JsonValue | (T & JsonOf<T>),
     options?: { readonly expectedRevision?: number },
   ): Promise<DataWrite>;
   /** Delete a value, optionally only at `expectedRevision`. Returns whether a value was deleted. */
@@ -215,7 +215,7 @@ function checkRevision(revision: number | undefined) {
     throw new TypeError("expectedRevision must be a non-negative integer.");
 }
 
-function encode(value: JsonValue) {
+function encode(value: unknown) {
   const text = JSON.stringify(value) as string | undefined;
   if (text === undefined) throw new TypeError("Store a JSON value.");
   if (new TextEncoder().encode(text).byteLength > MAX_DATA_VALUE_BYTES)

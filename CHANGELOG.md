@@ -720,6 +720,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   `ctx.now() < +clockHourIn(day, 15, zone)`, with `E_TIME_TEXT`. The type check accepts it, the result is `NaN`, and each
   comparison with it is false. `propose` refuses it in `workflow/invariants.ts`, where such a rule never fails.
   Migration: write `Date.parse(text)`.
+- `ctx.storage.put` takes a value whose type is an `interface`. Before, TypeScript refused it as
+  `JsonValue`, and its message did not name the way out. A Date, a function or `undefined` in the value is refused as before.
 - `jobs.people` of `--ready` starts the jobs at 09:00 UTC of each day first, and goes on with the next hour when a run sends
   more queries than ever before. Before, the 30 seconds could end before the busiest hour. The check warns when they end
   before the seventh day. That stood in a line with `pass`.
