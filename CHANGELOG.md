@@ -805,6 +805,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   apostrophe. Their lines end with a line feed alone, as those of `csv()` do.
 - The shape `team-report` shows the client beside a project name that two projects share, also when only one of them has
   time in the range. It asks for `projects.list`, and so for the scope `PROJECT_READ`.
+- The shape `team-report` reads a report of more than one page again when somebody saves or deletes an entry between two
+  pages. It left out or repeated an entry then, and the totals were wrong. After three reads it asks the person to press
+  Show again. A person who is missing from the user list has the name that the report gives, not an ID.
 - The advice of `E_BARE_WRITE` names the `read` of `writeOnce` for a write that does not name its record, such as
   `invoiceItems.delete`. Without it, `writeOnce` gives up after one refusal for the rate limit.
 - `npm run ready` no longer takes the word "since" in the title of a test for a test of the first day of a new rate
