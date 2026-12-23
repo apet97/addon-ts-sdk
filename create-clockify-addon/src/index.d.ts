@@ -711,13 +711,14 @@ export interface ScopeReport {
    * `// hours-fraction: <reason>`, each read of a rounded report amount under `// rounded-amount: <reason>`, each
    * amount of an expense times 100 under `// expense-units: <reason>`, each sum or difference with the start of a day
    * under `// raw-day-hour: <reason>`, each send with `ctx.outside` under
-   * `// raw-send: <reason>`, each update under `// partial-update: <reason>`, each list call under
+   * `// raw-send: <reason>`, each start of another program under `// raw-program: <reason>`, each update under `// partial-update: <reason>`, each list call under
    * `// first-page: <reason>`, each write of a job or a webhook under `// bare-write: <reason>`, each read of the
    * running timers of a period alone under `// older-timers: <reason>`, and each write behind a method under `// stale-resend: <reason>`.
    */
   readonly escapes: readonly {
     readonly code:
       | "E_RAW_TIME_WINDOW"
+      | "E_OUTSIDE_UNDECLARED"
       | "E_PARTIAL_UPDATE"
       | "E_FIRST_PAGE"
       | "E_BARE_WRITE"

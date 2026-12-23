@@ -608,6 +608,15 @@ export async function startRunners(
               await paused;
               await others;
             };
+            const messages = deliveries({
+              db: db!,
+              now,
+              workspaceId,
+              addonId,
+              atomic: context.fencedAtomic,
+              onError,
+              ...delivery!,
+            });
             try {
               const visible = publicJobContext(context, machine, subjectId, scoped);
               const owned = () => fenceQuery(context.fence);
@@ -633,15 +642,7 @@ export async function startRunners(
                 kind,
                 data: context.subject.data,
                 jobs: forInstallation({ workspaceId, addonId }, bind, waitUntil, `job ${name}`),
-                deliver: deliveries({
-                  db: db!,
-                  now,
-                  workspaceId,
-                  addonId,
-                  atomic: context.fencedAtomic,
-                  onError,
-                  ...delivery!,
-                }),
+                deliver: messages.deliver,
                 async sleep(ms) {
                   if (!Number.isFinite(ms) || ms < 0)
                     throw new RangeError("Sleep a finite, non-negative number of milliseconds.");
@@ -705,6 +706,8 @@ export async function startRunners(
               // The run has failed whatever happens here. A mark that stays as it is lets the next event start the job.
               await endSetup({ error }).catch(() => undefined);
               throw error;
+            } finally {
+              await messages.end();
             }
           },
         });

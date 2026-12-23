@@ -667,7 +667,12 @@ try {
   }
 } catch (error) {
   const message = error instanceof Error ? error.message : String(error);
-  console.error(message);
-  if (!(error instanceof AddonSpecError)) console.error(`\n${HELP}`);
+  // The help answers a wrong command. Behind another error it would only hide the reason.
+  const wrongCommand =
+    error?.code?.startsWith("ERR_PARSE_ARGS") ??
+    Object.getPrototypeOf(Object(error)) === Error.prototype;
+  if (error instanceof AddonSpecError) console.error(message);
+  else if (wrongCommand) console.error(`${message}\n\n${HELP}`);
+  else console.error(error?.stack ?? message);
   process.exitCode = 1;
 }

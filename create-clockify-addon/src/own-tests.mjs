@@ -1,7 +1,8 @@
-import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { mkdtemp, readFile, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cleanupCheck } from "./cleanup.mjs";
+import { removeFolder } from "./project-tools.mjs";
 import { routesCheck } from "./tested-routes.mjs";
 import { listsCheck } from "./traffic.mjs";
 import { jobsCheck, workSeen } from "./work-seen.mjs";
@@ -127,7 +128,7 @@ export async function watchTests(checks) {
           checks[checks.indexOf(check)] = rest;
         });
       } finally {
-        await rm(folder, { recursive: true, force: true });
+        await removeFolder(folder);
       }
     },
   };

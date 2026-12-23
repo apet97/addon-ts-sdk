@@ -11,7 +11,7 @@ const MEMBER = "0000000000000000000000b2";
 interface Project {
   readonly id: string;
   readonly name: string;
-  readonly clientName?: string;
+  readonly clientId?: string | null;
   readonly public: boolean;
   readonly memberships?: readonly { readonly userId: string }[] | null;
 }
@@ -61,9 +61,14 @@ function personName(users: readonly InvariantUser[], id: string) {
   return namesakes.length > 1 ? `${user.name} (${user.email})` : user.name;
 }
 
-/** The label of a project. Two projects of the page with one name have their client beside it. */
-function projectName(shown: readonly Project[], { name, clientName }: Project) {
-  const namesakes = shown.filter((item) => item.name === name);
+/** The label of a project. Two projects with one name have their client beside it, also when only one of them has time. */
+function projectName(world: InvariantWorld, { name, clientId }: Project) {
+  const { clients, projects } = world.clock.state as unknown as {
+    readonly clients: readonly { readonly id: string; readonly name: string }[];
+    readonly projects: readonly Project[];
+  };
+  const namesakes = projects.filter((item) => item.name === name);
+  const clientName = clients.find(({ id }) => id === clientId)?.name;
   return namesakes.length > 1 ? `${name} (${clientName || "no client"})` : name;
 }
 
@@ -82,13 +87,12 @@ function expected(world: InvariantWorld, from: string, to: string) {
     const project = projects.find(({ id }) => id === projectId);
     for (const [id, name] of [
       [userId, personName(users, userId)],
-      [project?.id ?? "none", project?.name ?? "No project"],
+      project
+        ? [project.id, projectName(world, project)]
+        : ["none", "No project"],
     ] as const)
       lines.set(id, { name, time: time + (lines.get(id)?.time ?? 0) });
   }
-  const shown = projects.filter(({ id }) => lines.has(id));
-  for (const project of shown)
-    lines.get(project.id)!.name = projectName(shown, project);
   const hours = (time: number) => (time / HOUR).toFixed(2);
   return {
     total: hours(total),
@@ -141,6 +145,21 @@ export const invariants = defineInvariants({
         description: "At midnight",
       });
     }
+    // Work on a project whose name another project without any time has.
+    const { id: projectId } = await post(world, "projects", undefined, {
+      name: "Site",
+      isPublic: true,
+    });
+    const { id: clientId } = await post(world, "clients", undefined, {
+      name: "Acme",
+    });
+    await post(world, "projects", undefined, { name: "Site", clientId });
+    await save(world, MEMBER, {
+      start: iso(world.now() - HOUR),
+      end: iso(world.now()),
+      description: "On site",
+      projectId,
+    });
   },
   invariants: [
     {
@@ -248,21 +267,22 @@ export const invariants = defineInvariants({
   ],
 });
 
-async function save(
+async function post(
   world: InvariantWorld,
+  path: string,
   user: string | undefined,
   body: object,
 ) {
   const response = await world.userFetch(user)(
-    new Request(
-      `${world.clock.url}/workspaces/${world.workspaceId}/time-entries`,
-      {
-        method: "POST",
-        headers: { "x-api-key": "local", "content-type": "application/json" },
-        body: JSON.stringify(body),
-      },
-    ),
+    new Request(`${world.clock.url}/workspaces/${world.workspaceId}/${path}`, {
+      method: "POST",
+      headers: { "x-api-key": "local", "content-type": "application/json" },
+      body: JSON.stringify(body),
+    }),
   );
-  if (!response.ok)
-    throw new Error(`Saving an entry returned ${response.status}.`);
+  if (!response.ok) throw new Error(await response.text());
+  return (await response.json()) as { id: string };
 }
+
+const save = (world: InvariantWorld, user: string | undefined, body: object) =>
+  post(world, "time-entries", user, body);

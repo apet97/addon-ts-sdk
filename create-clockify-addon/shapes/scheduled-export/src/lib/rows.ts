@@ -1,13 +1,14 @@
 import {
+  csv,
   dayWindow,
   entryHours,
   projectNames,
   timeEntriesIn,
   userNames,
+  type HttpResult,
 } from "@apet97/clockify-addon-sdk/define";
 import { dayIn } from "@apet97/clockify115-sdk/dates";
 import type { Context } from "../generated/context.js";
-import { csvCell } from "./csv-cell.js";
 import type { FeedDefinition } from "./feeds.js";
 
 const DAY_MS = 86_400_000;
@@ -21,7 +22,7 @@ export async function csvOf(
   clockify: Context["links.feed"]["clockify"],
   { days, timeZone }: FeedDefinition,
   now: number,
-): Promise<string> {
+): Promise<HttpResult> {
   const today = dayIn(now, timeZone);
   const window = dayWindow(addDays(today, -days), addDays(today, -1), timeZone);
   const users = await userNames(clockify);
@@ -41,9 +42,5 @@ export async function csvOf(
     entry.description ?? "",
     entryHours(entry).toFixed(2),
   ]);
-  return (
-    [COLUMNS, ...lines]
-      .map((line) => line.map(csvCell).join(","))
-      .join("\r\n") + "\r\n"
-  );
+  return csv(COLUMNS, lines);
 }

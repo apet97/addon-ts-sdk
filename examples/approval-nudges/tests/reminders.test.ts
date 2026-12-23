@@ -344,6 +344,38 @@ test("where people submit a month, only Wednesday has a reminder, and it goes to
   );
 });
 
+test("a working time in a form that nobody knows holds up only the person who needs it", async (t) => {
+  // The recordings show only forms such as PT8H. Person 1 has time off and Person 2 has none.
+  const half = {
+    ...timeOff(1, id(1), "2026-12-21"),
+    timeUnit: "HOURS",
+    timeOffPeriod: {
+      period: { start: "2026-12-21T13:00:00Z", end: "2026-12-21T17:00:00Z" },
+    },
+  };
+  const { runs, slack, tab } = await startOffice(t, {
+    seed: { users: people(3), timeOffRequests: [half] },
+    transport: async (request, next) => {
+      const answer = await next(request);
+      if (![1, 2].some((n) => request.url.endsWith(`/member-profile/${id(n)}`)))
+        return answer;
+      return Response.json({
+        ...((await answer.json()) as object),
+        workCapacity: "P1D",
+      });
+    },
+  });
+  await runs(MORNING[0]!);
+  assert.deepEqual(
+    slack.messages.map(({ to }) => to),
+    [OWNER, ...ids(2, 3)],
+  );
+  assert.deepEqual((await tab()).reasons, {
+    "Monday 2026-12-21 Person 1":
+      "&quot;P1D&quot; is not a working time such as PT7H30M",
+  });
+});
+
 test("the settings of the workspace count where a profile names nothing", async (t) => {
   const hours = (number: number, userId: string, end: string) => ({
     ...timeOff(number, userId, "2026-12-21"),

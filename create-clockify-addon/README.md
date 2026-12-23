@@ -536,7 +536,8 @@ that a tool can read. The checks are:
   (`// expense-units: <reason>`), and time added
   to or taken off the start of a local day fails with `E_RAW_DAY_HOUR`
   (`// raw-day-hour: <reason>`). A send with `ctx.outside` where nobody waits for
-  the answer fails with `E_RAW_SEND` (`// raw-send: <reason>`), and a `stopTimer`
+  the answer fails with `E_RAW_SEND` (`// raw-send: <reason>`), a program that the
+  code starts with `E_OUTSIDE_UNDECLARED` (`// raw-program: <reason>`), and a `stopTimer`
   in a project that never looks for the answer that another timer ended fails with
   `E_OTHER_STOPPED` (`// other-stopped: <reason>`). A `timeEntriesIn` with
   `running: true` in an add-on that never reads `timeEntries.listInProgress`
@@ -661,10 +662,11 @@ that a tool can read. The checks are:
   opens with a few people and breaks with 300 fails.
 - `jobs.people`, for a Worker only: the check runs the jobs once more in that
   workspace with 300 people. Then it runs the schedules at the hours of a week,
-  first at one hour of each day, because a job can have more to do on one
-  weekday. After 30 seconds it starts no other hour, and it says how many of the
-  168 it saw. A job with much to do in each run can use up that time before the
-  seventh day. A run that sends more than 1,000 queries to D1 fails, because
+  first at 09:00 UTC on each day from Monday on, because a job can have more to do
+  on one weekday. After a run that sends clearly more queries than ever before,
+  it also starts the next one of that hour. After 30 seconds it starts no other
+  hour, and it says how many of the 168 it saw. A job with much to do in each run
+  can use up that time before the seventh day, which is a warning. A run that sends more than 1,000 queries to D1 fails, because
   Cloudflare ends a Worker there. One `ctx.db.atomic([…])` counts as one query.
   The kit stops a job after 850 queries. That is fine when its next runs do the
   rest, as with `ctx.processRow`, `ctx.deliver` or a projection. So the check

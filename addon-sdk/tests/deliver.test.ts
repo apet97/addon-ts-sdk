@@ -2,7 +2,6 @@ import { emulateAddon } from "@apet97/clockify115-testkit/addon";
 import { createHmac } from "node:crypto";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import pg from "pg";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { createClockifyAesGcmTokenCodec } from "../src/clockify/clockify-installation-store";
 import {
@@ -17,10 +16,9 @@ import {
 } from "../src/define";
 import { DEFAULT_MAX_SENDS, DELIVERY_CLAIM_MS, FIRST_RETRY_MS } from "../src/define/deliver";
 import type { OutsideEnv } from "../src/define/outside";
-import { createPostgresDatabase } from "../src/stores/postgres";
 import { sql, type SqlDatabase, type SqlStatement } from "../src/stores/sql";
-import { createSqliteDatabase } from "../src/stores/sqlite";
 import { outsideReceiver, type OutsideAnswer, type OutsideReceiver } from "../src/testing";
+import { ownDatabase, postgresUrl } from "./own-database";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -33,23 +31,6 @@ const outside = {
   chat: { address: { variable: "CHAT_API_URL" }, sends: ["the hours of each person"] },
   calendar: { address: { typedBy: "ADMINS" }, reads: ["the holidays"] },
 } as const;
-const postgresUrl = process.env.CLOCKIFY_TEST_POSTGRES_URL;
-
-async function database(store: "sqlite" | "postgres"): Promise<SqlDatabase> {
-  if (store === "sqlite") {
-    const db = createSqliteDatabase(":memory:");
-    onTestFinished(() => db.close());
-    return db;
-  }
-  const pool = new pg.Pool({ connectionString: postgresUrl });
-  const schema = "deliver_" + crypto.randomUUID().replaceAll("-", "");
-  await pool.query("CREATE SCHEMA " + schema);
-  onTestFinished(async () => {
-    await pool.query(`DROP SCHEMA ${schema} CASCADE`);
-    await pool.end();
-  });
-  return createPostgresDatabase(pool, { schema });
-}
 
 type Context = WithOutside<AddonJobContext, typeof outside>;
 type Run = (ctx: Context) => unknown;
@@ -60,15 +41,18 @@ async function bench(
   store: "sqlite" | "postgres" = "sqlite",
   { answer, ...env }: OutsideEnv & Partial<Pick<OutsideReceiver, "answer">> = {},
 ) {
-  const stored = await database(store);
+  const stored = await ownDatabase(store);
   let beforeWrite: ((statement: SqlStatement) => Promise<unknown>) | undefined;
+  let queries = 0;
   const db: SqlDatabase = {
     dialect: stored.dialect,
     async run(statement) {
+      queries++;
       await beforeWrite?.(statement);
       return stored.run(statement);
     },
     async atomic(statements) {
+      queries++;
       for (const statement of statements) await beforeWrite?.(statement);
       return stored.atomic(statements);
     },
@@ -190,6 +174,12 @@ async function bench(
       time += ms;
     },
     rows: () => db.run(sql("SELECT * FROM clockify_addon_deliveries ORDER BY message_id")),
+    /** How many queries `action` sends. A transaction is one, as in D1. */
+    async queriesOf(action: () => Promise<unknown>) {
+      const before = queries;
+      await action();
+      return queries - before;
+    },
     get now() {
       return time;
     },
@@ -550,6 +540,61 @@ for (const store of postgresUrl ? (["sqlite", "postgres"] as const) : (["sqlite"
         "b",
         "c",
         "a",
+      ]);
+    });
+
+    it("reads many messages that wait with a few queries, so that a run comes to the others", async () => {
+      const failing = "/failing/";
+      const it = await bench("send-again", store, {
+        answer: ({ path }) => (path.includes(failing) ? 503 : 200),
+      });
+      const many = Array.from({ length: 200 }, (_, at) => ({
+        id: `m-${at}`,
+        to: `${hook}${failing}${at}`,
+      }));
+      await it.run(...many);
+      it.later(MINUTE);
+      let statuses: string[] = [];
+      const queries = await it.queriesOf(async () => {
+        statuses = await it.run(...many, { id: "new" });
+      });
+      expect(statuses).toEqual([...many.map(() => "waiting"), "delivered"]);
+      // The job itself needs some of them.
+      expect(queries).toBeLessThan(25);
+      // Each one goes again when it is due.
+      const before = it.receiver.calls.length;
+      it.later(4 * MINUTE);
+      await it.run(...many);
+      expect(it.receiver.calls).toHaveLength(before + 200);
+    });
+
+    it("reads many messages to one address that asks to wait with a few queries, and keeps their order", async () => {
+      const it = await bench("send-again", store, { answer: () => 429 });
+      const many = Array.from({ length: 200 }, (_, at) => ({ id: `m-${at}` }));
+      const ids = () => it.receiver.calls.map(({ headers }) => headers.get("idempotency-key"));
+      await it.run(...many);
+      it.later(MINUTE);
+      expect(await it.queriesOf(() => it.run(...many))).toBeLessThan(25);
+      // The jobs bring the messages in the other order now, and those that never went are still first.
+      for (let turn = 0; turn < 3; turn++) {
+        it.later(FIRST_RETRY_MS);
+        await it.run(...many.slice(0, 4).reverse());
+      }
+      expect(ids()[0]).toBe("m-0");
+      expect(new Set(ids())).toEqual(new Set(["m-0", "m-1", "m-2", "m-3"]));
+    });
+
+    it("sends again at once in a run that read the wait, when a person raises the attempt", async () => {
+      let status = 429;
+      const it = await bench("leave", store, { answer: () => status });
+      const two = [{ id: "m-1" }, { id: "m-2" }, { id: "m-3" }];
+      await it.run(...two);
+      status = 200;
+      it.later(1);
+      expect(await it.run(two[2]!, { ...two[0], attempt: 2 }, two[1]!)).toEqual([
+        "waiting",
+        "delivered",
+        "delivered",
       ]);
     });
 

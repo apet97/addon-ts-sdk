@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
 
@@ -87,6 +88,13 @@ export function run(command, args, cwd, { env, timeout, signal } = {}) {
     );
   });
 }
+
+/**
+ * Delete a folder in which processes of a project worked. One of them can still write a last file, and then the folder
+ * is not empty when its turn comes, so Node tries again for one and a half seconds.
+ */
+export const removeFolder = (folder) =>
+  rm(folder, { recursive: true, force: true, maxRetries: 5 });
 
 /** Signals after which a local process of an add-on, or a check, cleans up before it ends. */
 export const stopSignals = ["SIGINT", "SIGTERM", "SIGHUP"];

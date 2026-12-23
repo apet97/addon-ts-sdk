@@ -115,7 +115,7 @@ const inOneOrder = (where: Filters = {}) =>
 function csvLines(text: string): Record<string, string>[] {
   const [header, ...rows] = text
     .trimEnd()
-    .split("\r\n")
+    .split("\n")
     .map((row) => row.split(","));
   return rows.map((cells) =>
     Object.fromEntries(
@@ -403,7 +403,7 @@ async function same(
   );
   await sameRows(l, json, query);
   const csvText = await (await l.pull(url, "csv")).text();
-  envelope(raw, csvText.split("\r\n")[0]!, query, feed);
+  envelope(raw, csvText.split("\n")[0]!, query, feed);
   const csv = csvLines(csvText);
   assert.equal(csv.length, json.length);
   // Every column of every CSV line is the JSON line's field, as CSV writes it.

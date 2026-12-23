@@ -1,4 +1,8 @@
-import { csvCell } from "./csv-cell.js";
+import {
+  csv,
+  httpResponse,
+  type HttpResult,
+} from "@apet97/clockify-addon-sdk/define";
 import {
   METRICS,
   type Cell,
@@ -65,22 +69,17 @@ export function serialize(
   table: DataTable,
   format: Format,
   feed: { readonly id: string; readonly name: string },
-): { readonly contentType: string; readonly body: string } {
+): HttpResult {
   const header = columns(table.query.by);
   const body = lines(table);
   if (format === "csv")
-    return {
-      contentType: "text/csv; charset=utf-8",
-      body:
-        [
-          header,
-          ...body.map((line) => header.map((name) => line[name] ?? null)),
-        ]
-          .map((cells) => cells.map(csvCell).join(","))
-          .join("\r\n") + "\r\n",
-    };
-  return {
-    contentType: "application/json; charset=utf-8",
+    return csv(
+      header,
+      body.map((line) => header.map((name) => line[name])),
+    );
+  return httpResponse({
+    status: 200,
+    headers: { "content-type": "application/json; charset=utf-8" },
     body: JSON.stringify({
       feed,
       layout: LAYOUT_VERSION,
@@ -91,5 +90,5 @@ export function serialize(
       columns: header,
       lines: body,
     }),
-  };
+  });
 }

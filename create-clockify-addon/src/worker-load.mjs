@@ -12,6 +12,24 @@ const maxQueries = 1_000;
 const maxRuns = 20;
 /** After this time on this machine the walk through a week starts no more jobs. One with much to do would take minutes. */
 const weekMs = 30_000;
+const hourMs = 3_600_000;
+const dayMs = 24 * hourMs;
+const weekDays = 7;
+/**
+ * The hours of a day in the order in which the walk visits them, in UTC, which is the zone of the emulated people. On a
+ * busy machine it comes to a few of them only. So the start of work, of the day and of the evening come first, and each
+ * later hour is in the largest gap.
+ */
+const hours = [
+  ...[9, 0, 17, 13, 5, 21, 3, 11, 15, 19, 7, 23, 1],
+  ...[8, 10, 12, 14, 16, 18, 20, 22, 2, 4, 6],
+];
+export const weekHours = weekDays * hours.length;
+/**
+ * A job goes on at its next start while a run sends so much more than each one before. A job that sends a little more
+ * each time so uses up the walk after some starts.
+ */
+const rise = 1.1;
 export const people = 300;
 /** How many records of each kind a new person gets. */
 const recordsEach = 2;
@@ -108,6 +126,17 @@ export async function workDone(db, clock, start) {
     .replace(/\b\d{13}\b|\b\d{4}-\d\d-\d\dT[\d:.]+Z/g, moment);
 }
 
+/**
+ * When a step of the walk through a week after `now` starts. The clock only goes ahead. So seven steps see one hour on
+ * each day, from Monday on, and the next seven see the next one of `hours`.
+ */
+export function weekStep(step, now) {
+  const today = Math.floor(now / dayMs) * dayMs;
+  // The first day of 1970 was a Thursday, which is three days after a Monday.
+  const monday = today + (weekDays - ((today / dayMs + 3) % weekDays)) * dayMs;
+  return monday + step * dayMs + hours[Math.floor(step / weekDays)] * hourMs;
+}
+
 /** When a run of the week started, as "on Tuesday at 14:00 UTC". */
 const hourOf = (time) =>
   `on ${new Date(time).toLocaleDateString("en-GB", { weekday: "long", timeZone: "UTC" })} at ${new Date(time).toISOString().slice(11, 16)} UTC`;
@@ -122,7 +151,8 @@ const inOneQuery =
  * Let the jobs run in that workspace, and judge them. Each has its name and `worked`: whether it succeeded before, with
  * few people. `work` lets some of them run once and gives the runs of each. A job can have its work on one day of the week
  * only. So `week.next(step)` does the same for the schedules at another time of the week, `week.steps` times or until the
- * time is up, and the message says how far it came. `week.now()` is the time in the add-on, so that the message can say
+ * time is up, and the message says how far it came. `week.follow()` does it for the next start after that one: a job that
+ * shares its work between runs can do more there. `week.now()` is the time in the add-on, so that the message can say
  * when a job failed. `week` is missing when no job has a schedule.
  *
  * The kit stops a job before the limit of D1. That is right when the next runs do the rest, so such a job runs on as long
@@ -176,15 +206,23 @@ export async function peopleCheck(jobs, work, { week, withoutStop, done }) {
   };
   await toTheEnd();
   const until = performance.now() + weekMs;
+  const goesOn = () =>
+    !repeated.length && !unfinished.length && performance.now() < until;
+  const most = new Map();
+  /** Whether a job sent clearly more queries in its last runs than ever before. */
+  const rose = () =>
+    all.filter((one) => {
+      const before = most.get(one) ?? 0;
+      const now = Math.max(before, ...one.runs.map(({ queries }) => queries));
+      most.set(one, now);
+      return now > before * rise;
+    }).length > 0;
+  rose();
   let seen = 0;
-  while (
-    seen < (week?.steps ?? 0) &&
-    !repeated.length &&
-    !unfinished.length &&
-    performance.now() < until
-  ) {
+  while (seen < (week?.steps ?? 0) && goesOn()) {
     const step = seen++;
     await toTheEnd(() => week.next(step));
+    while (rose() && goesOn()) await toTheEnd(() => week.follow());
   }
   if (repeated.length) await withoutStop(() => runOnce(repeated));
   const ran = all.filter(({ runs }) => runs.length);
@@ -197,7 +235,7 @@ export async function peopleCheck(jobs, work, { week, withoutStop, done }) {
   const found = ran
     .map((one) => {
       const { job, worked, runs, ends, parts } = one;
-      const [most] = repeated.includes(one)
+      const [top] = repeated.includes(one)
         ? runs.slice(-1)
         : runs.toSorted((a, b) => b.queries - a.queries);
       const failed = ends.find(
@@ -206,12 +244,12 @@ export async function peopleCheck(jobs, work, { week, withoutStop, done }) {
       );
       const sum = runs.reduce((total, { queries }) => total + queries, 0);
       return {
-        queries: most.queries,
-        heavy: repeated.includes(one) || most.queries > maxQueries,
+        queries: top.queries,
+        heavy: repeated.includes(one) || top.queries > maxQueries,
         unfinished: unfinished.includes(one),
         broke: worked && failed,
         inParts: runs.some(({ atLimit }) => atLimit),
-        most: `${job} (${number(most.queries)} queries and ${number(most.calls.length)} requests)`,
+        most: `${job} (${number(top.queries)} queries and ${number(top.calls.length)} requests)`,
         all: `${job} (${number(sum)} queries)`,
         parts: `${job} (${parts} runs)`,
         reason: `${job} (${failed?.reason})${failed?.at ? ` ${failed.at}` : ""}`,
@@ -243,7 +281,8 @@ export async function peopleCheck(jobs, work, { week, withoutStop, done }) {
     .join(", ");
   return {
     id,
-    status: "pass",
+    // A job can have its work on one day only, and the first seven steps are the days.
+    status: week && seen < weekDays ? "warn" : "pass",
     message: [
       `In a workspace with ${people} people, each run of a job sends at most ${number(maxQueries)} queries to D1. The most: ${found[0].most}.`,
       week &&

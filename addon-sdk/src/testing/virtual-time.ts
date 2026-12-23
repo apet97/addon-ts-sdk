@@ -1,5 +1,5 @@
 import { loadAll } from "../shared/once";
-import type { SqlDatabase } from "../stores/sql";
+import type { SqlDatabase, SqlStatement } from "../stores/sql";
 
 /**
  * A test's clock. Work that runs on it does not wait in real time: when the work has nothing left to do but wait, the
@@ -587,16 +587,16 @@ export async function virtualTime(emulator: DrivenClock): Promise<VirtualTime> {
 export function databaseOn(
   time: VirtualTime,
   db: SqlDatabase,
-  wait: () => Promise<void> | undefined = () => undefined,
+  wait: (statements: readonly SqlStatement[]) => Promise<void> | undefined = () => undefined,
 ): SqlDatabase {
-  const call = <T>(work: () => Promise<T>) => {
-    const over = wait();
+  const call = <T>(statements: readonly SqlStatement[], work: () => Promise<T>) => {
+    const over = wait(statements);
     return over ? over.then(() => time.outside(work)) : time.outside(work);
   };
   return {
     dialect: db.dialect,
-    run: (statement) => call(() => db.run(statement)),
-    atomic: (statements) => call(() => db.atomic(statements)),
+    run: (statement) => call([statement], () => db.run(statement)),
+    atomic: (statements) => call(statements, () => db.atomic(statements)),
     ...(db.queries && { queries: db.queries }),
     ...(db.withMigrationLock && {
       withMigrationLock: (namespace, work) =>

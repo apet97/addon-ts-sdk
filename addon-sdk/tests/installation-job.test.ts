@@ -19,6 +19,7 @@ import {
   signTestToken,
   openTwin,
 } from "../src/testing";
+import { ownDatabase, postgresUrl } from "./own-database";
 
 const base = {
   key: "standard-tags",
@@ -882,16 +883,23 @@ describe("a set-up that failed", { timeout: 20_000 }, () => {
     expect(runs()).toBe(4);
   });
 
-  it.each([
+  const lateRuns = [
     { end: "succeeds", fails: false, change: /^DELETE FROM clockify_addon_data/ },
     { end: "fails", fails: true, change: /^UPDATE clockify_addon_data/ },
-  ])(
-    "leaves the set-up of a new installation alone when the run before a reinstall $end late",
-    async ({ fails, change }) => {
+  ];
+  it.for(
+    (["sqlite", "postgres"] as const).flatMap((store) =>
+      lateRuns.map((late) => ({ store, ...late })),
+    ),
+  )(
+    "leaves the set-up of a new installation alone when the run before a reinstall $end late, on $store",
+    async ({ store, fails, change }, { skip }) => {
+      if (store === "postgres" && !postgresUrl) return skip("needs CLOCKIFY_TEST_POSTGRES_URL");
       const onError = vi.fn();
       let runs = 0;
       const addon = defineAddon({
         ...base,
+        store,
         onInstalled: { start: "setup" },
         jobs: {
           setup: job({
@@ -914,7 +922,7 @@ describe("a set-up that failed", { timeout: 20_000 }, () => {
           reportsUrl: "https://reports.api.clockify.me",
         }),
       ]);
-      const db = createSqliteDatabase(":memory:");
+      const db = await ownDatabase(store);
       const app = await addon.instantiate({
         parentOrigin,
         publicKey: keys.publicKey,
@@ -922,10 +930,7 @@ describe("a set-up that failed", { timeout: 20_000 }, () => {
         fetch: () => Promise.reject(new Error("No request.")),
         onError,
       });
-      onTestFinished(async () => {
-        await app.shutdown();
-        await db.close();
-      });
+      onTestFinished(() => app.shutdown());
       const send = async (type: "INSTALLED" | "DELETED") => {
         const { path } = manifest.lifecycle!.find((event) => event.type === type)!;
         const request = createTestLifecycleRequest(signature, { ...payload, authToken }, { path });

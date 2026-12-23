@@ -163,6 +163,8 @@ const MAX_BODY_BYTES = 1_048_576;
 const READS_OF_ROW = 5;
 /** So many messages that rest are read in one query, the last ones first. */
 const RESTING_MESSAGES = 5_000;
+/** So many calls are stored in one query. D1 takes at most 100 parameters. */
+const CALLS_IN_QUERY = 90;
 const messageId = /^[\x21-\x7e]{1,200}$/;
 
 /** Answers that speak about this message: the same message gets the same answer at this address. */
@@ -203,8 +205,8 @@ interface Row {
   readonly dueAt: number | null;
 }
 
-/** A message without a time for its next step, and the attempt that it stands for. */
-interface Resting {
+/** A message that was read with others, and the attempt that it stands for. */
+interface Known {
   readonly attempt: number;
   readonly row: Row;
 }
@@ -423,45 +425,110 @@ export function deliveries({
   readonly addonId: string;
   readonly atomic: FencedAtomic;
   readonly onError: AddonErrorReporter | undefined;
-}): Deliver {
+}): {
+  readonly deliver: Deliver;
+  /** Store what the run leaves open about its calls, when it has ended. */
+  end(): Promise<void>;
+} {
   const scope = [workspaceId, addonId];
   const WHERE = "workspace_id = ? AND addon_id = ? AND service = ? AND message_id = ?";
   /** A person asks for the message again and nobody has it, so the body of the call takes the place of the stored one. */
   const anew = "attempt < ? AND may_have_arrived = 0";
-  /**
-   * For each service, the messages that rest: they ended or wait for a person, so no time moves them. The first one that a
-   * run meets makes it read the others too. D1 counts the queries of a run, and these need none of their own.
-   */
-  const resting = new Map<string, Promise<ReadonlyMap<string, Resting>>>();
-  function restingOf(service: string) {
-    let messages = resting.get(service);
-    if (!messages) {
-      messages = readResting(service);
-      resting.set(service, messages);
-      // After a read that failed, the next message tries again.
-      messages.catch(() => resting.delete(service));
-    }
-    return messages;
-  }
-  async function readResting(service: string) {
-    const rows = await db.run(
-      sql(
-        `SELECT message_id, attempt, state, address, NULL AS body, sends, may_have_arrived, unread, claim, reason, due_at
-         FROM clockify_addon_deliveries
-         WHERE workspace_id = ? AND addon_id = ? AND service = ? AND due_at IS NULL
-         ORDER BY updated_at DESC LIMIT ?`,
-        [...scope, service, RESTING_MESSAGES],
-      ),
-    );
-    return new Map(
+  const SUMMARY =
+    "message_id, attempt, state, address, NULL AS body, sends, may_have_arrived, unread, claim, reason, due_at";
+  const knownOf = (rows: readonly SqlRow[]): ReadonlyMap<string, Known> =>
+    new Map(
       rows.map((row) => [
         sqlText(row.message_id, "message_id"),
         { attempt: sqlInt(row.attempt, "attempt"), row: rowOf(row) },
       ]),
     );
+  /** Read the messages of a service with one query, when a run meets the first one of their kind. */
+  function readOnce(read: (service: string) => Promise<ReadonlyMap<string, Known>>) {
+    const all = new Map<string, Promise<ReadonlyMap<string, Known>>>();
+    return {
+      async find(service: string, id: string) {
+        return (await all.get(service))?.get(id);
+      },
+      async load(service: string) {
+        let messages = all.get(service);
+        if (!messages) {
+          messages = read(service);
+          all.set(service, messages);
+          // After a read that failed, the next message tries again.
+          messages.catch(() => all.delete(service));
+        }
+        await messages;
+      },
+    };
+  }
+  /**
+   * The messages that rest: they ended or wait for a person, so no time moves them. D1 counts the queries of a run, and
+   * these need none of their own.
+   */
+  const resting = readOnce(async (service) =>
+    knownOf(
+      await db.run(
+        sql(
+          `SELECT ${SUMMARY} FROM clockify_addon_deliveries
+           WHERE workspace_id = ? AND addon_id = ? AND service = ? AND due_at IS NULL
+           ORDER BY updated_at DESC LIMIT ?`,
+          [...scope, service, RESTING_MESSAGES],
+        ),
+      ),
+    ),
+  );
+  /** Until when the messages to an address wait, as this run saw it last. */
+  const holds = new Map<string, number>();
+  const holdOf = (address: string) => holds.get(address) ?? 0;
+  /**
+   * The messages that wait for a time, with `holds`. Without them a run that brings many messages to receivers that fail
+   * uses up its queries before it comes to the others.
+   */
+  const waiting = readOnce(async (service) => {
+    const [rows, held] = await db.atomic([
+      sql(
+        `SELECT ${SUMMARY} FROM clockify_addon_deliveries
+         WHERE workspace_id = ? AND addon_id = ? AND service = ? AND state = 'waiting' AND due_at IS NOT NULL
+         ORDER BY updated_at DESC LIMIT ?`,
+        [...scope, service, RESTING_MESSAGES],
+      ),
+      sql(
+        `SELECT address, MAX(hold_until) AS hold_until FROM clockify_addon_deliveries
+         WHERE workspace_id = ? AND addon_id = ? AND hold_until > ? GROUP BY address`,
+        [...scope, now()],
+      ),
+    ]);
+    for (const row of held!)
+      holds.set(sqlText(row.address, "address"), sqlInt(row.hold_until, "hold_until"));
+    return knownOf(rows!);
+  });
+  /** The calls that `waiting` answered. `updated_at` must tell that a job still brings these messages: see `open`. */
+  const called = new Map<string, Set<string>>();
+  /** The statements that store these calls, which are then no longer open. */
+  function takeCalls() {
+    const statements = [...called].map(([service, ids]) =>
+      sql(
+        `UPDATE clockify_addon_deliveries SET updated_at = ?
+         WHERE workspace_id = ? AND addon_id = ? AND service = ? AND state IN ('waiting', 'unknown')
+           AND message_id IN (${[...ids].map(() => "?").join(", ")})`,
+        [now(), ...scope, service, ...ids],
+      ),
+    );
+    called.clear();
+    return statements;
+  }
+  async function storeCalls() {
+    const statements = takeCalls();
+    if (statements.length) await db.atomic(statements);
+  }
+  async function noteCall(service: string, id: string) {
+    const ids = called.get(service) ?? new Set();
+    called.set(service, ids.add(id));
+    if (ids.size === CALLS_IN_QUERY) await storeCalls();
   }
 
-  return async function deliver(service, message) {
+  async function deliver(service: string, message: DeliveryMessage): Promise<DeliveryResult> {
     if (!lostAnswer)
       throw new AddonDefinitionError(
         'ctx.deliver needs the answer to one question: after a lost answer, send a message again or not? Record the decision "delivery.lostAnswer" in addon.spec.json and run npm run regenerate.',
@@ -499,7 +566,10 @@ export function deliveries({
      */
     async function open() {
       const time = now();
-      const results = await atomic([
+      // The messages that this run called before this one count as called for.
+      const calls = takeCalls();
+      const answers = await atomic([
+        ...calls,
         sql(
           `INSERT INTO clockify_addon_deliveries
             (workspace_id, addon_id, service, message_id, attempt, address, body, state, reason, sends, may_have_arrived, due_at, hold_until, updated_at)
@@ -546,11 +616,10 @@ export function deliveries({
           [time, ...key],
         ),
       ]);
-      return {
-        row: rowOf(results[2]![0]!),
-        hold: sqlInt(results[3]![0]!.hold_until, "hold_until"),
-        behind: results[4]!.length > 0,
-      };
+      const results = answers.slice(calls.length);
+      const hold = sqlInt(results[3]![0]!.hold_until, "hold_until");
+      holds.set(address, hold);
+      return { row: rowOf(results[2]![0]!), hold, behind: results[4]!.length > 0 };
     }
 
     /**
@@ -729,8 +798,12 @@ export function deliveries({
       }
     }
 
+    /** Whether this call can only answer that the message waits: no new attempt, no new address and not its time. */
+    const waits = ({ attempt: stored, row }: Known) =>
+      attempt <= stored && row.address === address && Math.max(row.dueAt!, holdOf(address)) > now();
+
     /** Whether this call changes nothing about a message that rests: no new attempt, address, question or decision. */
-    function rests({ attempt: stored, row }: Resting) {
+    function rests({ attempt: stored, row }: Known) {
       switch (row.state) {
         case "delivered":
           return true;
@@ -748,15 +821,22 @@ export function deliveries({
     }
 
     const claim = crypto.randomUUID();
-    const known = (await resting.get(service))?.get(id);
-    let found = known && rests(known) ? { row: known.row, hold: 0, behind: false } : undefined;
+    let known = await resting.find(service, id);
+    if (!known || !rests(known)) {
+      known = await waiting.find(service, id);
+      if (known && !waits(known)) known = undefined;
+      if (known) await noteCall(service, id);
+    }
+    let found = known && { row: known.row, hold: holdOf(address), behind: false };
     let acted = false;
     for (let read = 0; read < READS_OF_ROW; read++) {
       const { row, hold, behind } = found ?? (await open());
       found = undefined;
       const { state, reason, sends, mayHaveArrived, unread } = row;
       const canAsk = readBack !== undefined && row.address === address;
-      if (row.dueAt === null) await restingOf(service);
+      if (row.dueAt === null) await resting.load(service);
+      else if (state === "waiting" && Math.max(row.dueAt, hold) > now())
+        await waiting.load(service);
       let result: DeliveryResult | undefined;
       switch (state) {
         case "delivered":
@@ -812,5 +892,11 @@ export function deliveries({
       acted = true;
     }
     throw new Error(`The state of message ${id} did not settle.`);
+  }
+
+  return {
+    deliver,
+    // The run has ended. A failure here changes only the order of the next messages.
+    end: () => storeCalls().catch((error) => reportAddonError(onError, error, { source: "job" })),
   };
 }

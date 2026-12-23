@@ -31,8 +31,16 @@ export default {
 `;
 
 export interface ScheduledWeekOptions {
-  /** The clock of the emulator. It ends a week later. */
-  readonly clock: { now(): number; advance(ms: number): unknown };
+  /** The clock of the emulator. It ends a week later. Its requests say which ones no recording answers (HTTP 501). */
+  readonly clock: {
+    now(): number;
+    advance(ms: number): unknown;
+    readonly requests?: readonly {
+      readonly kind: string;
+      readonly action: string;
+      readonly refusal?: { readonly reason: string };
+    }[];
+  };
   /** The D1 database of the Worker. */
   readonly db: { prepare(query: string): { all(): PromiseLike<{ readonly results: unknown[] }> } };
   /** Starts the cron trigger of a `clockedWorker` at an instant, and waits for the answer. */
@@ -44,7 +52,10 @@ export interface ScheduledWeekOptions {
 export interface ScheduledWeek {
   /** What each job did, in words. A job that had nothing to do on any day shows it here. */
   readonly lines: readonly string[];
-  /** The runs that failed, with their time. */
+  /**
+   * The runs that failed, with their time. A run that failed because the emulator has no recorded answer for its request
+   * is no fault of the add-on, so `lines` names it as not tested. When several jobs ran at that time, it stays here.
+   */
   readonly failed: readonly string[];
 }
 
@@ -82,6 +93,7 @@ export async function scheduledWeek({
   const jobs = new Map<string, Map<string, { times: number; readonly first: number }>>();
   const failed: string[] = [];
   for (let passed = 0; passed < WEEK; passed += STEP) {
+    const asked = clock.requests?.length ?? 0;
     await clock.advance(STEP);
     const at = clock.now();
     await start(at);
@@ -90,15 +102,24 @@ export async function scheduledWeek({
       await new Promise((resolve) => setTimeout(resolve, PAUSE_MS));
       runs = await read();
     }
-    for (const { id, kind, status, result_json, error } of runs) {
-      if (seen.has(id)) continue;
+    const ended = runs.filter(({ id }) => !seen.has(id));
+    // A request names no job, so a request without an answer explains a failure only when one job ran.
+    const alone = new Set(ended.map(({ kind }) => kind)).size === 1;
+    const refused = clock.requests?.slice(asked).find(({ kind }) => kind === "unknown");
+    const why = refused
+      ? `the emulator has no recorded answer for ${refused.action}${refused.refusal ? `: ${refused.refusal.reason.replace(/\s+/g, " ")}` : ""}`
+      : "";
+    for (const { id, kind, status, result_json, error } of ended) {
       seen.add(id);
       const name = String((JSON.parse(kind) as unknown[])[0]);
-      if (status !== "succeeded")
-        failed.push(`${name} on ${instant(at)}: ${status}${error ? `, ${error}` : ""}`);
+      const untested = status === "failed" && alone && why ? `not tested, because ${why}` : "";
+      if (status !== "succeeded" && !untested)
+        failed.push(
+          `${name} on ${instant(at)}: ${status}${error ? `, ${error}` : ""}${why ? ` At that time ${why}` : ""}`,
+        );
       const results = jobs.get(name) ?? new Map<string, { times: number; first: number }>();
       jobs.set(name, results);
-      const result = status === "succeeded" ? (result_json ?? "no result") : status;
+      const result = status === "succeeded" ? (result_json ?? "no result") : untested || status;
       const counted = results.get(result) ?? { times: 0, first: at };
       results.set(result, { ...counted, times: counted.times + 1 });
     }

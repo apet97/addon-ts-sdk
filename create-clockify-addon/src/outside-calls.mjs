@@ -16,6 +16,15 @@ const networkGlobal = new Set([
 /** The modules of Node and Workers that open a connection. */
 const networkModule =
   /^(?:(?:node:)?(?:https?|http2|net|tls|dgram)|cloudflare:sockets|undici)$/;
+/** The module that starts other programs. Such a program, like curl, can send data to any host. */
+const programModule = /^(?:node:)?child_process$/;
+const reachesOut = (module) =>
+  networkModule.test(module) || programModule.test(module);
+/** What a use of such a module is. `how` names it in the finding. */
+const outsideUse = (module, how) =>
+  programModule.test(module)
+    ? { kind: "program", how, escape: "raw-program" }
+    : { kind: "call", how };
 /** The parts of these modules that open none. */
 const offline = /^(?:isIP(?:v[46])?|BlockList|STATUS_CODES|METHODS)$/;
 const environmentModule = /^(?:(?:node:)?process|cloudflare:workers)$/;
@@ -189,13 +198,13 @@ export function outsideReader({
       if (module === "" && networkGlobal.has(symbol.name))
         return { kind: "call", how: symbol.name };
       if (
-        networkModule.test(module ?? "") &&
+        reachesOut(module ?? "") &&
         (whole ? !isMember(at) : !offline.test(symbol.name))
       )
-        return {
-          kind: "call",
-          how: whole ? module : `${symbol.name} from ${module}`,
-        };
+        return outsideUse(
+          module,
+          whole ? module : `${symbol.name} from ${module}`,
+        );
       if (module === packages.client && symbol.name === "boundedFetch")
         return { kind: "call", how: `${symbol.name} from ${module}` };
     }
@@ -260,12 +269,8 @@ export function outsideReader({
             };
       }
       // Without the types of the module, only the import says what the name is.
-      if (
-        !target?.declarations &&
-        networkModule.test(module) &&
-        !offline.test(name)
-      )
-        return { kind: "call", how: `${node.text} from ${module}` };
+      if (!target?.declarations && reachesOut(module) && !offline.test(name))
+        return outsideUse(module, `${node.text} from ${module}`);
       const from = /^[./#]/.test(module)
         ? target?.declarations?.find((item) => !own(item))
         : undefined;
@@ -498,8 +503,8 @@ export function outsideReader({
     ) {
       const module = textOf(address) ?? "./";
       const name = outsidePackage(module);
-      return networkModule.test(module)
-        ? { kind: "call", how: module }
+      return reachesOut(module)
+        ? outsideUse(module, module)
         : name && { kind: "package", name };
     }
     if (!address) return;
@@ -642,6 +647,16 @@ export function outsideFinding(
         at,
         message: `${item} calls a host by itself with ${how} at ${at}, so nobody who approves the add-on sees where data goes. Declare the service in \`outside\` in addon.spec.json: whose address it is, what the add-on sends or reads, and its operator variables. Then call it with ctx.outside.<id>.fetch(…), or send it a message from a job with ctx.deliver("<id>", …). Clockify itself is on ctx.clockify.`,
       };
+    case "program": {
+      const message = `${item} starts another program with ${how} at ${at}. It can send data to any host, such as curl does, and nobody who approves the add-on sees where.`;
+      const about = { code: "E_OUTSIDE_UNDECLARED", item, at };
+      return reason
+        ? { ...about, reason, message: `${message} Reason given: ${reason}` }
+        : {
+            ...about,
+            message: `${message} Declare the service in \`outside\` in addon.spec.json and call it with ctx.outside.<id>.fetch(…). If the program sends nothing, write // raw-program: <reason> above the call.${reason === "" ? " The raw-program comment above the call gives no reason. Write one after the colon." : ""}`,
+          };
+    }
     case "message": {
       const undeclared = services?.find((id) => !Object.hasOwn(outside, id));
       if (services && undeclared === undefined) {

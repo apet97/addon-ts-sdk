@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, readdir, realpath, rm } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, realpath } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -15,7 +15,7 @@ import { againCheck, outsideCheck, packageCheck } from "./outside.mjs";
 import { watchTests } from "./own-tests.mjs";
 import { plantedCheck } from "./planted/report.mjs";
 import { checkPlantedBugs } from "./planted/run.mjs";
-import { run } from "./project-tools.mjs";
+import { removeFolder, run } from "./project-tools.mjs";
 import { AddonSpecError } from "./schema.mjs";
 import { checkAddonScopes } from "./scopes.mjs";
 import { checkGeneratedAddon } from "./spec.mjs";
@@ -288,7 +288,7 @@ async function runtime(directory, store, signal, again) {
     if (checks) return JSON.parse(checks);
     return failed(await stopped(child, directory));
   } finally {
-    await rm(scratch, { recursive: true, force: true });
+    await removeFolder(scratch);
   }
 }
 
@@ -552,6 +552,19 @@ async function planted(directory, signal) {
 export async function checkAddonReadiness(options = {}) {
   const directory = resolve(options.directory ?? ".");
   const checks = [];
+  /** Do a part of the check. An error of its own is a finding too, so that the report still comes and says why it fails. */
+  const part = async (id, work) => {
+    try {
+      await work();
+    } catch (error) {
+      options.signal?.throwIfAborted();
+      checks.push({
+        id,
+        status: "fail",
+        message: `This check ended with an error, so it says nothing about the add-on. Run it again. The error: ${error?.message ?? error}`,
+      });
+    }
+  };
   let decisions;
   try {
     ({ decisions } = await checkGeneratedAddon({ directory }));
@@ -612,7 +625,7 @@ export async function checkAddonReadiness(options = {}) {
     ...(await testedRule(directory, parsed)),
     ...outsideCheck(parsed, directory, wrangler),
   );
-  if (code) {
+  const running = async () => {
     const probe = await runtime(directory, target.store, options.signal);
     checks.push(...probe.checks);
     if (probe.refusals) {
@@ -647,11 +660,16 @@ export async function checkAddonReadiness(options = {}) {
       });
       // An add-on that does not start has no tests to try a bug on.
       if (options.planted !== false)
-        checks.push(await planted(directory, options.signal));
+        await part("planted", async () =>
+          checks.push(await planted(directory, options.signal)),
+        );
     }
-  }
+  };
+  if (code) await part("runtime", running);
   if (options.audit !== false)
-    checks.push(await audit(directory, options.signal));
+    await part("dependencies", async () =>
+      checks.push(await audit(directory, options.signal)),
+    );
   options.signal?.throwIfAborted();
   return {
     directory,

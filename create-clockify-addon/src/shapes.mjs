@@ -75,7 +75,6 @@ export const shapes = Object.freeze([
         "src/handlers/actions.revoke.ts",
         "src/handlers/actions.rotate.ts",
         "src/lib/access.ts",
-        "src/lib/csv-cell.ts",
         "src/lib/stored.ts",
       ],
     },

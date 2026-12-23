@@ -6,6 +6,10 @@ const periods = { hour: 60, day: dayMinutes };
 /** A job is due when its period ends, and starts less than five minutes after. */
 const late = 5;
 
+/** The minutes of a period that a job can have. */
+export const minutesOf = (every) =>
+  periods[every] ?? Number.parseInt(every, 10);
+
 /** The values of one cron field, or undefined when it holds something else than numbers, ranges and steps. */
 function values(field = "", first, last) {
   const found = new Set();
@@ -88,7 +92,7 @@ export function cronAdvice(wrangler, spec) {
     const place = table === "triggers" ? "there" : `in [${table}]`;
     const minutes = new Set(crons.flatMap((cron) => fires(cron) ?? []));
     const unkept = scheduled.filter(([, every]) => {
-      const period = periods[every] ?? Number.parseInt(every, 10);
+      const period = minutesOf(every);
       return (
         !minutes.size ||
         [...minutes].some((at) =>

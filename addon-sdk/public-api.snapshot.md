@@ -8927,6 +8927,8 @@ export interface Trouble {
     end?(): Promise<void>;
     /** A request of a scheduled job, while the fault lasts and in the runs after it. `run` counts the runs of the jobs. */
     scheduled?(request: Request, run: number): void;
+    /** What a scheduled job stored in the database or sent to an outside service, in the same runs. */
+    gave?(text: string, run: number): void;
     /** The built-in rule that the add-on broke, when it did what the fault does not excuse. */
     verdict?(): {
         readonly rule: string;
@@ -9631,10 +9633,17 @@ export declare function localD1(runtime: LocalD1Runtime): D1DatabaseLike;
  */
 export declare const clockedWorker: string;
 export interface ScheduledWeekOptions {
-    /** The clock of the emulator. It ends a week later. */
+    /** The clock of the emulator. It ends a week later. Its requests say which ones no recording answers (HTTP 501). */
     readonly clock: {
         now(): number;
         advance(ms: number): unknown;
+        readonly requests?: readonly {
+            readonly kind: string;
+            readonly action: string;
+            readonly refusal?: {
+                readonly reason: string;
+            };
+        }[];
     };
     /** The D1 database of the Worker. */
     readonly db: {
@@ -9654,7 +9663,10 @@ export interface ScheduledWeekOptions {
 export interface ScheduledWeek {
     /** What each job did, in words. A job that had nothing to do on any day shows it here. */
     readonly lines: readonly string[];
-    /** The runs that failed, with their time. */
+    /**
+     * The runs that failed, with their time. A run that failed because the emulator has no recorded answer for its request
+     * is no fault of the add-on, so `lines` names it as not tested. When several jobs ran at that time, it stays here.
+     */
     readonly failed: readonly string[];
 }
 /**
@@ -11729,12 +11741,13 @@ export type DayOff = {
  * reach somebody on a free day.
  *
  * Time off counts when it is approved and takes the whole working day, in one request or in several. A pending request is
- * no day off yet. A half day is none, except when other approved hours fill the rest. A holiday counts for the people and
- * the groups that it names.
+ * no day off yet. A half day is none, except when other approved hours fill the rest. A night belongs to the day on which
+ * it begins: 22:00 to 23:59 and 0:00 to 6:00 of the next day are a day off for somebody who works 8 hours. A holiday
+ * counts for the people and the groups that it names.
  *
  * Read `timeOff.list` from a day before to a day after, because Clockify compares instants and people live in different
- * time zones. Throws a RangeError for a day or a working time that cannot be read, and for an unknown time zone when the
- * person has time off.
+ * time zones. Throws a RangeError for a day that cannot be read. It throws one for an unknown time zone when the person
+ * has time off, and for a working time that cannot be read when some of it is on this day.
  */
 export declare function dayOff(day: string, person: WorkingPerson, { timeOff, holidays, groups }: DaysOff): DayOff | undefined;
 export {};
@@ -12130,7 +12143,11 @@ export declare function deliveries({ db, now, workspaceId, addonId, atomic, lost
     readonly addonId: string;
     readonly atomic: FencedAtomic;
     readonly onError: AddonErrorReporter | undefined;
-}): Deliver;
+}): {
+    readonly deliver: Deliver;
+    /** Store what the run leaves open about its calls, when it has ended. */
+    end(): Promise<void>;
+};
 ```
 
 ### define/each.d.ts

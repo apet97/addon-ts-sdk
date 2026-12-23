@@ -7,7 +7,6 @@ import {
   mkdtemp,
   readFile,
   readdir,
-  rm,
   writeFile,
 } from "node:fs/promises";
 import { availableParallelism, tmpdir } from "node:os";
@@ -15,7 +14,7 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 import { workflowRunsInvariants } from "../approval.mjs";
 import { compilerHost } from "../compiler-host.mjs";
 import { signalGroup } from "../process-group.mjs";
-import { loadTypeScript, onStop } from "../project-tools.mjs";
+import { loadTypeScript, onStop, removeFolder } from "../project-tools.mjs";
 import { refuse } from "../schema.mjs";
 import { nothingNoticed } from "./report.mjs";
 import { helperBugs, helperBugTexts, zoneArgument } from "./helpers.mjs";
@@ -601,9 +600,10 @@ class Trials {
     });
     clearTimeout(timer);
     this.children.delete(child);
+    // A process that was stopped can leave a line without its end.
     const parts = (await readFile(record, "utf8").catch(() => ""))
       .split("\n")
-      .filter(Boolean)
+      .slice(0, -1)
       .map((line) => JSON.parse(line));
     const sites = new Map();
     const seen = new Map();
@@ -904,8 +904,10 @@ export async function checkPlantedBugs({
   const clean = () => {
     trials.close();
     for (const folder of [root, scratch])
-      rmSync(folder, { recursive: true, force: true, maxRetries: 3 });
+      rmSync(folder, { recursive: true, force: true, maxRetries: 5 });
   };
+  /** Free the space of a copy early. `clean` deletes what stays, so this never ends the check. */
+  const removeCopy = (copy) => removeFolder(copy).catch(() => undefined);
   // A signal ends the process before the finally block runs, so clean up when one arrives.
   const watched = onStop(clean);
   const aborted = () => trials.close();
@@ -1097,7 +1099,7 @@ export async function checkPlantedBugs({
         if (!again.ok) {
           report.tried++;
           report.noticed++;
-          return rm(copy, { recursive: true, force: true });
+          return removeCopy(copy);
         }
         if (unstable.has(test)) continue;
         unstable.add(test);
@@ -1111,7 +1113,7 @@ export async function checkPlantedBugs({
       if (report.slow.length) {
         // A file that took no part may notice it.
         report.onlySlow.push(...places);
-        return rm(copy, { recursive: true, force: true });
+        return removeCopy(copy);
       }
       const unnoticed = { kind, places, bug: does, check };
       const met = kind !== "platform" || passed.some(({ applied }) => applied);
@@ -1153,7 +1155,7 @@ export async function checkPlantedBugs({
             ? unnoticed
             : { ...unnoticed, why: "With it, the add-on does not load." },
         );
-      return rm(copy, { recursive: true, force: true });
+      return removeCopy(copy);
     };
     await inTurn(bugs, workers, tryBug);
     return finished();
