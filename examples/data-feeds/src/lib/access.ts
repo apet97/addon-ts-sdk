@@ -6,7 +6,7 @@ import type { Context } from "../generated/context.js";
  * shows more than the admin who defined it could see today.
  */
 export async function ownerHasAccess(
-  clockify: Context["links.feed"]["clockify"],
+  clockify: Pick<Context["links.feed"]["clockify"], "users">,
   owner: string,
 ): Promise<boolean> {
   const active = await listAll(clockify.users.list, {

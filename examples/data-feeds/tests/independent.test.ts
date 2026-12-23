@@ -472,11 +472,18 @@ test("a feed serves only while the admin who defined it is an active admin, whoe
   l.member(OTHER, { admin: false });
   await refused(l, ofAdmin, 403);
   await served(ofOwner);
+  // A new address does not bring such a feed back, and the answer says so.
+  const again = await l.action("/actions/rotate", { feed: admins.feed }, OWNER);
+  assert.match(
+    String(again.message),
+    / It gives no data now: the admin who made this feed is not an admin of the workspace\. Ask an admin to make it again\.$/,
+  );
+  await refused(l, String(again.url), 403);
   l.member(OTHER, { admin: true, active: false });
-  await refused(l, ofAdmin, 403);
+  await refused(l, String(again.url), 403);
   await served(ofOwner);
   l.member(OTHER, { active: true });
-  await served(ofAdmin);
+  await served(String(again.url));
 });
 
 test("a rotated, revoked or uninstalled URL answers 401 for good, and the other feeds go on", async (t) => {

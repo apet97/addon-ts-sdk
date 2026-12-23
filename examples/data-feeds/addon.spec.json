@@ -25,7 +25,7 @@
       "accessLevel": "ADMINS",
       "uses": ["users.list", "projects.list", "clients.list"]
     },
-    "rotate": { "accessLevel": "ADMINS" },
+    "rotate": { "accessLevel": "ADMINS", "uses": ["users.list"] },
     "revoke": { "accessLevel": "ADMINS" }
   },
   "links": {

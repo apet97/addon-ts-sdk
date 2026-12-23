@@ -818,6 +818,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   rates. It cannot read the rate of a task, so it says that the current rate is not known. Without dates, a question is
   about the last seven days in the member's time zone. It took today from UTC, so a member in Auckland missed the
   morning.
+- The example data-feeds says when a new address of a feed gives no data, because the admin who made the feed is not an
+  admin any more. The action asks for `users.list`, which the add-on uses already.
 - The advice of `E_BARE_WRITE` names the `read` of `writeOnce` for a write that does not name its record, such as
   `invoiceItems.delete`. Without it, `writeOnce` gives up after one refusal for the rate limit.
 - `npm run ready` no longer takes the word "since" in the title of a test for a test of the first day of a new rate
