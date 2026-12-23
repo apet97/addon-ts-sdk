@@ -169,6 +169,22 @@ it("does not take a start that the job refused for a success", async () => {
   });
 });
 
+it("tells the route of an ID from one with a name of its own, in each order of the spec", async () => {
+  const slots = [action("/api/notes/:id"), action("/api/notes/new")];
+  // The emulator holds no notes, so the first route gets an ID that names nothing, and fails.
+  const answer: Answer = ({ path }) =>
+    path === "/api/notes/new" ? Response.json({ saved: true }) : failed();
+  const page = () => new Response('<form data-action="/api/notes/new"></form>');
+  for (const order of [slots, [...slots].reverse()]) {
+    const { message, status } = (
+      await exercise({ slots: order, answer, page, buttons: ["/api/notes/new"] })
+    ).found("routes.success");
+    expect(status).toBe("fail");
+    expect(message).toContain("POST /api/notes/:id (500 Internal Server Error).");
+    expect(message).not.toContain("POST /api/notes/new");
+  }
+});
+
 const correct = (sent: Sent) =>
   sent.raw === undefined && (sent.body as { name?: unknown }).name === "example";
 

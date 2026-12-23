@@ -9,7 +9,7 @@ import { pageUse, personIn, recordNames } from "./page-use.mjs";
 import { cloneOf } from "./planted/clone.mjs";
 import { handlerFile } from "./scopes.mjs";
 import { untouchedRoutes } from "./stubs.mjs";
-import { fits, routesCheck } from "./tested-routes.mjs";
+import { routeAt, routesCheck } from "./tested-routes.mjs";
 import { listsCheck, unmet } from "./traffic.mjs";
 import { watchSecrets } from "./typed-secrets.mjs";
 import { verdict } from "./verdict.mjs";
@@ -277,8 +277,10 @@ export function createExercise(options) {
   const world = personIn(clock, typed);
   const secrets = watchSecrets(storage.db, typed, options.secretPages);
   const actionAt = (path) =>
-    slots.find(
-      ({ type, route }) => type === "Action" && fits(route.path, path),
+    routeAt(
+      slots.filter(({ type }) => type === "Action"),
+      path,
+      ({ route }) => route.path,
     );
   const owner = {
     pages,

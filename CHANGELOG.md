@@ -811,6 +811,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   write apart, sees the messages to outside services, and leaves the kit its count of the queries of D1.
 - The strict check no longer takes the `timeZone` of a `WorkingPerson`, or of another object that the add-on fills,
   for the time zone of the viewer.
+- `routes.success` counts a success for the route that answered it: a route with `:id` no longer passes through
+  another one, such as `/api/notes/new`, that fits its path.
 - `checkInvariants` no longer blames a job that makes one total of all people and stops when the requests of one of them
   fail. A total without this person would be wrong.
 - `ctx.deliver` reads the messages that wait with one query for many. Before, 850 messages to addresses that fail used up
