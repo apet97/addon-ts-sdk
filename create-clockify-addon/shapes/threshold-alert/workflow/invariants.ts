@@ -133,11 +133,7 @@ async function check(world: InvariantWorld) {
 
 /** The projects with their labels. Two projects with one name have their client beside it. */
 const projectsOf = (world: InvariantWorld) => {
-  const projects = world.clock.state.projects as unknown as {
-    id: string;
-    name: string;
-    clientName?: string;
-  }[];
+  const { projects } = world.clock.state;
   return projects.map(({ id, name, clientName }) => {
     const namesakes = projects.filter((one) => one.name === name);
     return {
