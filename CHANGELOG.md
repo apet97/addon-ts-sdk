@@ -736,6 +736,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   `frame-ancestors 'none'`, so the browser refused to frame it, although the reference lists this answer.
 - `serve` reads the address to listen on from `LISTEN_HOST` (default `127.0.0.1`), and the Dockerfile of
   `--workflow preview` sets it to `0.0.0.0`. Before, no published port of that container reached the add-on.
+- `writeOnce` calls `beforeResend` also before it sends again a request that never left the add-on, as the production
+  guide says. A job that lost its lease in that pause sent the write.
 - A page that cannot show says why. Somebody whose token expired, who is no admin, or whose add-on is not active saw raw
   JSON or an empty frame. A page opened in Clockify now shows one sentence, with the same status. A request of the
   page's script still gets JSON.

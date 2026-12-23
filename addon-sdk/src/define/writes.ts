@@ -35,10 +35,10 @@ export interface WriteOnceOptions<T> {
   /** Sends in all for a request that provably never left the add-on. Defaults to 3. */
   readonly attempts?: number;
   /**
-   * Runs before each resend of a write Clockify refused for its own rate limit. A write through a job's
-   * `ctx.clockify` already checks the job's fence before every send; pass the check here for a write sent another way.
-   * What it throws ends the helper; nothing was applied, because Clockify refused the earlier send. What it returns
-   * is ignored, so a job's `ctx.fence` fits.
+   * Runs before each resend: of a write Clockify refused for its own rate limit, and of one that never left the
+   * add-on. A write through a job's `ctx.clockify` already checks the job's fence before every send; pass the check here
+   * for a write sent another way. What it throws ends the helper; nothing was applied by the earlier send. What it
+   * returns is ignored, so a job's `ctx.fence` fits.
    */
   readonly beforeResend?: () => unknown;
   /** Ends the waits between sends and the read-back. Pass it to the write call too, to end the send. */
@@ -275,6 +275,7 @@ async function send<T, R>(
       if (once || unsent >= attempts || pause > left())
         return { status: "not-sent", attempts: unsent, error };
       await sleepOrAbort(pause, signals);
+      await beforeResend?.();
       continue;
     }
     const { cause, statusCode, retryAfterMs } = outcome;

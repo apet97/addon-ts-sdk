@@ -174,6 +174,19 @@ describe("writeOnce", () => {
     expect(readBack).not.toHaveBeenCalled();
   });
 
+  it("asks beforeResend before it sends again a request that never left the add-on", async () => {
+    const fenced = new JobFenceError("lost-lease");
+    const write = vi.fn().mockRejectedValue(neverSent());
+    await expect(
+      writeOnce(write, {
+        beforeResend: () => {
+          throw fenced;
+        },
+      }),
+    ).rejects.toBe(fenced);
+    expect(write).toHaveBeenCalledOnce();
+  });
+
   it("stops at a lost fence between resends without sending again", async () => {
     const fenced = new JobFenceError("lost-lease");
     const write = vi.fn().mockRejectedValue(refused());
