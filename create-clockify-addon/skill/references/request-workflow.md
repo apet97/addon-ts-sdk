@@ -58,11 +58,11 @@ It lists each finding with its advice and writes no proposal. Correct all of the
 
 **Then stop.** Show `workflow/PROPOSAL.md` to the person. Ask them to run `create-clockify-addon <dir> --workflow approve --by "<their name>"` in their own terminal. An agent never approves its own proposal. The command shows the proposal digest and the questions that were not asked, and asks for a one-time code. It refuses without an interactive terminal, or when an agent or CI variable is set (such as `CLAUDECODE`, `CODEX_SANDBOX`, `OPENCODE`, `AI_AGENT` or `CI`). The result, `workflow/approval.json`, binds the reviewer to the digest of the request, spec, invariants and proposal, with `mode: "attended"`.
 
-`--unattended` records an approval without a person, marked `mode: "unattended"`. Use it only when the person explicitly tells you to, and say so in your report. The audit warns about it, and the preview lists it as a blocker.
+`--unattended` records an approval without a person, marked `mode: "unattended"`. Use it only when the person tells you to, or when nobody can answer in this run, such as a scheduled one. Say so in your report. The audit warns about it, and the preview lists it as a blocker.
 
 The terminal check is not a security boundary against a process that fakes a terminal or writes `approval.json`. A team that needs proof keeps `approval.json` under review in version control.
 
-The approval covers exactly the reviewed files. After a change of the request, spec or invariants, `generate`, `verify`, `audit` and `preview` refuse with `E_WORKFLOW_UNAPPROVED` until the person approves the new proposal.
+The approval covers exactly the reviewed files. After a change of the request, spec or invariants, `generate`, `verify`, `audit` and `preview` refuse with `E_WORKFLOW_UNAPPROVED` until the person approves the new proposal. `npm test` runs the invariants without an approval: correct them with it, and propose once, when they hold.
 
 ## 5. Generate and complete
 
