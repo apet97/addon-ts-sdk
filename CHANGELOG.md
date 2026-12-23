@@ -735,6 +735,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- `rows()` of a projection leaves out a field of `where` whose value is `undefined`, such as an optional filter that nobody
+  chose. It returned no rows, so the page said that there were no entries. `null` still asks for the entries without one.
 - A person who may not see the time off of another person reads that Clockify does not give access, not "Your session
   expired. Open the page again.", which helped nobody. `forEachRecord` no longer stops after five such people.
 - A change of a rate that a setting of the workspace blocks says that Clockify does not give access. It named the plan of

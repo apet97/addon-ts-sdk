@@ -1107,6 +1107,8 @@ describe("reading a projection", () => {
       idOf(1),
     ]);
     expect(await ids({ where: { projectId: [] } })).toEqual([]);
+    expect(await ids({ where: { projectId: undefined, userId: OTHER_USER } })).toEqual([idOf(3)]);
+    expect(await ids({ where: { projectId: undefined } })).toEqual(await ids({}));
     expect(await entries.rows(at("workspace-b"))).toEqual([]);
   });
 

@@ -733,6 +733,8 @@ async function readRows(
         : projection.fields.includes(field as ProjectionField) &&
           COLUMNS[field as ProjectionField].name;
     if (!column) throw new TypeError(`Projection ${projection.name} does not keep ${field}.`);
+    // A filter that nobody chose, such as an optional field of a query. `null` asks for the entries without a value.
+    if (wanted === undefined) continue;
     const values = (Array.isArray(wanted) ? wanted : [wanted]) as (string | boolean | null)[];
     if (!values.length) return [];
     const given = values.filter((value) => value !== null).map(sqlValue);
