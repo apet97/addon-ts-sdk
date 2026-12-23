@@ -118,6 +118,7 @@ const variableName = /^[A-Z][A-Z0-9_]{1,63}$/;
 /** Variables with a meaning of their own in the Node and Worker runtimes. */
 const reserved = new Set([
   "ADDON_KEY",
+  "ADDON_KEY_NEW",
   "ALLOW_EPHEMERAL_STORAGE",
   "ALLOW_LOCAL_REQUEST_ORIGIN",
   "CLOCKIFY_PARENT_ORIGIN",

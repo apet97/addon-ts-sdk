@@ -53,6 +53,7 @@ const attended = /^(?:actions|components|links|settings|views)\b/;
 const insteadOf = {
   ADDON_KEY:
     "ctx.links signs links with it, and the kit encrypts tokens with it. Declare a key of your own under another name in `variables`.",
+  ADDON_KEY_NEW: "A handler does not need it.",
   CLOCKIFY_PARENT_ORIGIN: "Read ctx.parentOrigin.",
   DATABASE_PATH: "Use ctx.db.",
   DATABASE_URL: "Use ctx.db.",

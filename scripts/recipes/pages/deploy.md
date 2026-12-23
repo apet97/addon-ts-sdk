@@ -57,4 +57,4 @@ Clockify allows an add-on 50 requests per second in one workspace, for all isola
 
 Without `onError`, the runtime writes each failure to stderr as one redacted line (`{{name logAddonError}}`). It hides a text that has a word such as `token` or `key`, but keeps a code at the end of a text, such as `token_revoked`. To send failures elsewhere, pass `onError` to `serve` or `worker`. An `{{name AddonStorageError}}` is a storage failure that the SDK describes, such as stored credentials that the codec cannot read.
 
-To change `ADDON_KEY`, pass `{{name createRotatingClockifyTokenCodec}}(newCodec, oldCodec)` as the codec. It writes with the new key and reads with either key.
+Never replace `ADDON_KEY`: the add-on could then read no installation. To change it, start once with the new key in `ADDON_KEY_NEW` beside it. The start saves everything with the new key and says so in the log. Then put the new key in `ADDON_KEY` and remove `ADDON_KEY_NEW`. A codec of your own does this with `{{name createRotatingClockifyTokenCodec}}(newCodec, oldCodec)`.

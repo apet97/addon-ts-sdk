@@ -5,6 +5,7 @@ import {
 } from "./clockify-lifecycle";
 import type { ClockifyWebhookAuthTokenLookup } from "./clockify-request-types";
 import type { ClockifyCryptoKey } from "./clockify-crypto-key";
+import { rotations, transformTokens } from "./stored-tokens";
 
 export type ClockifyAesGcmKey = Extract<
   ClockifyCryptoKey,
@@ -156,6 +157,10 @@ export function createClockifyAesGcmTokenCodec(
   };
 }
 
+/**
+ * A codec that writes with the new key and reads with either one. A `/define` add-on that starts with it saves each
+ * stored token and secret with the new key, and tells `onError` when the old key can go.
+ */
 export function createRotatingClockifyTokenCodec(
   newCodec: ClockifyTokenCodec,
   oldCodec: ClockifyTokenCodec,
@@ -175,11 +180,14 @@ export function createRotatingClockifyTokenCodec(
       }
     }
   }
-  return {
-    encode: (token, context) => newCodec.encode(token, context),
+  const codec = {
+    encode: (token: string, context?: string) => newCodec.encode(token, context),
     decode,
-    migrate: async (encoded, context) => newCodec.encode(await decode(encoded, context), context),
+    migrate: async (encoded: string, context?: string) =>
+      newCodec.encode(await decode(encoded, context), context),
   };
+  rotations.set(codec, { newCodec, oldCodec });
+  return codec;
 }
 
 export { createRotatingClockifyTokenCodec as createClockifyRotatingTokenCodec };
@@ -243,37 +251,6 @@ export function createClockifyInstallationWebhookTokenLookup(
     if (record?.workspaceId !== workspaceId || record.addonId !== addonId) return undefined;
     return record.webhooks?.find((hook) => route(hook.path) === expected)?.authToken;
   };
-}
-
-async function transformTokens(
-  record: ClockifyInstallationRecord,
-  transform: (token: string, context: string) => Promise<string>,
-): Promise<ClockifyInstallationRecord> {
-  const metadata = [
-    record.workspaceId,
-    record.addonId,
-    record.installedAt,
-    record.apiUrl,
-    record.backendUrl ?? "",
-    record.asUser,
-    record.addonUserId,
-  ];
-  const paths = record.webhooks?.map((hook) => hook.path) ?? [];
-  const authToken = await transform(
-    record.authToken,
-    JSON.stringify([...metadata, "authToken", paths]),
-  );
-  if (!record.webhooks) return { ...record, authToken };
-  const webhooks = await Promise.all(
-    record.webhooks.map(async (hook, index) => ({
-      ...hook,
-      authToken: await transform(
-        hook.authToken,
-        JSON.stringify([...metadata, "webhook", index, hook.path]),
-      ),
-    })),
-  );
-  return { ...record, authToken, webhooks };
 }
 
 export function wrapClockifyInstallationStoreWithEncryption(

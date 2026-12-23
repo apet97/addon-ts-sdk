@@ -2619,7 +2619,7 @@ describe("durable jobs", () => {
       });
       const { workspaceId, addonId } = saved.ids;
       expect(await app.stores.installations.load(workspaceId, addonId)).toBeNull();
-      const message = `Cannot read the stored credentials of workspace ${workspaceId} with the configured token codec. If its key changed, use the key that saved them, or read them with createRotatingClockifyTokenCodec(newCodec, oldCodec).`;
+      const message = `Cannot read the stored credentials of workspace ${workspaceId} with the configured token codec. Put back the key that saved them. To change a key, start with both: the new one in ADDON_KEY_NEW, or createRotatingClockifyTokenCodec(newCodec, oldCodec).`;
       if (reporter === "onError") {
         expect(onError.mock.calls).toEqual([
           [expect.objectContaining({ name: "AddonStorageError", message }), { source: "storage" }],

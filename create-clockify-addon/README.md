@@ -1019,6 +1019,7 @@ The project reads these variables from the host. For local development, put them
 | `PUBLIC_BASE_URL`            | The public HTTPS origin, which the manifest names                                   |
 | `CLOCKIFY_PARENT_ORIGIN`     | The exact Clockify origin that embeds the pages; no wildcard or path                |
 | `ADDON_KEY`                  | 32 random bytes in base64, which encrypt stored tokens. Not with the `memory` store |
+| `ADDON_KEY_NEW`              | The next `ADDON_KEY`, only while you change the key                                 |
 | `DATABASE_PATH`              | The SQLite file (`sqlite`)                                                          |
 | `DATABASE_URL`               | The PostgreSQL database (`postgres`)                                                |
 | `ALLOW_LOCAL_REQUEST_ORIGIN` | `true` takes the origin from a local request. Local development only                |

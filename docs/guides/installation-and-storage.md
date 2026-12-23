@@ -59,7 +59,13 @@ For a later job, load the decrypted record by both IDs. `ClockifyAddonClient.fro
 - A corrupt record loads as `null`, like no installation, so the caller fails closed. A third `onDecodeError` argument reports it without changing what `load()` returns. Alert on it without logging ciphertext or credentials.
 - The AES-GCM codec writes `enc:v2` envelopes. Additional authenticated data binds each credential to the installation metadata and its field.
 - `enc:v1` envelopes stay readable with their key. Save the decrypted record again to upgrade it.
-- To rotate the key without a migration, deploy `createRotatingClockifyTokenCodec(newCodec, oldCodec)`. It writes with the new key and reads with the new key, then the old one. When every row has been saved again, deploy `createClockifyAesGcmTokenCodec(newKey)` alone.
+- **A new key for a `/define` add-on:** never replace `ADDON_KEY` alone. The add-on then reads no installation, so each page answers 500, each webhook 401 and each job fails. Nothing is lost: put the old key back and it works again. Change the key in this order:
+  1. Make a key with `openssl rand -base64 32` and keep it in your secret store.
+  2. Stop the old processes, because they cannot read what the new key saves. Start with the old key in `ADDON_KEY` and the new one in `ADDON_KEY_NEW`. On Workers, `wrangler secret put ADDON_KEY_NEW` does this.
+  3. The start saves every installation token, webhook token and `ctx.secrets` value with the new key. Then the log says `Each stored token and secret has the new key now`. If it names a workspace instead, neither key opens its values.
+  4. Put the new key in `ADDON_KEY`, then remove `ADDON_KEY_NEW`.
+- After step 4, links that `ctx.links` signed with the old key stop. Page links last 7 days if you give no `expiresIn`, so wait that long if people still use them. Feed links do not expire: their users need new ones. A backup from before the change needs the old key.
+- **With a codec of your own,** pass `createRotatingClockifyTokenCodec(newCodec, oldCodec)` in step 2 and `newCodec` alone in step 4. An add-on without `defineAddon` must save each installation again itself.
 
 Never put credentials into component HTML, browser storage, logs or error messages. Before `onError` sees a request, the SDK redacts `authToken`, `x-addon-token`, `clockify-signature` and similar fields, removes raw bytes and replaces unstructured bodies. It cannot redact what your code logs directly:
 

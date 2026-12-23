@@ -10,6 +10,7 @@ On Node, `npm start` runs `node --env-file-if-exists=.env --import tsx src/index
 | `ALLOW_LOCAL_REQUEST_ORIGIN` | Node, Worker | `true` lets a local Worker take its origin from a loopback request. Local development only. |
 | `CLOCKIFY_PARENT_ORIGIN` | Node, Worker | The exact Clockify origin that frames the pages: `https://app.clockify.me`, or `https://developer.clockify.me` for a developer workspace. |
 | `DEVELOPER_MODE` | Node, Worker | `true` only with the parent origin `https://developer.clockify.me`. Startup refuses any other pair. |
+| `ADDON_KEY_NEW` | Node, Worker | The next `ADDON_KEY`, only while you change the key: the start saves all stored tokens and secrets with it. |
 | `PORT` | Node | The listen port. The default is 8080. `0` takes a free port. |
 | `DATABASE_URL` | Node | The PostgreSQL connection URL. |
 | `DATABASE_PATH` | Node | The SQLite file. |
@@ -68,4 +69,4 @@ Clockify allows an add-on 50 requests per second in one workspace, for all isola
 
 Without `onError`, the runtime writes each failure to stderr as one redacted line (`logAddonError`). It hides a text that has a word such as `token` or `key`, but keeps a code at the end of a text, such as `token_revoked`. To send failures elsewhere, pass `onError` to `serve` or `worker`. An `AddonStorageError` is a storage failure that the SDK describes, such as stored credentials that the codec cannot read.
 
-To change `ADDON_KEY`, pass `createRotatingClockifyTokenCodec(newCodec, oldCodec)` as the codec. It writes with the new key and reads with either key.
+Never replace `ADDON_KEY`: the add-on could then read no installation. To change it, start once with the new key in `ADDON_KEY_NEW` beside it. The start saves everything with the new key and says so in the log. Then put the new key in `ADDON_KEY` and remove `ADDON_KEY_NEW`. A codec of your own does this with `createRotatingClockifyTokenCodec(newCodec, oldCodec)`.

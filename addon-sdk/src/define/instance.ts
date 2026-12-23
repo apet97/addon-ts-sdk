@@ -27,6 +27,7 @@ import { registerWebhooks, type ReplayOutcome } from "./webhooks";
 import { createRequestBudget } from "./budget";
 import { sharedRequestBudget } from "./shared-budget";
 import { checkInstallMigrations, openKit, upgradeInstallation, type WebhookFailure } from "./kit";
+import { rotateKey } from "./key-rotation";
 import { openOutside } from "./outside";
 import { bare, createMetrics, type AddonEvent, type AddonMetrics } from "./observe";
 import { arrival } from "./request-time";
@@ -252,6 +253,12 @@ export async function instantiate(definition: Definition, env: RuntimeEnv) {
   // Finish the cleanup of uninstalls whose purge failed: delete rows of installations that no longer exist.
   try {
     await kit.sweep();
+  } catch (error) {
+    reportAddonError(report, error, { source: "storage" });
+  }
+  // Before a job or a request reads a token. A failure leaves both keys in use.
+  try {
+    await rotateKey(stores.db, options.codec, report);
   } catch (error) {
     reportAddonError(report, error, { source: "storage" });
   }

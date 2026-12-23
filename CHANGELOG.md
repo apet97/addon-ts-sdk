@@ -1368,6 +1368,10 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 
 ### Added
 
+- `ADDON_KEY_NEW` changes the key that encrypts the stored tokens and `ctx.secrets`. A start with both keys saves every
+  value with the new one and says in the log when the old one can go. `createRotatingClockifyTokenCodec` does the same for
+  a codec of your own. The guide said to wait until every row had been saved again, but nothing saved them, and a
+  replaced `ADDON_KEY` cut off every installation.
 - `create-clockify-addon` refuses a migration that adds a column which must have a value and gives the rows that exist
   none. SQLite and PostgreSQL refuse such a statement only when the table has rows, so `npm run verify` passed on its
   empty tables, and the release did not start where the add-on was installed. For `sqlite` and `d1` it runs each later
