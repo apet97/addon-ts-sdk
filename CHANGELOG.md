@@ -122,6 +122,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   unknown part between quotes. The person who enters the value could change the query and read the rows of every
   customer. Migration: write `?` in the query and give the value to `sql(text, params)`. Take the name of a column from
   a list in your code.
+- `create-clockify-addon --check` reports `E_RAW_CSV` for an answer of the type `text/csv` that the code writes itself. A
+  spreadsheet runs a text that starts with `=`, `+`, `-` or `@` as a formula, and every member can write one in
+  Clockify. Migration: return `csv(header, rows, { filename })`, or give the reason in a `// raw-csv: <reason>` comment.
 - `create-clockify-addon --check` reports `E_BODY_UNDECLARED` for an action whose form has a field that its `body` in
   the spec does not declare, because the kit drops such a field, and for one that reads the body although its page has
   only a button without fields. Migration: declare each field of the form, and leave `body` out for a form with a

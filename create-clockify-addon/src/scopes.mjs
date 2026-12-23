@@ -74,6 +74,11 @@ const rawReads = {
     does: (what) => `moves the start of a local day with ${what}`,
     advice: `A day with a clock change has 23 or 25 hours, so the result is another clock hour or another day. Use clockHourIn(day, hour, timeZone) from ${sdk}/define for a clock hour, and the start of the later day for a number of days.`,
   },
+  E_RAW_CSV: {
+    escape: "raw-csv",
+    does: (what) => `writes a CSV file itself (${what})`,
+    advice: `A spreadsheet runs a text that starts with =, +, - or @ as a formula, and every member of a workspace can write one in Clockify. Return csv(header, rows) from ${sdk}/define, which makes it text.`,
+  },
 };
 /** The finding for an expression that does one of these. `what` is the part of the code that shows it. */
 function rawRead(code, what) {
@@ -698,6 +703,19 @@ function analyse(ts, directory, catalog, library = false) {
     const type = checker.getTypeAtLocation(bare(ts, input));
     return type.isNumberLiteral() && Math.abs(type.value) < 1_000;
   }
+  /** The type of a CSV file, where the code gives it as the content type of an answer. */
+  function csvType(node) {
+    const named = ts.isPropertyAssignment(node)
+      ? [node.name, node.initializer]
+      : ts.isCallExpression(node)
+        ? node.arguments
+        : [];
+    const [name, value] = named.map((item) => item.getText());
+    return /^["'`]content-type["'`]$/i.test(name) &&
+      /^["'`]text\/csv\b/i.test(value)
+      ? value.slice(1, -1)
+      : undefined;
+  }
   /** How a node moves the start of a local day by a length of time, if it does: a sum, a difference, or a call such as setUTCHours. */
   function dayHour(node) {
     const isNumber = (item) =>
@@ -1106,6 +1124,7 @@ function analyse(ts, directory, catalog, library = false) {
         note(rawRead("E_RAW_CLOCK", clockRead(node)), node);
         note(rawRead("E_ROUNDED_AMOUNT", roundedAmount(node)), node);
         note(rawRead("E_RAW_DAY_HOUR", dayHour(node)), node);
+        note(rawRead("E_RAW_CSV", csvType(node)), node);
       }
       const key = memberName(ts, node);
       if (
@@ -1647,7 +1666,8 @@ function scopeFindings(
  * timer ended (`// other-stopped: <reason>`), a read of the running timers of a period in an add-on that never lists
  * those that run now (`// older-timers: <reason>`), a start of a job whose answer
  * nobody reads although an open run can refuse it (`// start-unread: <reason>`), an update that resets what its body
- * leaves out (`// partial-update: <reason>`), a list of which the code reads only the first page
+ * leaves out (`// partial-update: <reason>`), a CSV file that the code writes without `csv` (`// raw-csv: <reason>`),
+ * a list of which the code reads only the first page
  * (`// first-page: <reason>`), a write of a job or a webhook that Clockify applies again each time that it comes
  * (`// bare-write: <reason>`), and a write that a helper sends again and that the code does not show
  * (`// stale-resend: <reason>`). The result lists the accepted ones as escapes.

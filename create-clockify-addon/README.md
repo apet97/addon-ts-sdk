@@ -374,6 +374,7 @@ derive the exact sorted set from all handlers. If supplied, it must match.
 | `E_ROWS_CUT`                                       | A table or list without `total` gets only some rows: a `slice`, a query with `LIMIT` or one page of `ctx.storage.list`. Give all rows, give `total`, or show the list in parts with `rowPart`.                                                                                          |
 | `E_ROWS_UNSCOPED`                                  | The query takes the rows of every workspace in a table. One database holds the data of all customers, so choose the rows by `workspace_id = ?` too, with `ctx.workspaceId`.                                                                                                             |
 | `E_SQL_VALUE`                                      | The query has a value in its text, such as `'${ctx.query.name}'`. The person who enters it can change the query and read the rows of every customer. Write `?` and give the value in the list of parameters. Take the name of a column from a list in your code.                        |
+| `E_RAW_CSV`                                        | Return `csv(header, rows)` instead of an answer of the type `text/csv` that your code writes. A spreadsheet runs a text that starts with `=`, `+`, `-` or `@` as a formula, and every member can write one in Clockify. `csv` makes it text.                                            |
 | `E_WORKER_GLOBAL`                                  | Workers do not have this Node global, such as `Buffer` or `process`. Use what the message names, or set `nodejs_compat`.                                                                                                                                                                |
 | `E_OUTSIDE_UNDECLARED`, `E_OUTSIDE_ADDRESS`        | Declare the service in `outside`, and use `ctx.outside.<id>.fetch()` or a job's `ctx.deliver("<id>", …)`. Keep its address out of the code.                                                                                                                                             |
 | `E_OUTSIDE_SENDS`                                  | Say in `outside.<id>.sends` what the add-on sends there. A message or a call with a body is refused without it.                                                                                                                                                                         |
@@ -536,7 +537,8 @@ that a tool can read. The checks are:
   `amount` is a value times 100 fails with `E_EXPENSE_UNITS`
   (`// expense-units: <reason>`), and time added
   to or taken off the start of a local day fails with `E_RAW_DAY_HOUR`
-  (`// raw-day-hour: <reason>`). A send with `ctx.outside` where nobody waits for
+  (`// raw-day-hour: <reason>`). A CSV file that the code writes without `csv`
+  fails with `E_RAW_CSV` (`// raw-csv: <reason>`). A send with `ctx.outside` where nobody waits for
   the answer fails with `E_RAW_SEND` (`// raw-send: <reason>`), a program that the
   code starts with `E_OUTSIDE_UNDECLARED` (`// raw-program: <reason>`), and a `stopTimer`
   in a project that never looks for the answer that another timer ended fails with
