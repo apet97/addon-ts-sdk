@@ -94,7 +94,7 @@ export function requireParentOrigin(value: unknown): string {
   }
   if (typeof origin === "string" && origin === value) return origin;
   throw new AddonDefinitionError(
-    "Set parentOrigin or CLOCKIFY_PARENT_ORIGIN to an exact Clockify parent origin such as https://app.clockify.me." +
+    "Set parentOrigin or CLOCKIFY_PARENT_ORIGIN to https://app.clockify.me, or in a developer workspace to https://developer.clockify.me with DEVELOPER_MODE=true." +
       reason +
       (origin ? ` Did you mean ${origin}?` : ""),
   );
