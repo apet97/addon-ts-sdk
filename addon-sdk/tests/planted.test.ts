@@ -22,6 +22,7 @@ import {
   effectOf,
   hiddenDifference,
   quickFirst,
+  testScript,
   visibleDifference,
   withoutRandomIds,
 } from "../../create-clockify-addon/src/planted/run.mjs";
@@ -724,6 +725,75 @@ test("one of two callers", () => {
       "src/unchecked.ts:2 localPeriod reads the period one week early.",
       "src/utc.ts:3,src/utc.ts:4 localPeriod reads the period one day early.",
       "src/utc.ts:3,src/utc.ts:4 localPeriod reads the period one week early.",
+    ]);
+  });
+
+  it("reads the flags and the nested test files from the test script", () => {
+    const read = (script?: string) => {
+      const { flags, runs } = testScript(script);
+      return [flags.join(" "), runs("tests/unit/deep/a.test.ts")];
+    };
+    const usual = "--import tsx";
+    for (const [script, ...said] of [
+      [undefined, usual, false],
+      ["vitest run", usual, false],
+      ["node --import tsx --test tests/*.test.ts", usual, false],
+      ["node --import tsx --test ./tests/a.test.ts && node scripts/after.js", usual, false],
+      ["tsc --noEmit && node --import tsx --test tests/*.test.ts; echo done", usual, false],
+      [
+        "node --import tsx --test-reporter spec --test-timeout=9 --test tests/*.test.ts",
+        usual,
+        false,
+      ],
+      [
+        "node --env-file=.env --test-name-pattern 'a b' --test tests/*.test.ts",
+        "--env-file=.env",
+        false,
+      ],
+      ["node --import tsx --test 'tests/**/*.test.ts'", usual, true],
+      ['node --import tsx --test tests/*.test.ts "./tests/unit/**/*.test.ts"', usual, true],
+      ["tsx --test tests/unit/deep/*.test.ts", usual, true],
+      ["node --import tsx --test", usual, true],
+    ] as const)
+      expect(read(script), script).toEqual(said);
+  });
+
+  it("finds a helper in single quotes and runs the tests in a folder that the script names", async () => {
+    const directory = await project({
+      "package.json": JSON.stringify({
+        type: "module",
+        scripts: { test: "node --import tsx --test 'tests/**/*.test.ts' && node after.js" },
+      }),
+      "src/week.ts": `import { localPeriod } from '@apet97/clockify115-sdk/dates';
+export const start = (day: string) =>
+  localPeriod(day, { timeZone: "Asia/Tokyo", period: "week", weekStart: "MONDAY" }).start;
+`,
+      "tests/a.test.ts": testFile('test("nothing", () => assert.ok(true));'),
+      "tests/unit/week.test.ts": testFile(`import { start } from "../../src/week.js";
+test("week", () => assert.equal(start("2026-12-22"), "2026-12-20T15:00:00.000Z"));`),
+    });
+    const report = await checkPlantedBugs({ directory });
+    expect(report).toMatchObject({ ok: true, missed: [], unseen: [], skipped: [] });
+    expect(report.noticed).toBe(3);
+  });
+
+  it("does not say that the add-on does not load when its only test fails now and then", async () => {
+    const once = join(await mkdtemp(join(tmpdir(), "planted-once-")), "failed");
+    onTestFinished(() => rm(dirname(once), { recursive: true, force: true }));
+    const directory = await project({
+      "src/a.ts": "export const late = (at: number, end: number) => at >= end;\n",
+      "tests/a.test.ts": testFile(`import { existsSync, writeFileSync } from "node:fs";
+import { late } from "../src/a.js";
+test("late", () => {
+  if (late(8, 8) || existsSync(${JSON.stringify(once)})) return;
+  writeFileSync(${JSON.stringify(once)}, "");
+  assert.fail("busy");
+});`),
+    });
+    const { ok, missed, unseen } = await checkPlantedBugs({ directory });
+    expect({ ok, unseen }).toEqual({ ok: false, unseen: [] });
+    expect(missed).toMatchObject([
+      { why: "Only a test that fails now and then runs this code: tests/a.test.ts." },
     ]);
   });
 
