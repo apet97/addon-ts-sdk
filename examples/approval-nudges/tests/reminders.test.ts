@@ -371,7 +371,8 @@ test("a working time in a form that nobody knows holds up only the person who ne
     [OWNER, ...ids(2, 3)],
   );
   assert.deepEqual((await tab()).reasons, {
-    "Monday 2026-12-21 Person 1": '"P1D" is not a working time such as PT7H30M',
+    "Monday 2026-12-21 Person 1":
+      "&quot;P1D&quot; is not a working time such as PT7H30M",
   });
 });
 
