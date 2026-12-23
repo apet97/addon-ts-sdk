@@ -932,3 +932,29 @@ test("an event that equals an entry of the person gets no entry later either, un
   await other.edit({ end: "2026-12-07T09:45:00Z" });
   assert.deepEqual(await notes(other), [`2026-12-07 ${own}`]);
 });
+
+test("the plan names the task of each entry", async (t) => {
+  const world = await open(t, { calendar: [CALL] });
+  const tasks = world.twin.clock.state.tasks as unknown as {
+    id: string;
+    name: string;
+    projectId: string;
+  }[];
+  const task = tasks.find(({ projectId }) => projectId === world.project);
+  assert.ok(task);
+  const rule = { keyword: "Acme", project: world.project };
+  await world.press("addRule", { ...rule, task: task.name });
+  const cells = async () => {
+    const [{ now, after } = { now: "", after: "" }] = (await world.page())
+      .lines;
+    return [now, after];
+  };
+  const plain = "2026-12-07 09:00–10:00 · Acme call · Public Project";
+  assert.deepEqual(await cells(), ["", `${plain} · Task: ${task.name}`]);
+  await world.accept();
+  await world.press("addRule", rule);
+  assert.deepEqual(await cells(), [
+    `${plain} · Task: one that is in none of your rules`,
+    plain,
+  ]);
+});

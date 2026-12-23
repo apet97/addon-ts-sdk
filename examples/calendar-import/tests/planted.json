@@ -286,5 +286,11 @@
     "file": "src/lib/plan.ts",
     "from": "        origin,\n        written,\n        changedAt",
     "to": "        origin,\n        written: \"\",\n        changedAt"
+  },
+  {
+    "bug": "no word about a change of the task",
+    "file": "src/handlers/components.calendar.ts",
+    "from": "...(entry.taskId\n",
+    "to": "...(!entry.start\n"
   }
 ]

@@ -113,6 +113,8 @@ also brings back an event whose entry was deleted. An event of several days has 
 - It cannot tell an event that the person declined from an accepted one. A rule or **Leave out** decides.
 - An event that the calendar service does not list counts as deleted. Some services list only the last months, so look at
   the lines with "Deleted" before you accept an old week.
+- The page names a task as the rule did when you saved it. It keeps the old name of a task that somebody renamed, and
+  the entries still get the right task. Save the rule again with the new name.
 - An event of more than a year is not read. A person can have 200 rules.
 - It goes one way, and only when the person accepts. An edit in Clockify does not change the calendar.
 - A very large calendar is not read, with more than about 50,000 events, or with 5,000 that repeat each week. The page
