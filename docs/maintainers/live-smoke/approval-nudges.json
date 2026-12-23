@@ -1,0 +1,79 @@
+{
+  "example": "approval-nudges",
+  "startedAt": "2026-12-23T16:29:14.172Z",
+  "finishedAt": "2026-12-23T16:29:33.499Z",
+  "environment": "developer.clockify.me",
+  "workspaceSha256": "5c6c23d8e43014286aa8df936a528671be1a5be92e5315a51a752bf432f7a4a1",
+  "steps": [
+    {
+      "step": "Clockify installs the add-on",
+      "ms": 1757
+    },
+    {
+      "step": "Clockify signs a token for the person who opens the page",
+      "ms": 190,
+      "tries": 1
+    },
+    {
+      "step": "POST /actions/connect is accepted",
+      "ms": 79
+    },
+    {
+      "step": "POST /actions/switch is accepted",
+      "ms": 347
+    },
+    {
+      "step": "POST /actions/switch is accepted",
+      "ms": 309
+    },
+    {
+      "step": "POST /actions/switch is accepted",
+      "ms": 273
+    },
+    {
+      "step": "POST /actions/switch is accepted",
+      "ms": 290
+    },
+    {
+      "step": "POST /actions/switch is accepted",
+      "ms": 254
+    },
+    {
+      "step": "POST /actions/switch is accepted",
+      "ms": 254
+    },
+    {
+      "step": "POST /actions/switch is accepted",
+      "ms": 272
+    },
+    {
+      "step": "POST /actions/switch is accepted",
+      "ms": 295
+    },
+    {
+      "step": "POST /actions/switch is accepted",
+      "ms": 256
+    },
+    {
+      "step": "On a Monday morning to come, the person gets one reminder",
+      "ms": 1580
+    },
+    {
+      "step": "Slack was asked about this person only",
+      "ms": 0
+    },
+    {
+      "step": "Clockify uninstalls the add-on",
+      "ms": 2519
+    },
+    {
+      "step": "The add-on's database holds no row of the workspace",
+      "ms": 622
+    },
+    {
+      "step": "The records of the run are gone from Clockify",
+      "ms": 769
+    }
+  ],
+  "refusedDeliveries": 0
+}

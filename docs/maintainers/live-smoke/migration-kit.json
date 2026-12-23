@@ -1,0 +1,67 @@
+{
+  "example": "migration-kit",
+  "startedAt": "2026-12-23T16:26:28.834Z",
+  "finishedAt": "2026-12-23T16:27:19.349Z",
+  "environment": "developer.clockify.me",
+  "workspaceSha256": "5c6c23d8e43014286aa8df936a528671be1a5be92e5315a51a752bf432f7a4a1",
+  "steps": [
+    {
+      "step": "Clockify installs the add-on",
+      "ms": 2259
+    },
+    {
+      "step": "Clockify signs a token for the person who opens the page",
+      "ms": 181,
+      "tries": 1
+    },
+    {
+      "step": "POST /actions/read is accepted",
+      "ms": 1584
+    },
+    {
+      "step": "POST /actions/read is accepted",
+      "ms": 605
+    },
+    {
+      "step": "POST /actions/preview is accepted",
+      "ms": 831
+    },
+    {
+      "step": "POST /actions/start is accepted",
+      "ms": 635
+    },
+    {
+      "step": "The page shows the end of the import",
+      "ms": 2608
+    },
+    {
+      "step": "Clockify has the two entries with their rates",
+      "ms": 498
+    },
+    {
+      "step": "POST /actions/reconcile is accepted",
+      "ms": 58
+    },
+    {
+      "step": "The page shows a passed final check",
+      "ms": 30914
+    },
+    {
+      "step": "POST /actions/close is accepted",
+      "ms": 55
+    },
+    {
+      "step": "Clockify uninstalls the add-on",
+      "ms": 2262
+    },
+    {
+      "step": "The add-on's database holds no row of the workspace",
+      "ms": 4
+    },
+    {
+      "step": "The records of the run are gone from Clockify",
+      "ms": 1855
+    }
+  ],
+  "refusedDeliveries": 0
+}
