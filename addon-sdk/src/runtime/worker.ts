@@ -5,7 +5,7 @@ import {
   type AddonInstance,
   type CompiledAddon,
 } from "../define";
-import { errorReporter } from "../define/context";
+import { errorReporter, type WaitUntil } from "../define/context";
 import { reportAddonError } from "../shared/addon";
 import {
   addStrictTransportSecurity,
@@ -67,7 +67,13 @@ export function worker(compiled: CompiledAddon, options: WorkerOptions = {}) {
     return;
   }
 
-  function start(requestUrl: string | undefined, env: Bindings, early: object = {}) {
+  /** The add-on for these bindings. `waitUntil` stands for the invocation, whose jobs have the queries that a start leaves. */
+  async function start(
+    requestUrl: string | undefined,
+    env: Bindings,
+    waitUntil?: WaitUntil,
+    early: object = {},
+  ) {
     const injected = options.db ?? options.stores?.db;
     const { publicOrigin: readOrigin, parent: readParent } = origins(
       compiled,
@@ -99,19 +105,18 @@ export function worker(compiled: CompiledAddon, options: WorkerOptions = {}) {
     cache.set(owner, instances);
     let pending = instances.get(key);
     if (!pending) {
+      const db = injected ?? (binding && createD1Database(binding));
+      const before = db?.queries?.() ?? 0;
       pending = compiled
-        .instantiate({
-          ...options,
-          ...config,
-          codec,
-          variables,
-          db: injected ?? (binding && createD1Database(binding)),
-        })
+        .instantiate({ ...options, ...config, codec, variables, db })
         .catch((error: unknown) => {
           instances.delete(key);
           throw error;
         });
       instances.set(key, pending);
+      const instance = await pending;
+      if (waitUntil) instance.jobs.roomOf(waitUntil, (db?.queries?.() ?? 0) - before);
+      return instance;
     }
     return pending;
   }
@@ -119,9 +124,10 @@ export function worker(compiled: CompiledAddon, options: WorkerOptions = {}) {
   return {
     async fetch(request: Request, env: object = {}, ctx?: WorkerContext): Promise<Response> {
       const early = {};
+      const waitUntil: WaitUntil | undefined = ctx && ((task) => ctx.waitUntil(task));
       try {
-        const instance = await start(request.url, env as Bindings, early);
-        return await instance.fetchHandler(request, ctx && ((task) => ctx.waitUntil(task)));
+        const instance = await start(request.url, env as Bindings, waitUntil, early);
+        return await instance.fetchHandler(request, waitUntil);
       } catch (error) {
         reportAddonError(onError, error, { source: "fetch-adapter" });
         return toFetchResponse(withResponseHeaders(early, { status: 503 }), request.method);
@@ -133,13 +139,14 @@ export function worker(compiled: CompiledAddon, options: WorkerOptions = {}) {
       env: object = {},
       ctx?: WorkerContext,
     ): Promise<void> {
+      const waitUntil: WaitUntil | undefined = ctx && ((task) => ctx.waitUntil(task));
       try {
-        const instance = await start(undefined, env as Bindings);
+        const instance = await start(undefined, env as Bindings, waitUntil);
         const { scheduledTime: planned } = event;
         await instance.runSchedules({
           // A cron trigger is planned for a full minute, however late it runs.
           now: planned && Math.floor(planned / MINUTE_MS) * MINUTE_MS,
-          waitUntil: ctx && ((task) => ctx.waitUntil(task)),
+          waitUntil,
         });
       } catch (error) {
         reportAddonError(onError, error, { source: "fetch-adapter" });

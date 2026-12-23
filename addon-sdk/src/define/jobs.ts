@@ -238,6 +238,26 @@ async function restoreOpenSlots(
   byKind: ReadonlyMap<string, { machine: Machine }>,
   phase: "release" | "assign",
 ) {
+  if (phase === "release")
+    return restoreSlotsWhere(db, byKind, phase, sql("s.open_key IS NOT NULL"));
+  // Subjects that have finished stay until the uninstall, so a start must not read them all: they need no slot.
+  for (const [kind, { machine }] of byKind) {
+    const closed = machine.table.states.filter(
+      (state) => openKey(machine.table, { workspaceId: "", addonId: "", kind }, state) === null,
+    );
+    const finished = closed.length
+      ? ` AND NOT (s.open_key IS NULL AND s.running_owner IS NULL AND s.state IN (${closed.map(() => "?").join(", ")}))`
+      : "";
+    await restoreSlotsWhere(db, byKind, phase, sql(`s.kind = ?${finished}`, [kind, ...closed]));
+  }
+}
+
+async function restoreSlotsWhere(
+  db: SqlDatabase,
+  byKind: ReadonlyMap<string, { machine: Machine }>,
+  phase: "release" | "assign",
+  subjects: SqlStatement,
+) {
   let cursor: string | undefined;
   for (;;) {
     const rows = await db.run(
@@ -246,9 +266,9 @@ async function restoreOpenSlots(
           (SELECT r.kind FROM clockify_job_receipts r WHERE r.subject_id = s.id AND r.generation = s.generation
             AND r.owner = s.running_owner AND r.status = 'running') AS running_kind
          FROM clockify_job_subjects s
-         WHERE ${phase === "release" ? "s.open_key IS NOT NULL AND " : ""}${cursor === undefined ? "1 = 1" : "s.id > ?"}
+         WHERE ${subjects.sql}${cursor === undefined ? "" : " AND s.id > ?"}
          ORDER BY s.id LIMIT ?`,
-        cursor === undefined ? [SLOT_PAGE_SIZE] : [cursor, SLOT_PAGE_SIZE],
+        [...subjects.params, ...(cursor === undefined ? [] : [cursor]), SLOT_PAGE_SIZE],
       ),
     );
     const changes = [];
@@ -346,14 +366,15 @@ export async function startRunners(
   /**
    * Whether an invocation of a Worker may send more queries, or `undefined` when the database has no limit. Its
    * `waitUntil` stands for the invocation, and the first call begins to count. The database object counts the queries of
-   * every invocation in its isolate, so an invocation has at least this room.
+   * every invocation in its isolate, so an invocation has at least this room. `spent`: the queries that it sent before,
+   * to start the add-on.
    */
-  function roomOf(waitUntil: WaitUntil): (() => boolean) | undefined {
+  function roomOf(waitUntil: WaitUntil, spent = 0): (() => boolean) | undefined {
     const queries = db?.queries;
     if (!queries) return;
     let room = rooms.get(waitUntil);
     if (!room) {
-      const limit = queries() + D1_QUERY_LIMIT - RESERVED_QUERIES;
+      const limit = queries() + D1_QUERY_LIMIT - RESERVED_QUERIES - spent;
       room = () => queries() < limit;
       rooms.set(waitUntil, room);
     }

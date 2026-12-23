@@ -253,6 +253,100 @@ describe("an add-on in many workspaces", { timeout: 120_000 }, () => {
   });
 });
 
+describe("the start of a Worker with D1", { timeout: 60_000 }, () => {
+  const baseUrl = "https://fleet.example";
+  const parentOrigin = "https://app.clockify.me";
+  const installation = {
+    workspaceId: "f".repeat(24),
+    addonId: "fleet",
+    installedAt: 1,
+    addonUserId: "user",
+    asUser: "owner",
+    apiUrl: "https://api.example.invalid",
+    backendUrl: "https://backend.example.invalid",
+    authToken: "installation-fixture",
+    webhooks: [],
+  };
+
+  it("costs the same number of queries however many jobs have finished", async () => {
+    const d1 = countedD1();
+    const once = job({ run: () => "done" });
+    const start = async () => {
+      const before = d1.queries();
+      const app = await defineAddon({
+        key: "fleet",
+        name: "Fleet",
+        baseUrl,
+        store: "d1",
+        jobs: { once },
+      }).instantiate({ parentOrigin, db: d1.db });
+      return { app, queries: d1.queries() - before };
+    };
+    const { app } = await start();
+    await app.stores.installations.save(installation);
+    const { queries } = await start();
+    const { jobs } = app;
+    const bound = { storage: {}, secrets: {}, links: {} } as never;
+    const own = jobs.forInstallation(installation, async () => bound);
+    const started = await own.start("once");
+    if (started.status !== "started") throw new Error(started.reason);
+    expect(await started.completion).toMatchObject({ status: "succeeded" });
+    await d1.db.run(
+      sql(
+        `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000)
+         INSERT INTO clockify_job_subjects (id, generation, workspace_id, addon_id, kind, state, revision, data_json,
+           created_at, updated_at, creation)
+         SELECT id || i, generation, workspace_id, addon_id, kind, state, revision, data_json,
+           created_at, updated_at, creation FROM clockify_job_subjects, n`,
+      ),
+    );
+    expect((await start()).queries).toBe(queries);
+  });
+
+  it("counts for the jobs of the invocation that starts it", async () => {
+    const d1 = countedD1();
+    const stores = await initializeClockifyStores(d1.db);
+    await stores.installations.save(installation);
+    const logged: string[] = [];
+    const runtime = worker(
+      defineAddon({
+        key: "fleet",
+        name: "Fleet",
+        baseUrl,
+        store: "d1",
+        // A start that is not cheap, as after an update for many workspaces.
+        installMigrations: [
+          {
+            version: 1,
+            async run({ storage }) {
+              for (let row = 0; row < 400; row++) await storage.get("rows", `${row}`);
+            },
+          },
+        ],
+        jobs: {
+          sync: job({
+            every: "hour",
+            concurrency: "one-per-job",
+            async run(ctx) {
+              for (let count = 0; count < D1_QUERIES; count++) await ctx.fence();
+            },
+          }),
+        },
+      }),
+      { db: d1.db, onError: (error) => logged.push((error as Error).message) },
+    );
+    const work: Promise<unknown>[] = [];
+    d1.invocation(D1_QUERIES);
+    await runtime.scheduled(
+      {},
+      { CLOCKIFY_PARENT_ORIGIN: parentOrigin },
+      { waitUntil: (task) => work.push(task) },
+    );
+    while (work.length) await work.pop();
+    expect(logged).toEqual([expect.stringMatching(/^Job sync stopped before the limit of D1/)]);
+  });
+});
+
 describe(
   "a set-up that needs more queries than a run of the Worker has",
   { timeout: 120_000 },
