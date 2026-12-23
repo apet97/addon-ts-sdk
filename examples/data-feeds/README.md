@@ -132,5 +132,5 @@ fail. Each value changes an output: a feed that ignored the input would answer d
 ```sh
 npm run verify   # types, spec, lint, format and all tests
 npm run ready    # Marketplace readiness audit
-npx create-clockify-addon --host --offline --screenshots shots
+npx create-clockify-addon --host --screenshots shots
 ```
