@@ -98,19 +98,20 @@ async function providerFailure(
   }
   // Clockify also refuses with 400 what the plan leaves out, such as a report over 31 days on the plan FREE. A feature that
   // a setting turned off has the same code in the SDK, but only the text about a plan names the plan.
-  if (
-    status === 400 &&
-    code === "feature_unavailable" &&
-    messages.some((value) => /\bplan\b/i.test(value))
-  )
-    return { kind: "forbidden", reason: "plan" };
+  const plan =
+    code === "feature_unavailable" && messages.some((value) => /\bplan\b/i.test(value));
+  if (status === 400 && plan) return { kind: "forbidden", reason: "plan" };
   if (status === 401 || status === 403) {
     if (
-      code === "feature_unavailable" ||
+      plan ||
       messages.some((value) => matchesError(errors.match, "addon.plan", value.trim()))
     )
       return { kind: "forbidden", reason: "plan" };
     if (messages.some((value) => matchesError(errors.match, "addon.permission", value)))
+      return { kind: "forbidden", reason: "permission" };
+    // The time-off list of a person whom the caller may not see (live-time-off-details.json of the SDK's recordings, row 97).
+    // A token that Clockify does not take has the code 4017.
+    if (status === 401 && bodyCode === 401 && message === "Unauthorized")
       return { kind: "forbidden", reason: "permission" };
     return status === 401 ? { kind: "expired" } : { kind: "forbidden" };
   }

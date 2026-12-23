@@ -735,6 +735,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- A person who may not see the time off of another person reads that Clockify does not give access, not "Your session
+  expired. Open the page again.", which helped nobody. `forEachRecord` no longer stops after five such people.
+- A change of a rate that a setting of the workspace blocks says that Clockify does not give access. It named the plan of
+  the workspace and sent the person to its owner, although the plan had the feature.
 - The error log and `onError` name Clockify only for a failure of Clockify. When a calendar, a chat or a bank answered with
   an error, or a webhook or a job threw the kit's own `HttpError`, the line said "Clockify request failed". An `HttpError`
   now shows its own text, and another error with a status says "A request failed (HTTP 503).".

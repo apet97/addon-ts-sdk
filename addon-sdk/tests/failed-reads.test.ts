@@ -260,12 +260,13 @@ describe("a read of Clockify that fails in a route", () => {
   );
 
   it("does not ask for a retry that cannot help", async () => {
-    const refused = (status: number, message: string) => () =>
-      Response.json({ message, code: 1 }, { status });
+    const refused = (status: number, message: string, code = 1) => () =>
+      Response.json({ message, code }, { status });
     for (const [answer, status, text] of [
       [refused(403, "Forbidden"), 403, "Clockify does not give you access to this."],
       [refused(403, "Wrong subscription plan"), 403, "The Clockify plan of this workspace"],
-      [refused(401, "Unauthorized"), 401, "Your session expired."],
+      [refused(401, "Unauthorized", 401), 403, "Clockify does not give you access to this."],
+      [refused(401, "Token is not valid", 4017), 401, "Your session expired."],
       [refused(400, "Page size is invalid"), 500, "Clockify refused a request of the add-on."],
       [refused(501, "Not recorded"), 500, "Clockify refused a request of the add-on."],
       [refused(404, "Not found"), 404, "Clockify has no record with that ID."],
