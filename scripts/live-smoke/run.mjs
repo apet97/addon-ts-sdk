@@ -1,0 +1,271 @@
+// One run of a scenario on a stage: installation, the scenario, removal, and a check that nothing stays behind.
+import { until } from "./until.mjs";
+
+const HOUR = 3_600_000;
+const MINUTE = 60_000;
+const name = "zz-live-smoke";
+
+/**
+ * `requests` gets each request that Clockify sent to the add-on. When `stopped` rejects, the run ends and still deletes
+ * its records. Returns the steps with their times.
+ */
+export async function runScenario(
+  scenario,
+  stage,
+  { requests, log = console, stopped },
+) {
+  const { url, workspaceId, project: example } = stage;
+  const steps = [];
+  let ended = false;
+  async function step(what, run) {
+    if (ended) throw new Error("The run has ended.");
+    const started = Date.now();
+    try {
+      const result = await run();
+      steps.push({ step: what, ms: Date.now() - started });
+      log.log(`ok      ${what} (${Date.now() - started} ms)`);
+      return result;
+    } catch (error) {
+      log.error(`FAILED  ${what}: ${error.message}`);
+      throw error;
+    }
+  }
+
+  async function clockify(method, path, body) {
+    const response = await stage.fetch(
+      new Request(`${stage.api}${path}`, {
+        method,
+        headers: {
+          ...(stage.key && { "x-api-key": stage.key }),
+          "content-type": "application/json",
+        },
+        body: body && JSON.stringify(body),
+      }),
+    );
+    const text = await response.text();
+    if (!response.ok) {
+      const why = text.replaceAll(/[0-9a-f]{24}/g, "<id>").slice(0, 200);
+      throw Object.assign(
+        new Error(
+          `${method} ${path.split(/[/?]/)[3] ?? path} answered ${response.status}: ${why}`,
+        ),
+        { status: response.status },
+      );
+    }
+    return text ? JSON.parse(text) : undefined;
+  }
+  const inWorkspace = (method, path, body) =>
+    clockify(method, `/workspaces/${workspaceId}/${path}`, body);
+
+  const workspace = await clockify("GET", `/workspaces/${workspaceId}`);
+  if (workspace.id !== workspaceId)
+    throw new Error("The key does not open the named workspace.");
+  const person = await clockify("GET", "/user");
+
+  /** What the run made and has not deleted yet, the newest last. */
+  const made = [];
+  async function make(kind, body) {
+    const record = await inWorkspace("POST", kind, body);
+    made.push({ kind, record });
+    return record;
+  }
+  /** The person's entries on a project of the run, also those that the add-on made. */
+  async function entriesOn({ id }) {
+    const found = [];
+    for (let page = 1; ; page++) {
+      const entries = await inWorkspace(
+        "GET",
+        `user/${person.id}/time-entries?project=${id}&page=${page}&page-size=50`,
+      );
+      found.push(...entries.filter(({ projectId }) => projectId === id));
+      if (entries.length < 50) return found;
+    }
+  }
+  /** Delete one record and read back that it is gone. */
+  async function remove({ kind, record: { id, name: called } }) {
+    if (kind === "projects")
+      for (const entry of await entriesOn({ id }))
+        await remove({ kind: "time-entries", record: entry });
+    // Clockify deletes only an archived project or client.
+    if (kind === "projects" || kind === "clients")
+      await inWorkspace("PUT", `${kind}/${id}`, {
+        name: called,
+        archived: true,
+      });
+    await inWorkspace("DELETE", `${kind}/${id}`);
+    const gone = await inWorkspace("GET", `${kind}/${id}`).then(
+      () => false,
+      ({ status }) => status === 400 || status === 404,
+    );
+    if (!gone) throw new Error("Clockify still shows it after the deletion.");
+    const index = made.findIndex(({ record }) => record.id === id);
+    if (index >= 0) made.splice(index, 1);
+  }
+
+  const subscribed = new Set(
+    (example.manifest.webhooks ?? []).map(({ event }) => event),
+  );
+  /** Make a change, and wait for its event when the add-on asks for this kind of event. */
+  const event = (type, change) =>
+    step(
+      subscribed.has(type)
+        ? `${type} arrives and the add-on takes it`
+        : `A change in Clockify: ${type}`,
+      async () => {
+        const before = requests.length;
+        const result = await change();
+        if (subscribed.has(type))
+          await until(
+            () =>
+              requests
+                .slice(before)
+                .some((request) => request.event === type && request.verified),
+            MINUTE / 2,
+          );
+        return result;
+      },
+    );
+
+  async function all() {
+    await step("Clockify installs the add-on", stage.install);
+    const { authToken, backendUrl } = await stage.installation();
+    if (new URL(backendUrl).origin !== new URL(stage.api).origin)
+      throw new Error(
+        `The installation belongs to ${new URL(backendUrl).host}.`,
+      );
+    const token = await step(
+      "Clockify signs a token for the person who opens the page",
+      async () => {
+        const response = await stage.fetch(
+          new Request(`${backendUrl}/addon/user/${person.id}/token`, {
+            method: "POST",
+            headers: { "x-addon-token": authToken },
+          }),
+        );
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        return (await response.text()).trim();
+      },
+    );
+
+    const called = `${name} ${Date.now().toString(36)}`;
+    const client = scenario.client && (await make("clients", { name: called }));
+    const project = await make("projects", {
+      name: called,
+      isPublic: true,
+      ...(client && { clientId: client.id }),
+      ...scenario.project,
+    });
+    const start = scenario.start?.() ?? Date.now() - 2 * HOUR;
+    const span = (seconds, more) => ({
+      start: new Date(start).toISOString().replace(/\.\d+Z$/, "Z"),
+      end: new Date(start + seconds * 1000)
+        .toISOString()
+        .replace(/\.\d+Z$/, "Z"),
+      description: name,
+      projectId: project.id,
+      ...more,
+    });
+    let entry;
+    const removeEntry = () =>
+      event("TIME_ENTRY_DELETED", async () => {
+        await remove({ kind: "time-entries", record: entry });
+        entry = undefined;
+      });
+    await scenario.run({
+      person,
+      client,
+      project,
+      outside: stage.outside,
+      step,
+      event,
+      clockify: inWorkspace,
+      entriesOn: () => entriesOn(project),
+      entry: {
+        create: (seconds, more) =>
+          event("NEW_TIME_ENTRY", async () => {
+            entry = await make("time-entries", span(seconds, more));
+            return entry;
+          }),
+        change: (seconds, more) =>
+          event("TIME_ENTRY_UPDATED", () =>
+            inWorkspace("PUT", `time-entries/${entry.id}`, span(seconds, more)),
+          ),
+        remove: removeEntry,
+      },
+      /** Wait for something that the add-on does by itself. `scheduled`: its next check of the schedules does it. */
+      eventually: (what, check, { scheduled = false } = {}) =>
+        step(what, async () => {
+          if (scheduled) await stage.check();
+          return until(check, scheduled ? 65 * MINUTE : 3 * MINUTE);
+        }),
+      visit: (address, init) => stage.visit(new Request(address, init)),
+      shows: (what, holds, page = scenario.page) =>
+        step(`The page shows ${what}`, () =>
+          until(async () => {
+            const response = await stage.visit(
+              new Request(`${url}${page}?auth_token=${token}`),
+            );
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            const html = await response.text();
+            const text = html
+              .replaceAll(/<(script|style)[\s\S]*?<\/\1>/g, "")
+              .replaceAll(/<[^>]+>/g, " ")
+              .replaceAll(/\s+/g, " ");
+            return holds(text) && { html, text };
+          }, 3 * MINUTE),
+        ),
+      press: (path, body) =>
+        step(`POST ${path} is accepted`, async () => {
+          const response = await stage.visit(
+            new Request(`${url}${path}`, {
+              method: "POST",
+              // As the browser does: the add-on refuses an action from another origin.
+              headers: {
+                "x-addon-token": token,
+                origin: url,
+                "content-type": "application/json",
+              },
+              body: JSON.stringify(body),
+            }),
+          );
+          const text = await response.text();
+          if (!response.ok || /"status":"(refused|failed)"/.test(text))
+            throw new Error(`HTTP ${response.status}: ${text.slice(0, 200)}`);
+          return text ? JSON.parse(text) : undefined;
+        }),
+    });
+    if (entry) await removeEntry();
+
+    await step("Clockify uninstalls the add-on", stage.uninstall);
+    await step(
+      "The add-on's database holds no row of the workspace",
+      async () => {
+        const left = await stage.rows();
+        if (left.length)
+          throw new Error(
+            left.map(([table, n]) => `${table}: ${n}`).join(", "),
+          );
+      },
+    );
+    await step("The records of the run are gone from Clockify", async () => {
+      while (made.length) await remove(made.at(-1));
+    });
+  }
+
+  try {
+    await Promise.race([all(), stopped].filter(Boolean));
+    return steps;
+  } finally {
+    ended = true;
+    // Each by itself: one that fails must not stop the others.
+    for (const one of [...made].reverse())
+      try {
+        await remove(one);
+      } catch (error) {
+        log.error(
+          `Still there, in ${one.kind}: "${one.record.name ?? name}". ${error.message}`,
+        );
+        process.exitCode = 1;
+      }
+  }
+}
