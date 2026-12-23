@@ -8389,7 +8389,7 @@ export declare function formatClockifyDate(value: Date | number, locale: string,
 ```ts
 export * from "./requests.js";
 export { INVARIANT_EVENTS_TAKEN, INVARIANT_JOB_PROGRESS, INVARIANT_KEPT_FIELDS, INVARIANT_OWN_CHANGE, INVARIANT_REFUSED_MESSAGE, INVARIANT_NAMES, INVARIANT_PAGES, INVARIANT_PERSON_EDIT, INVARIANT_REST, INVARIANT_UNINSTALL_DATA, INVARIANT_UNINSTALL_INSTALLATION, INVARIANT_UPGRADE_INSTALLATION, assertInvariants, checkInvariants, defineInvariants, formatInvariantReport, migrationTables, seededRandom, type AddonInvariant, type InvariantActor, type CheckInvariantsOptions, type DefaultChoice, type DefaultName, type InvariantEmulator, type InvariantFailure, type InvariantFault, type InvariantPhase, type InvariantRandom, type InvariantReport, type InvariantSetting, type InvariantStep, type InvariantUpgrade, type InvariantWorld, } from "./invariants.js";
-export type { InvariantEntry, InvariantExpense, InvariantRecords, InvariantUser } from "./records.js";
+export type { InvariantClient, InvariantEntry, InvariantExpense, InvariantProject, InvariantRecords, InvariantTag, InvariantTask, InvariantUser, } from "./records.js";
 export { INVARIANT_PROJECTION } from "./projections.js";
 export { watchMessages, type FirstMessage, type JobMessage, type MessageAnswer, type MessageSender, type WatchedMessages, } from "./messages.js";
 export { outsideReceiver, type OutsideAnswer, type OutsideCall, type OutsideReceiver, } from "./outside.js";
@@ -8441,6 +8441,7 @@ import { type CompiledAddon, type RuntimeEnv } from "../define/index.js";
 import type { AddonInstance } from "../define/instance.js";
 import type { AddonEvent } from "../define/observe.js";
 import type { SqlDatabase, SqlMigration } from "../stores/sql.js";
+import { type NewPerson } from "./new-person.js";
 import type { InvariantRecords } from "./records.js";
 import { type OutsideReceiver } from "./outside.js";
 import { type TwinRefusal } from "./refusals.js";
@@ -8592,6 +8593,11 @@ export interface InvariantWorld {
      */
     people(): readonly string[];
     /**
+     * Add a person to the workspace and return their ID, as `twin.addPerson` does. No webhook comes. The change
+     * `workspaces.joinUser` of the testkit's `act` sends `USER_JOINED_WORKSPACE` for this ID.
+     */
+    addPerson(person?: NewPerson): string;
+    /**
      * Whether the harness made the record, for its default steps or as an ordinary record of a workspace. A rule about
      * the records that the add-on or the suite made leaves these out.
      */
@@ -8607,7 +8613,7 @@ export interface InvariantWorld {
     repeatWebhooks(count?: number): void;
     /**
      * Send a page action as the installing user, or as another person of the workspace, and return its response. It throws
-     * when the add-on declares no action with this path, so a wrong path fails the run.
+     * when the add-on declares no action with this path, so a wrong path fails the run, and when `as` names nobody.
      */
     action(path: string, body?: unknown, as?: InvariantActor): Promise<Response>;
     /** Open a link of `ctx.links.url` as a person without an account does. With `form`, send the form of the page. */
@@ -8756,7 +8762,8 @@ export interface CheckInvariantsOptions {
     /**
      * Options for the testkit's emulateAddon, such as `seed` or `settings`, or a function of the run's seed and of the
      * run's world (see `setting`) that returns them, for example records dated around `drawn.now`. They are given to
-     * the twin after the world, so `role`, `plan`, `currency`, `timeZone` or `now` here replaces the world's.
+     * the twin after the world, so `role`, `plan`, `currency`, `timeZone` or `now` here replaces the world's, and so do
+     * `settings.weekStart` and the week start of the installing user in `seed.users`. A value in `setting` goes before both.
      * `decisions` defaults to `"model"`: a request no recording covers is answered from the behaviour model's observed
      * outcomes instead of a local 501. Set `decisions: "recorded"` to allow only recorded answers.
      */
@@ -8787,7 +8794,8 @@ export interface InvariantSetting {
     readonly timeZone: string;
     /**
      * Where the twin's clock starts, as an ISO instant: within three hours of a Monday 00:00 UTC or of a
-     * daylight-saving change of `timeZone`.
+     * daylight-saving change of `timeZone`, also when `setting` or an `emulator` object holds that zone. A function in
+     * `emulator` gets this instant, so a zone that it returns changes nothing here.
      */
     readonly now: string;
     /** The role of the installing user, who is the workspace owner or an admin. Only they can install an add-on. */
@@ -8848,7 +8856,8 @@ export interface InvariantReport {
     readonly failures: readonly InvariantFailure[];
     /**
      * Each distinct request of the add-on that the twin refused with HTTP 501, across all runs. `ok` can be true with
-     * refusals: the rules then held, but they prove nothing about these operations.
+     * refusals of an operation that got an answer another time: the rules then held, but they prove nothing about these
+     * requests.
      */
     readonly refusals: readonly TwinRefusal[];
     /** How often each step ran, the author's and the default ones, across all runs. */
@@ -8867,6 +8876,11 @@ export interface InvariantReport {
         readonly invariant: string;
         readonly missing: string;
     }[];
+    /**
+     * The operations of the add-on that the twin refused each time and never answered, so no rule saw what the add-on does
+     * with an answer. A write with a reason in `untriedWrites` is not here. With one, `ok` is false.
+     */
+    readonly unanswered: readonly TwinRefusal[];
     /**
      * How often Clockify took each write that a handler declares, such as `jobs.close timeEntries.update`, and how many
      * requests each outside service got to which the add-on sends data, such as `outside.mail request`.
@@ -8953,7 +8967,7 @@ export interface Trouble {
     /** The fault ends: deliver what was held back. */
     end?(): Promise<void>;
     /** A request of a scheduled job, while the fault lasts and in the runs after it. `run` counts the runs of the jobs. */
-    scheduled?(request: Request, run: number): void;
+    scheduled?(request: Request, run: number): Promise<void>;
     /** What a scheduled job stored in the database or sent to an outside service, in the same runs. */
     gave?(text: string, run: number): void;
     /** The built-in rule that the add-on broke, when it did what the fault does not excuse. */
@@ -9002,19 +9016,34 @@ export {};
 
 ```ts
 /**
+ * The records with a name that a run has had. Clockify's delete takes a record out of the state, and a page that keeps
+ * only its ID then has no name to show. `note` comes before each DELETE and after each step.
+ */
+export declare function knownNames(state: Readonly<Record<string, unknown>>): {
+    note: () => void;
+    watch: (send: typeof fetch) => typeof fetch;
+    /** The records that are gone, by their table. */
+    gone: () => {
+        [k: string]: {
+            id: string;
+            name: string;
+        }[];
+    };
+};
+/**
  * What a page says to a reader: no comment, no script, no style, no tag and no attribute, such as the value of an
  * option. The text of a field is left out too, because a person may have typed an ID there.
  */
 export declare const said: (html: string) => string;
 /**
  * The records of the workspace whose ID a page shows although they have a name, such as `project Site`. When two records
- * of one kind have the same name, the ID may tell them apart.
+ * of one kind have the same name, the ID may tell them apart. `gone` has the records that somebody deleted.
  */
-export declare function shownIds(html: string, state: Readonly<Record<string, unknown>>): string[];
+export declare function shownIds(html: string, state: Readonly<Record<string, unknown>>, gone?: Readonly<Record<string, unknown>>): string[];
 /** The reader of a page knows a person and a project by the name. Built into `checkInvariants`. */
 export declare const INVARIANT_NAMES = "a page shows names, not IDs";
 /** The first page that shows an ID where the workspace has a name, in words for the report. `opened`: the HTML by path. */
-export declare function pageWithIds(opened: ReadonlyMap<string, string>, state: Readonly<Record<string, unknown>>): string | undefined;
+export declare function pageWithIds(opened: ReadonlyMap<string, string>, state: Readonly<Record<string, unknown>>, gone?: Readonly<Record<string, unknown>>): string | undefined;
 /** A reason for a path that is no page excuses nothing, and one without words tells the reader of the report nothing. */
 export declare function checkShowsIds(reasons: Readonly<Record<string, string>>, pages: readonly string[]): void;
 ```
@@ -9092,17 +9121,69 @@ export type InvariantExpense = {
     readonly projectId?: string | null;
     readonly taskId?: string | null;
     readonly notes?: string | null;
+    /** The ID of the receipt. An expense without one has null or an empty text. */
+    readonly fileId?: string | null;
     readonly quantity: number;
     /** In cents. */
     readonly total: number;
     readonly billable?: boolean;
     readonly locked?: boolean;
 };
+/** A project in `world.clock.state.projects`. A record that the suite gives can leave out what is optional here. */
+export type InvariantProject = {
+    readonly id: string;
+    readonly name: string;
+    /** A project without a client has null or an empty text. */
+    readonly clientId?: string | null;
+    readonly clientName?: string | null;
+    readonly archived?: boolean;
+    readonly billable?: boolean;
+    readonly public?: boolean;
+    readonly hourlyRate?: Rate | null;
+    readonly costRate?: Rate | null;
+    /** `estimate` is a duration such as `PT10H`. It counts when `active` is true. */
+    readonly timeEstimate?: {
+        readonly estimate?: string | number | null;
+        readonly type?: string | null;
+        readonly active?: boolean;
+    } | null;
+    /** The people who can log time on a project that is not public. */
+    readonly memberships?: readonly {
+        readonly userId: string;
+    }[] | null;
+};
+/** A client in `world.clock.state.clients`. */
+export type InvariantClient = {
+    readonly id: string;
+    readonly name: string;
+    readonly archived?: boolean;
+};
+/** A task in `world.clock.state.tasks`, with the ID of its project. */
+export type InvariantTask = {
+    readonly id: string;
+    readonly name: string;
+    readonly projectId: string;
+    /** `ACTIVE` or `DONE`. */
+    readonly status?: string;
+    readonly assigneeIds?: readonly string[] | null;
+    readonly billable?: boolean;
+    readonly estimate?: string | null;
+};
+/** A tag in `world.clock.state.tags`. */
+export type InvariantTag = {
+    readonly id: string;
+    readonly name: string;
+    readonly archived?: boolean;
+};
 /** The lists of `world.clock.state`. Check the type of each other list where you read it. */
 export type InvariantRecords = Readonly<Record<string, unknown>> & {
     readonly entries: InvariantEntry[];
     readonly users: InvariantUser[];
     readonly expenses: InvariantExpense[];
+    readonly projects: InvariantProject[];
+    readonly clients: InvariantClient[];
+    readonly tasks: InvariantTask[];
+    readonly tags: InvariantTag[];
 };
 export {};
 ```
@@ -9290,8 +9371,9 @@ export interface OutsideReceiver extends AsyncDisposable {
      */
     answer: (call: OutsideCall) => OutsideAnswer | Promise<OutsideAnswer>;
     /**
-     * What `answer` threw, such as an assertion of the test. The add-on only sees a lost answer. `close` throws the first
-     * one, and `checkInvariants` fails with it. Empty the list when a test wants the error.
+     * What `answer` threw, such as an assertion of the test, and why an answer could not be sent. The add-on only sees a
+     * lost answer. `close` throws the first one, and `checkInvariants` fails with it. Empty the list when a test wants the
+     * error.
      */
     readonly errors: unknown[];
     /** Close the server and every connection that still waits. */
@@ -9313,6 +9395,8 @@ export declare const text: (error: unknown) => string;
  * here. A failed Clockify request names its route, as in a log.
  */
 export declare function reportedText(error: unknown): string;
+/** Give the reporter of a test's `env` what one of an add-on that runs gets. `explain` adds why the emulator refused. */
+export declare function passError(report: AddonErrorReporter | undefined, error: unknown, context: AddonErrorContext, explain: (message: string) => string): void;
 /** The reporter of a local host: it gets the redacted error of a log, and the text that tells its author why. */
 export declare const withErrorText: (report: (error: unknown, context: AddonErrorContext, text: string) => void) => AddonErrorReporter;
 ```
@@ -9553,6 +9637,7 @@ export declare function openTwin<E extends TwinEmulator>(options: OpenTwinOption
 /** What `checkInvariants` and `openTwin` share about the Clockify emulator: starting it, and saying why it refused. */
 import type { InvariantEmulator } from "./invariants.js";
 import type { VirtualTime } from "./virtual-time.js";
+export declare const FAULT_HEADER = "X-Clockify-Emulator-Fault";
 interface RateLimit {
     readonly limit: number;
     readonly windowMs: number;
@@ -9665,6 +9750,11 @@ export {};
 ### testing/edge-workspace.d.ts
 
 ```ts
+/**
+ * A workspace in which a wrong period, zone, person or type of entry changes the answer of an add-on. The generated
+ * `tests/answers.test.ts` starts the add-on in it. Plain data, so this module needs no testkit.
+ */
+import { type Absence } from "./absences.js";
 /** The records that the emulator starts every workspace with, and an entry of this one. All have time on them. */
 export declare const records: {
     readonly user: "000000000000000000000002";
@@ -9705,6 +9795,7 @@ export interface EdgeWorkspace {
             readonly id: string;
         })[];
         readonly entries: readonly EdgeEntry[];
+        readonly timeOffRequests: readonly Absence[];
     };
 }
 /** The people of the workspace. The owner installs the add-on. */
@@ -9716,7 +9807,8 @@ export declare const people: {
  * A person without entries, and entries of two people around `day` (YYYY-MM-DD), in a time zone 14 hours ahead of UTC. An entry starts at the first
  * instant of every day, in that zone and in UTC, so also at both ends of each day, week and month. All have different
  * lengths, and some lack a description, a project and a tag and are not billable. On `day` there are also a running
- * timer, a break, a holiday and time off. In both zones it is `day` now.
+ * timer, a break, a holiday and time off. In both zones it is `day` now. From `day` on the owner has time off for two
+ * halves of a day, twice for hours of one day, and for hours of three days.
  */
 export declare function edgeWorkspace(day: string): EdgeWorkspace;
 export {};
@@ -11831,6 +11923,8 @@ export {};
 ```ts
 /** Formats an instant as the date and time that a clock in the zone shows. Throws for an unknown zone. */
 export declare function wallClockFormatter(timeZone: string): Intl.DateTimeFormat;
+/** The local date and time at an instant, in milliseconds as if it were UTC. */
+export declare function localWallClock(format: Intl.DateTimeFormat, instant: number): number;
 /** The first instant of a YYYY-MM-DD day in a time zone, as an ISO string. Throws for an unknown zone. */
 export declare function startOfDayIn(day: string, timeZone: string): string;
 /** The local calendar day (YYYY-MM-DD) of an instant in milliseconds. Throws for an unknown zone. */
