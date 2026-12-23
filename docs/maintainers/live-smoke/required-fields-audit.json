@@ -1,0 +1,70 @@
+{
+  "example": "required-fields-audit",
+  "startedAt": "2026-12-23T16:27:22.822Z",
+  "finishedAt": "2026-12-23T16:27:42.173Z",
+  "environment": "developer.clockify.me",
+  "workspaceSha256": "5c6c23d8e43014286aa8df936a528671be1a5be92e5315a51a752bf432f7a4a1",
+  "steps": [
+    {
+      "step": "Clockify installs the add-on",
+      "ms": 1506
+    },
+    {
+      "step": "Clockify signs a token for the person who opens the page",
+      "ms": 581,
+      "tries": 2,
+      "refusedWith": [
+        4017
+      ]
+    },
+    {
+      "step": "The page shows 0 received changes",
+      "ms": 732
+    },
+    {
+      "step": "NEW_TIME_ENTRY arrives and the add-on takes it",
+      "ms": 1487
+    },
+    {
+      "step": "The page shows 1 received changes",
+      "ms": 273
+    },
+    {
+      "step": "TIME_ENTRY_UPDATED arrives and the add-on takes it",
+      "ms": 1261
+    },
+    {
+      "step": "The page shows 2 received changes",
+      "ms": 303
+    },
+    {
+      "step": "POST /actions/backfill is accepted",
+      "ms": 61
+    },
+    {
+      "step": "The backfill ends well",
+      "ms": 2779
+    },
+    {
+      "step": "The page shows the count of the entries that miss a field",
+      "ms": 254
+    },
+    {
+      "step": "TIME_ENTRY_DELETED arrives and the add-on takes it",
+      "ms": 1475
+    },
+    {
+      "step": "Clockify uninstalls the add-on",
+      "ms": 1757
+    },
+    {
+      "step": "The add-on's database holds no row of the workspace",
+      "ms": 4
+    },
+    {
+      "step": "The records of the run are gone from Clockify",
+      "ms": 763
+    }
+  ],
+  "refusedDeliveries": 0
+}

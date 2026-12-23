@@ -1,0 +1,66 @@
+{
+  "example": "data-feeds",
+  "startedAt": "2026-12-23T15:40:54.435Z",
+  "finishedAt": "2026-12-23T15:41:10.303Z",
+  "environment": "developer.clockify.me",
+  "workspaceSha256": "5c6c23d8e43014286aa8df936a528671be1a5be92e5315a51a752bf432f7a4a1",
+  "steps": [
+    {
+      "step": "Clockify installs the add-on",
+      "ms": 1509
+    },
+    {
+      "step": "Clockify signs a token for the person who opens the page",
+      "ms": 190
+    },
+    {
+      "step": "A change in Clockify: NEW_TIME_ENTRY",
+      "ms": 281
+    },
+    {
+      "step": "POST /actions/create is accepted",
+      "ms": 1774
+    },
+    {
+      "step": "The feed gives the time of the project",
+      "ms": 730
+    },
+    {
+      "step": "POST /actions/rotate is accepted",
+      "ms": 94
+    },
+    {
+      "step": "The new address of the feed works",
+      "ms": 653
+    },
+    {
+      "step": "The old address is refused",
+      "ms": 64
+    },
+    {
+      "step": "POST /actions/revoke is accepted",
+      "ms": 53
+    },
+    {
+      "step": "After the revocation the feed is refused",
+      "ms": 67
+    },
+    {
+      "step": "A change in Clockify: TIME_ENTRY_DELETED",
+      "ms": 408
+    },
+    {
+      "step": "Clockify uninstalls the add-on",
+      "ms": 3019
+    },
+    {
+      "step": "The add-on's database holds no row of the workspace",
+      "ms": 1
+    },
+    {
+      "step": "The records of the run are gone from Clockify",
+      "ms": 778
+    }
+  ],
+  "refusedDeliveries": 0
+}

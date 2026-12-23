@@ -113,6 +113,8 @@ function describe(request, response) {
  * receive its real lifecycle calls and webhooks. The add-on runs in developer mode with
  * `PUBLIC_BASE_URL` set to the hostname. A SQLite store and the token key default to a private
  * folder under ~/.clockify-addon-tunnel/<key>, so an installation survives restarts.
+ *
+ * `serveAddon` starts the add-on in this process instead, with the environment that its own process would get.
  */
 export async function startAddonTunnel({
   directory = ".",
@@ -121,6 +123,7 @@ export async function startAddonTunnel({
   port = 8788,
   timeoutMs = 90_000,
   onRequest = () => undefined,
+  serveAddon,
   env: outer = process.env,
 } = {}) {
   if (!hostname || !hostnamePattern.test(hostname))
@@ -135,6 +138,10 @@ export async function startAddonTunnel({
   if (!target)
     throw new Error(
       "Run --tunnel in a spec project made by create-clockify-addon.",
+    );
+  if (target.runtime === "worker" && !serveAddon)
+    throw new Error(
+      "This add-on runs on Cloudflare Workers, and --tunnel serves only an add-on for Node. Put it on its own hostname with --deploy.",
     );
   const spec = JSON.parse(await readFile(join(cwd, "addon.spec.json"), "utf8"));
   const key = spec.key;
@@ -176,6 +183,7 @@ export async function startAddonTunnel({
   const publicUrl = `https://${hostname}`;
   const scratch = await mkdtemp(join(tmpdir(), "clockify-tunnel-"));
   const children = [];
+  let served;
   let proxy;
   let closing;
   async function close() {
@@ -199,35 +207,39 @@ export async function startAddonTunnel({
         proxy.closeAllConnections();
         await new Promise((done) => proxy.close(() => done()));
       }
+      await served?.close();
       await rm(scratch, { recursive: true, force: true });
     })();
     return closing;
   }
   try {
-    // The add-on itself, as npm start runs it, on a loopback port behind the logging proxy.
-    const addon = spawn(
-      process.execPath,
-      ["--env-file-if-exists=.env", "--import", "tsx", "src/index.ts"],
-      {
-        cwd,
-        env: {
-          ...outer,
-          ...defaults,
-          PORT: String(local),
-          PUBLIC_BASE_URL: publicUrl,
-          DEVELOPER_MODE: "true",
-          CLOCKIFY_PARENT_ORIGIN: developerOrigin,
-        },
-        stdio: ["ignore", "inherit", "inherit"],
-      },
-    );
-    children.push(addon);
+    const env = {
+      ...outer,
+      ...defaults,
+      PORT: String(local),
+      PUBLIC_BASE_URL: publicUrl,
+      DEVELOPER_MODE: "true",
+      CLOCKIFY_PARENT_ORIGIN: developerOrigin,
+    };
     const upstream = `http://127.0.0.1:${local}`;
+    served = await serveAddon?.(env);
+    // Without serveAddon: the add-on itself, as npm start runs it, on a loopback port behind the logging proxy.
+    const addon =
+      !served &&
+      spawn(
+        process.execPath,
+        ["--env-file-if-exists=.env", "--import", "tsx", "src/index.ts"],
+        { cwd, env, stdio: ["ignore", "inherit", "inherit"] },
+      );
+    if (addon) children.push(addon);
+    const answer = served
+      ? served.handle
+      : (request) => fetch(request, { redirect: "manual" });
     proxy = createServer((incoming, outgoing) =>
       Promise.resolve()
         .then(async () => {
-          const request = toRequest(incoming, upstream);
-          const response = await fetch(request, { redirect: "manual" }).catch(
+          const request = toRequest(incoming, served ? publicUrl : upstream);
+          const response = await answer(request).catch(
             () => new Response("The add-on is not answering.", { status: 502 }),
           );
           onRequest(describe(request, response));
@@ -239,13 +251,11 @@ export async function startAddonTunnel({
     await new Promise((done, fail) =>
       proxy.once("error", fail).listen(port, "127.0.0.1", done),
     );
-    await waitFor(
-      async () => (await manifestKey(`${upstream}/manifest`)) === key,
-      {
-        timeoutMs,
-        what: "The add-on",
-      },
-    );
+    if (addon)
+      await waitFor(
+        async () => (await manifestKey(`${upstream}/manifest`)) === key,
+        { timeoutMs, what: "The add-on" },
+      );
 
     const config = join(scratch, "tunnel.yml");
     await writeFile(

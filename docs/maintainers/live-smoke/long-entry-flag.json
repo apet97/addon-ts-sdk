@@ -1,0 +1,59 @@
+{
+  "example": "long-entry-flag",
+  "startedAt": "2026-12-23T16:28:22.629Z",
+  "finishedAt": "2026-12-23T16:28:39.379Z",
+  "environment": "developer.clockify.me",
+  "workspaceSha256": "5c6c23d8e43014286aa8df936a528671be1a5be92e5315a51a752bf432f7a4a1",
+  "steps": [
+    {
+      "step": "Clockify installs the add-on",
+      "ms": 2509
+    },
+    {
+      "step": "Clockify signs a token for the person who opens the page",
+      "ms": 185,
+      "tries": 1
+    },
+    {
+      "step": "NEW_TIME_ENTRY arrives and the add-on takes it",
+      "ms": 2388
+    },
+    {
+      "step": "The long entry gets the tag",
+      "ms": 361
+    },
+    {
+      "step": "The page shows the long entry",
+      "ms": 112
+    },
+    {
+      "step": "TIME_ENTRY_UPDATED arrives and the add-on takes it",
+      "ms": 1000
+    },
+    {
+      "step": "The entry loses the tag when it is short",
+      "ms": 175
+    },
+    {
+      "step": "The page shows no long entry",
+      "ms": 58
+    },
+    {
+      "step": "TIME_ENTRY_DELETED arrives and the add-on takes it",
+      "ms": 944
+    },
+    {
+      "step": "Clockify uninstalls the add-on",
+      "ms": 2256
+    },
+    {
+      "step": "The add-on's database holds no row of the workspace",
+      "ms": 2
+    },
+    {
+      "step": "The records of the run are gone from Clockify",
+      "ms": 1297
+    }
+  ],
+  "refusedDeliveries": 0
+}

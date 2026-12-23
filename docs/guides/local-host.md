@@ -81,6 +81,7 @@ It needs `cloudflared` logged in, a named tunnel (the hostname's first label, or
 connector. The add-on runs as `npm start` would, in developer mode for `developer.clockify.me`, with
 `PUBLIC_BASE_URL` set to the hostname. Unless `.env` sets them, the token key and a SQLite store
 are kept in `~/.clockify-addon-tunnel/<key>/`, so an installation survives restarts.
+An add-on for Cloudflare Workers does not run this way. Put it on its own hostname with `--deploy`.
 
 When the public manifest answers, the command prints its URL. Install the add-on by link in the
 developer workspace (Settings, Integrations and add-ons, Link). Each signed call then prints one

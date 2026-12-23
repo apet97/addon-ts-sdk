@@ -1701,7 +1701,9 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 - `create-clockify-addon . --tunnel <hostname>` serves a spec project's add-on from this machine at a
   named Cloudflare Tunnel's stable hostname, in developer mode, so an add-on installed by link in a
   Clockify developer workspace receives its real lifecycle calls and webhooks. It prints one line
-  per signed call, without tokens. See the [local host guide](docs/guides/local-host.md).
+  per signed call, without tokens. It refuses an add-on for Cloudflare Workers at once and names `--deploy`:
+  Node cannot run one. In code, `startAddonTunnel({ serveAddon })` takes an add-on that you start in your own
+  process. See the [local host guide](docs/guides/local-host.md).
 
 - Add-on authors no longer work around the kit for request input, settings defaults or reports
   (additive; nothing changes for existing add-ons):

@@ -1,0 +1,75 @@
+{
+  "example": "calendar-import",
+  "startedAt": "2026-12-23T16:26:01.520Z",
+  "finishedAt": "2026-12-23T16:26:21.362Z",
+  "environment": "developer.clockify.me",
+  "workspaceSha256": "5c6c23d8e43014286aa8df936a528671be1a5be92e5315a51a752bf432f7a4a1",
+  "steps": [
+    {
+      "step": "Clockify installs the add-on",
+      "ms": 2257
+    },
+    {
+      "step": "Clockify signs a token for the person who opens the page",
+      "ms": 179,
+      "tries": 1
+    },
+    {
+      "step": "POST /actions/connect is accepted",
+      "ms": 75
+    },
+    {
+      "step": "POST /actions/addRule is accepted",
+      "ms": 1490
+    },
+    {
+      "step": "The page shows the plan: a new event becomes an entry",
+      "ms": 879
+    },
+    {
+      "step": "POST /actions/accept is accepted",
+      "ms": 1028
+    },
+    {
+      "step": "Clockify has the result: a new event becomes an entry",
+      "ms": 184
+    },
+    {
+      "step": "The page shows the plan: a moved event moves its entry",
+      "ms": 907
+    },
+    {
+      "step": "POST /actions/accept is accepted",
+      "ms": 1350
+    },
+    {
+      "step": "Clockify has the result: a moved event moves its entry",
+      "ms": 183
+    },
+    {
+      "step": "The page shows the plan: a deleted event deletes its entry",
+      "ms": 917
+    },
+    {
+      "step": "POST /actions/accept is accepted",
+      "ms": 1283
+    },
+    {
+      "step": "Clockify has the result: a deleted event deletes its entry",
+      "ms": 180
+    },
+    {
+      "step": "Clockify uninstalls the add-on",
+      "ms": 2007
+    },
+    {
+      "step": "The add-on's database holds no row of the workspace",
+      "ms": 2
+    },
+    {
+      "step": "The records of the run are gone from Clockify",
+      "ms": 775
+    }
+  ],
+  "refusedDeliveries": 0
+}

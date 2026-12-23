@@ -1,0 +1,63 @@
+{
+  "example": "budget-alerts",
+  "startedAt": "2026-12-23T16:25:15.727Z",
+  "finishedAt": "2026-12-23T16:25:34.074Z",
+  "environment": "developer.clockify.me",
+  "workspaceSha256": "5c6c23d8e43014286aa8df936a528671be1a5be92e5315a51a752bf432f7a4a1",
+  "steps": [
+    {
+      "step": "Clockify installs the add-on",
+      "ms": 2261
+    },
+    {
+      "step": "Clockify signs a token for the person who opens the page",
+      "ms": 183,
+      "tries": 1
+    },
+    {
+      "step": "The project gets an estimate of ten hours",
+      "ms": 235
+    },
+    {
+      "step": "POST /actions/configure is accepted",
+      "ms": 67
+    },
+    {
+      "step": "The page shows the budget with no use yet",
+      "ms": 3475
+    },
+    {
+      "step": "NEW_TIME_ENTRY arrives and the add-on takes it",
+      "ms": 1258
+    },
+    {
+      "step": "The alert arrives at the receiver",
+      "ms": 1
+    },
+    {
+      "step": "The page shows the alert as delivered",
+      "ms": 96
+    },
+    {
+      "step": "POST /actions/acknowledge is accepted",
+      "ms": 91
+    },
+    {
+      "step": "TIME_ENTRY_DELETED arrives and the add-on takes it",
+      "ms": 1181
+    },
+    {
+      "step": "Clockify uninstalls the add-on",
+      "ms": 2262
+    },
+    {
+      "step": "The add-on's database holds no row of the workspace",
+      "ms": 4
+    },
+    {
+      "step": "The records of the run are gone from Clockify",
+      "ms": 772
+    }
+  ],
+  "refusedDeliveries": 0
+}

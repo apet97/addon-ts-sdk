@@ -1,0 +1,54 @@
+{
+  "example": "weekly-report",
+  "startedAt": "2026-12-23T16:29:44.192Z",
+  "finishedAt": "2026-12-23T16:34:52.563Z",
+  "environment": "developer.clockify.me",
+  "workspaceSha256": "5c6c23d8e43014286aa8df936a528671be1a5be92e5315a51a752bf432f7a4a1",
+  "steps": [
+    {
+      "step": "Clockify installs the add-on",
+      "ms": 1757
+    },
+    {
+      "step": "Clockify signs a token for the person who opens the page",
+      "ms": 599,
+      "tries": 2,
+      "refusedWith": [
+        4017
+      ]
+    },
+    {
+      "step": "POST /actions/save is accepted",
+      "ms": 1689
+    },
+    {
+      "step": "A change in Clockify: NEW_TIME_ENTRY",
+      "ms": 241
+    },
+    {
+      "step": "The report of the last full week arrives at the receiver",
+      "ms": 293738
+    },
+    {
+      "step": "The page shows the report as delivered",
+      "ms": 170
+    },
+    {
+      "step": "A change in Clockify: TIME_ENTRY_DELETED",
+      "ms": 735
+    },
+    {
+      "step": "Clockify uninstalls the add-on",
+      "ms": 2006
+    },
+    {
+      "step": "The add-on's database holds no row of the workspace",
+      "ms": 1
+    },
+    {
+      "step": "The records of the run are gone from Clockify",
+      "ms": 783
+    }
+  ],
+  "refusedDeliveries": 0
+}
