@@ -21,6 +21,7 @@ request workflow made it from [`workflow/request.md`](workflow/request.md); its 
 - Clockify can answer "not found" for an entry that was just created. The add-on asks again for up to 4 seconds, and once
   more when Clockify sends the webhook again. An entry that is not there by then counts as deleted. So does an edited
   entry that Clockify does not find for 4 seconds. The entry comes back when it is next saved.
+- It does not tell two people with the same name apart: both rows show only the name and the length.
 - The page lists at most 1000 entries, the shortest ones, and says how many there are.
 
 ## Tests
