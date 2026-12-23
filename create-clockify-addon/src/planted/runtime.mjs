@@ -3,14 +3,14 @@
 // this file imports nothing of Node. In a Worker the bug works, and nothing is recorded.
 import planted from "./bug.mjs";
 import { cloneOf } from "./clone.mjs";
-import { steady } from "./steady.mjs";
+import { steady, steadyPath } from "./steady.mjs";
 
 const record = globalThis.process?.env?.CLOCKIFY_PLANTED_RECORD;
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 
 const sites = {};
-/** What the add-on answered, sent to Clockify and stored, by what it did. */
+/** What the add-on answered, sent to Clockify or to an outside service, and stored, by what it did. */
 const seen = new Map();
 let called = false;
 let applied = false;
@@ -80,9 +80,8 @@ const asText = (body) =>
 
 function saw(what, body, now) {
   if (!record) return;
-  const key = steady(what, now);
-  let bodies = seen.get(key);
-  if (!bodies) seen.set(key, (bodies = new Set()));
+  let bodies = seen.get(what);
+  if (!bodies) seen.set(what, (bodies = new Set()));
   bodies.add(steady(asText(body), now));
 }
 
@@ -106,7 +105,7 @@ function watchedFetch(now, send = globalThis.fetch) {
     const { pathname } = new URL(request.url);
     if (request.method !== "GET")
       saw(
-        `${request.method} ${pathname}`,
+        `${request.method} ${steadyPath(pathname, now())}`,
         await cloneOf(request).text(),
         now(),
       );
@@ -120,6 +119,28 @@ function watchedFetch(now, send = globalThis.fetch) {
   };
 }
 
+/** The header with which the kit names the service to the receiver of a test. */
+const serviceHeader = "x-addon-outside-service";
+/** The fetch that notes the messages to outside services. The kit takes the global one when an add-on starts. */
+let outsideFetch;
+function watchOutside(now) {
+  if (!record || globalThis.fetch === outsideFetch) return;
+  const send = globalThis.fetch;
+  outsideFetch = globalThis.fetch = async (input, init) => {
+    const headers = new Headers(init?.headers ?? input.headers);
+    const service = headers.get(serviceHeader);
+    if (!service) return send(input, init);
+    const request = new Request(input, init);
+    if (request.method !== "GET")
+      saw(
+        `${request.method} ${steadyPath(new URL(request.url).pathname, now())} of outside.${service}`,
+        await cloneOf(request).text(),
+        now(),
+      );
+    return send(request);
+  };
+}
+
 function watchedDatabase(now, db, tables) {
   const watch = (statements) => {
     for (const { sql, params } of statements)
@@ -127,10 +148,11 @@ function watchedDatabase(now, db, tables) {
         /^\s*(?:INSERT|UPDATE|DELETE|REPLACE|WITH)\b/i.test(sql) &&
         tables.some((table) => sql.includes(table))
       )
-        saw(sql.replace(/\s+/g, " ").trim(), params, now());
+        saw(steady(sql.replace(/\s+/g, " ").trim(), now()), params, now());
   };
   return {
     dialect: db.dialect,
+    ...(db.queries && { queries: () => db.queries() }),
     run: (statement) => (watch([statement]), db.run(statement)),
     atomic: (statements) => (watch(statements), db.atomic(statements)),
     ...(db.withMigrationLock && {
@@ -186,7 +208,7 @@ export const watchedAddon = (defineAddon, redefineAddon) => (input) => {
 
 /** The add-on with what it does noted. */
 function watched(addon) {
-  const { migrations, projections = [] } = addon.definition;
+  const { migrations, projections = [], outside } = addon.definition;
   const tables = [
     storageTable,
     ...tablesOf(migrations),
@@ -195,6 +217,7 @@ function watched(addon) {
   const environments = new WeakMap();
   const environment = (env = {}) => {
     const now = env.now ?? Date.now;
+    if (outside) watchOutside(now);
     let own = environments.get(env);
     if (!own)
       environments.set(
@@ -218,7 +241,7 @@ function watched(addon) {
         remember(header(request, name));
       const response = await handle(request);
       saw(
-        `${request.method} ${request.path} answered ${response.status ?? 200}`,
+        `${request.method} ${steadyPath(request.path, now())} answered ${response.status ?? 200}`,
         response.body,
         now(),
       );
