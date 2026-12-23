@@ -4,9 +4,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { emulateAddon } from "@apet97/clockify115-testkit/addon";
 import { outsideReceiver } from "@apet97/clockify-addon-sdk/testing";
-import { host, postgresSchema, readExample, storeOf } from "./host.mjs";
+import {
+  host,
+  postgresSchema,
+  readExample,
+  storeOf,
+  WITHHELD,
+} from "./host.mjs";
 
-export async function twinStage(example, { onRequest }) {
+export async function twinStage(example, { onRequest, ownEntriesOnly }) {
   const project = await readExample(example);
   const { spec, manifest } = project;
   const secret = Buffer.from(
@@ -22,7 +28,6 @@ export async function twinStage(example, { onRequest }) {
         )
       : undefined;
   const place = schema?.url ?? join(scratch, "addon.sqlite");
-  const store = storeOf(spec.store, place);
   const outside =
     spec.outside && (await outsideReceiver(spec.outside, spec.variables));
   let addon;
@@ -37,12 +42,13 @@ export async function twinStage(example, { onRequest }) {
     async handler(request) {
       const response = await addon.handle(request);
       const event = request.headers.get("clockify-webhook-event-type");
-      onRequest({
-        path: new URL(request.url).pathname,
-        ...(event && { event }),
-        status: response.status,
-        verified: response.ok,
-      });
+      if (response.status !== WITHHELD)
+        onRequest({
+          path: new URL(request.url).pathname,
+          ...(event && { event }),
+          status: response.status,
+          verified: response.ok,
+        });
       return response;
     },
   });
@@ -58,7 +64,9 @@ export async function twinStage(example, { onRequest }) {
     publicKey: clock.publicKeyPem,
     fetch: clock.fetch,
     schedule: "manual",
+    ownEntriesOnly,
   });
+  const store = storeOf(spec.store, addon.d1 ?? place);
   const lifecycle = async (type) => {
     const response = await clock.sendLifecycle(type);
     if (!response.ok)
@@ -69,6 +77,7 @@ export async function twinStage(example, { onRequest }) {
     url: manifest.baseUrl,
     api: clock.url,
     environment: "twin",
+    patience: 40_000,
     workspaceId: clock.workspaceId,
     outside,
     fetch: clock.fetch,
@@ -77,6 +86,7 @@ export async function twinStage(example, { onRequest }) {
     uninstall: () => lifecycle("DELETED"),
     installation: () => store.installation(clock.workspaceId, secret),
     rows: store.rows,
+    jobs: store.jobs,
     check: addon.check,
     async close() {
       await addon.close();

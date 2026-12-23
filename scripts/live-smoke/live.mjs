@@ -1,11 +1,16 @@
 // The stage of a live run: the add-on behind the named tunnel, and a person who installs and uninstalls it by hand.
-import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { outsideReceiver } from "@apet97/clockify-addon-sdk/testing";
 import { startAddonTunnel } from "create-clockify-addon";
-import { postgresSchema, readExample, storeOf } from "./host.mjs";
+import {
+  host,
+  postgresSchema,
+  readExample,
+  storeOf,
+  WITHHELD,
+} from "./host.mjs";
 import { until } from "./until.mjs";
 
 const MINUTE = 60_000;
@@ -13,7 +18,7 @@ export const developerApi = "https://developer.clockify.me/api/v1";
 
 export async function liveStage(
   example,
-  { hostname, workspaceId, key, onRequest },
+  { hostname, workspaceId, key, onRequest, ownEntriesOnly },
 ) {
   const project = await readExample(example);
   const { directory, spec } = project;
@@ -32,11 +37,6 @@ export async function liveStage(
         )
       : undefined;
   const file = join(data, "addon.sqlite");
-  const store = storeOf(spec.store, schema?.url ?? file);
-  // A run that failed leaves the add-on installed.
-  const leftover =
-    (schema || existsSync(file)) &&
-    (await store.rows()).some(([table]) => table === "clockify_installations");
   const outside =
     spec.outside && (await outsideReceiver(spec.outside, spec.variables));
   const events = [];
@@ -50,6 +50,9 @@ export async function liveStage(
         throw new Error(`The add-on answered ${request.status} to ${path}.`);
       return request;
     }, 15 * MINUTE);
+  // `npm start` cannot run a Worker, and it gives an add-on every event.
+  let hosted;
+  const inThisProcess = spec.runtime === "worker" || ownEntriesOnly;
   const tunnel = await startAddonTunnel({
     directory,
     hostname,
@@ -58,7 +61,17 @@ export async function liveStage(
       ...outside?.variables,
       ...(schema && { DATABASE_URL: schema.url }),
     },
+    ...(inThisProcess && {
+      serveAddon: async (own) =>
+        (hosted = await host(project, {
+          env: own,
+          fetch,
+          folder: join(data, "d1"),
+          ownEntriesOnly,
+        })),
+    }),
     onRequest(request) {
+      if (request.status === WITHHELD) return;
       events.push(request);
       onRequest(request);
     },
@@ -66,6 +79,11 @@ export async function liveStage(
     await outside?.close();
     throw error;
   });
+  const store = storeOf(spec.store, hosted?.d1 ?? schema?.url ?? file);
+  // A run that failed leaves the add-on installed.
+  const leftover = (await store.rows()).some(
+    ([table]) => table === "clockify_installations",
+  );
   let removed = false;
   return {
     project,
@@ -80,7 +98,7 @@ export async function liveStage(
     async install() {
       if (leftover) {
         console.log(
-          `\nAn earlier run left ${spec.name} installed. Uninstall it: Settings > Integrations & add-ons, in the menu of its row.\nIf it is not in that list, stop this script and delete ${schema ? "the schema live_smoke of the database" : file}.\n`,
+          `\nAn earlier run left ${spec.name} installed. Uninstall it: Settings > Integrations & add-ons, in the menu of its row.\nIf it is not in that list, stop this script and delete ${schema ? "the schema live_smoke of the database" : hosted?.d1 ? join(data, "d1") : file}.\n`,
         );
         await lifecycle("/lifecycle/deleted");
         events.length = 0;
@@ -103,8 +121,9 @@ export async function liveStage(
         (await readFile(join(data, "addon-key"), "utf8")).trim(),
       ),
     rows: store.rows,
-    /** The timer of the add-on looks at its schedules every five minutes. Nobody hurries it. */
-    check: async () => undefined,
+    jobs: store.jobs,
+    /** The timer of an add-on on Node looks at its schedules every five minutes. A Worker has no timer here. */
+    check: async (at) => hosted?.d1 && hosted.check(at),
     async close() {
       await tunnel.close();
       await outside?.close();
