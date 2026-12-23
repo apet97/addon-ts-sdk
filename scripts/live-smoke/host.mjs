@@ -259,9 +259,12 @@ export async function host(example, { ownEntriesOnly, ...options }) {
   return {
     ...served,
     async handle(request) {
-      if (request.headers.has("clockify-webhook-event-type")) {
-        const { description } = await request.clone().json();
-        if (description !== RUN_NAME)
+      if (new URL(request.url).pathname.startsWith("/webhooks/")) {
+        const entry = await request
+          .clone()
+          .json()
+          .catch(() => undefined);
+        if (entry?.description !== RUN_NAME)
           return new Response(null, { status: WITHHELD });
       }
       return served.handle(request);

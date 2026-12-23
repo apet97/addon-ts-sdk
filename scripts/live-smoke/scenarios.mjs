@@ -1,6 +1,7 @@
 // What each example does with real records. A run touches only the records that it makes itself, for the person of the
 // key. `docs/maintainers/quality-gates.md` says how, and what a scenario leaves out for that reason.
 import { createHmac } from "node:crypto";
+import { approvalPeriod } from "@apet97/clockify115-sdk/dates";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -19,6 +20,41 @@ const tenOClock = (midnight, timeZone) => {
   const wall = new Date(at).toLocaleString("sv-SE", { timeZone });
   return at - (Date.parse(`${wall.replace(" ", "T")}Z`) - at);
 };
+/** The week of approvals that holds an instant near noon in UTC. */
+const weekOf = (person, at) =>
+  approvalPeriod(day(at), person.settings, "WEEKLY");
+const overlaps = ({ dateRange }, week) =>
+  Date.parse(dateRange.start) < Date.parse(week.end) &&
+  Date.parse(dateRange.end) > Date.parse(week.start);
+/** The person's approval requests that Clockify lists. It lists no rejected request and no withdrawn submission. */
+async function requestsOf(
+  person,
+  list,
+  states = ["PENDING", "APPROVED", "WITHDRAWN_APPROVAL"],
+) {
+  const found = [];
+  for (const state of states)
+    found.push(
+      ...(await list(
+        `approval-requests?status=${state}&types=TIMESHEET,EXPENSE,TIMESHEET_AND_EXPENSE`,
+      )),
+    );
+  return found
+    .map(({ approvalRequest }) => approvalRequest)
+    .filter(({ owner }) => owner.userId === person.id);
+}
+/** The person's entries in a week, with a day more on both sides, and the requests for it. */
+async function inWeek(person, list, at, requests) {
+  const week = weekOf(person, at);
+  const from = new Date(Date.parse(week.start) - DAY).toISOString();
+  const to = new Date(Date.parse(week.end) + DAY).toISOString();
+  return [
+    ...(await list(`user/${person.id}/time-entries?start=${from}&end=${to}`)),
+    ...(requests ?? (await requestsOf(person, list))).filter((request) =>
+      overlaps(request, week),
+    ),
+  ];
+}
 const hidden = (html, field) =>
   new RegExp(`name="${field}"[^>]*value="([^"]+)"`).exec(html)?.[1];
 const check = (holds, what) => {
@@ -565,16 +601,29 @@ export const scenarios = {
   "client-approval": {
     page: "/components/reviews",
     client: true,
-    start: () => lastMonday() - 5 * DAY + 9 * HOUR,
+    // A submission takes in the whole week, so the week must have nothing else of the person.
+    async start({ person, list }) {
+      const requests = await requestsOf(person, list);
+      for (let weeks = 0; weeks < 52; weeks++) {
+        const at = oldMonday() - (weeks * 7 - 2) * DAY + 12 * HOUR;
+        if (!(await inWeek(person, list, at, requests)).length) return at;
+      }
+      throw new Error("The person has time in each week of the last year.");
+    },
     async run({
+      person,
       entry,
       client,
       clockify,
+      list,
+      deleteLater,
       press,
       shows,
       visit,
-      twinOnly,
+      skip,
       step,
+      event,
+      eventually,
     }) {
       await press("/actions/save", {
         [`client-${client.id}`]: "zz-live-smoke",
@@ -584,62 +633,80 @@ export const scenarios = {
         (_, html) => html.includes('value="zz-live-smoke"'),
         "/settings",
       );
-      await entry.create(5400);
+      const { id, timeInterval } = await entry.create(5400);
       await shows("no timesheet that waits for the client", (text) =>
         text.includes("No submitted timesheet waits for a client."),
       );
-      await twinOnly(
-        "The client approves a submitted timesheet by its link",
-        "Clockify sends an email to the approvers when somebody submits a timesheet.",
-        async () => {
-          const request = await step("The person submits the week", () =>
-            clockify("POST", "approval-requests", {
-              period: "WEEKLY",
-              periodStart: new Date(lastMonday() - 7 * DAY).toISOString(),
-            }),
-          );
-          const { html } = await shows("the link", (_, page) =>
-            page.includes("#link="),
-          );
-          const [, address, credential] =
-            /value="(https:[^"]+)#link=([^"]+)"/.exec(html);
-          const link = {
-            "x-addon-link": decodeURIComponent(credential),
-            "content-type": "application/json",
-            origin: new URL(address).origin,
-          };
-          await step("The link opens and takes the approval", async () => {
-            const page = await visit(address, { headers: link });
-            const text = await page.text();
-            check(page.ok && text.includes("Total: 1:30"), text.slice(0, 200));
-            const answer = await visit(address, {
-              method: "POST",
-              headers: link,
-              body: JSON.stringify({ decision: "Approve", note: "" }),
-            });
-            check(answer.ok, `HTTP ${answer.status}`);
-          });
-          await step("Clockify has the approved timesheet", async () => {
-            const approved = await clockify(
-              "GET",
-              "approval-requests?status=APPROVED",
-            );
-            check(
-              approved.some((one) => one.approvalRequest.id === request.id),
-              "It is not approved.",
-            );
-          });
-          // An approved entry cannot be deleted.
-          await clockify("PATCH", `approval-requests/${request.id}`, {
-            state: "WITHDRAWN_APPROVAL",
-          });
-        },
+
+      const at = Date.parse(timeInterval.start);
+      const others = (await inWeek(person, list, at)).filter(
+        (one) => one.id !== id,
       );
+      check(
+        !others.length,
+        `The week has ${others.length} other records. Nothing was submitted.`,
+      );
+      // Clockify can send an email about a submission and about a decision to whoever has not switched it off.
+      const everybody = await list("users");
+      const reachable = everybody.filter(({ settings }) =>
+        ["approval", "alerts", "reminders"].some(
+          (notice) => settings?.[notice] !== false,
+        ),
+      );
+      if (reachable.length)
+        return skip(
+          "The client approves a submitted timesheet by its link",
+          `Email notices are on for ${reachable.length} of ${everybody.length} people, so Clockify could send one.`,
+        );
+
+      const open = async (...states) =>
+        (await requestsOf(person, list, states)).find((request) =>
+          overlaps(request, weekOf(person, at)),
+        );
+      const withdraw = deleteLater("approval-requests", () =>
+        open("PENDING", "APPROVED"),
+      );
+      await event("NEW_APPROVAL_REQUEST", () =>
+        clockify("POST", "approval-requests", {
+          period: "WEEKLY",
+          periodStart: weekOf(person, at).periodStart,
+          type: "TIMESHEET",
+        }),
+      );
+      const { html } = await shows("the link", (_, page) =>
+        page.includes("#link="),
+      );
+      const [, address, credential] = /value="(https:[^"]+)#link=([^"]+)"/.exec(
+        html,
+      );
+      const link = {
+        "x-addon-link": decodeURIComponent(credential),
+        "content-type": "application/json",
+        origin: new URL(address).origin,
+      };
+      await step("The link opens and takes the approval", async () => {
+        const page = await visit(address, { headers: link });
+        const text = await page.text();
+        check(
+          page.ok && text.includes("Total: 1:30"),
+          `HTTP ${page.status}, or another total.`,
+        );
+        const answer = await visit(address, {
+          method: "POST",
+          headers: link,
+          body: JSON.stringify({ decision: "Approve", note: "" }),
+        });
+        check(answer.ok, `HTTP ${answer.status}`);
+      });
+      await eventually("Clockify has the approved timesheet", () =>
+        open("APPROVED"),
+      );
+      await step("The approval is withdrawn", withdraw);
     },
   },
   "approval-nudges": {
     page: "/components/reminders",
-    async run({ person, everybody, outside, press, step, check: jobs }) {
+    async run({ person, list, outside, press, step, check: jobs }) {
       outside.answer = ({ path }) =>
         Response.json({
           ok: true,
@@ -647,7 +714,7 @@ export const scenarios = {
         });
       await press("/actions/connect", { token: "xoxb-zz-live-smoke" });
       // Nobody else may be named even to the stand-in.
-      for (const { id } of await everybody())
+      for (const { id } of await list("users"))
         if (id !== person.id)
           await press("/actions/switch", { person: id, reminders: "off" });
       const messages = () =>

@@ -79,32 +79,33 @@ For daily SDK work, run `npm run verify:fast` from the root: type-check, generat
 9. **`npm run verify:docs`**: active Markdown links and anchors, required builder navigation, the `@AGENTS.md` pointer in `CLAUDE.md`, stale claims and stale agent documents. Captured upstream snapshots, generated evidence, historical plans, archives and ignored local notes are outside the set.
 10. **`npm run build`**: ESM and CJS output with declarations. It also writes `src/clockify/generated/**` and `helper-operations.json` again. So `verify:generated` must come first: after a build it compares new files with new files and misses a stale committed file.
 11. **`npm run harness:test`**: the type check and the tests of the [development harness](#manual-checks), offline against the emulator. It imports the built SDK.
-12. **`npm run test:coverage`**: the Vitest projects `node` and `workerd` with V8 coverage of SDK source, without generated files, declarations and `src/testing/`. Floors: 97% statements, 92% branches, 98% functions, 98% lines. `npm run test:minimum` builds and runs the `node` project. `npm run test:replay` is the focused Clockify replay: component auth token, installed lifecycle, stored-token webhook verification and negative token and workspace cases.
-13. **`npm run lint`**: ESLint on the SDK, repository scripts, creator and Workers source. `repo/no-after-use-effect` rejects the unsupported `afterUseEffect` API. TypeScript files also fail on `@typescript-eslint/switch-exhaustiveness-check` and `@typescript-eslint/no-unnecessary-condition` (`addon-sdk/tsconfig.eslint.json`).
-14. **`npm run format:check`**: `addon-sdk/`, `scripts/`, `create-clockify-addon/` and `workers-compat/`. Vendored Marketplace docs, manifest schemas, generated models, build output, coverage and tarballs are ignored.
-15. **`npm run verify:public-api`**: the built ESM declarations of all 20 [JavaScript entry points](../../addon-sdk/docs/api-reference.md#entry-points) match `addon-sdk/public-api.snapshot.md`. The snapshot follows relative re-exports and imported base interfaces, with inherited runtime options. For an intended API change, run `npm run build`, then `npm run verify:public-api -w @apet97/clockify-addon-sdk -- --update`, and commit the snapshot diff.
-16. **`npm run verify:dist`**: imports the built ESM and CJS and boots the README quick start. A green `build` does not prove that the package imports.
-17. **`npm run audit:prod`**: `npm audit --omit=dev --json`.
-18. **`npm run audit:all`**: `npm audit --json`. Both audits must report 0 vulnerabilities.
-19. **`npm run test:creator:1`**: the first shard of the Vitest projects `creator` and `built`. `creator` holds each test file that uses `create-clockify-addon`, and `addon-sdk/vitest.config.mts` finds them by content. `built` (`addon-sdk/tests/*.built.test.ts`) runs generated projects against the built SDK, so `npm run build` comes first. These tests type-check whole projects and take most of the suite's time. `addon-sdk/tests/by-time.mts` divides the files between the shards by the time that they take. A new test file needs no entry there.
-20. **`npm run test:creator:2`**: the second shard.
-21. **`npm run test:creator:3`**: the third shard.
-22. **`npm run pack:dry-run`**: lists the contents of both packages, without the `prepack` scripts, because `ci:verify` runs those steps itself. The [release record](release-readiness.md#expected-package-shape) has the expected contents.
-23. **`npm run verify:package-lint`**: packs both artifacts with `--ignore-scripts`, then runs `publint --strict` and Are The Types Wrong on each tarball: the Node16 profile for the dual-format SDK, `esm-only` for the creator. Node10 findings do not block, because Node 22 is the oldest version that the packages run on.
-24. **`npm run verify:package-consumer`**: installs the packed SDK into temporary ESM and CJS consumers, runtime and TypeScript. It imports every JavaScript entry point, checks `generated.v1_5`, signs and verifies JWTs through `jose@6` dynamic imports and boots a `/manifest` server. Standalone consumers check the stores, jobs and component UI with `skipLibCheck: false` and no optional peers. When the client is available, a separate consumer links it, compiles both formats and exercises the bridge, the definition and the Node and Worker runtimes.
-25. **`npm run verify:scaffolds`**: see [Scaffold gate](#scaffold-gate).
-26. **`npm run verify:quick-start`**: see [Quick-start gate](#quick-start-gate).
-27. **`npm run verify:examples:1`**: the first tenth of the examples and of the shapes in `create-clockify-addon/shapes`. Each example runs its `npm run verify`: it type-checks, checks that spec, handlers and generated files agree (`spec:check`; `examples/e2e` has no spec), lints, checks formatting and runs its tests. Each example with a spec, and a new project from each shape, then runs `npm run planted` with every planted bug. A planted bug that no test notices is a warning in a project and fails here. `npm run verify:examples` runs all nine parts. `scripts/verify-examples.mjs` finds the projects and divides them by the time that they take, so a new example or shape needs no entry. An example that takes longer than 400 s is three items: its checks, and each half of its planted bugs with `npm run planted -- --part 1/2`. The script checks two items at once, the planted bugs of each on three cores, and each line of its output begins with the name of the project.
-28. **`npm run verify:examples:2`**: the second part.
-29. **`npm run verify:examples:3`**: the third part.
-30. **`npm run verify:examples:4`**: the fourth part.
-31. **`npm run verify:examples:5`**: the fifth part.
-32. **`npm run verify:examples:6`**: the sixth part.
-33. **`npm run verify:examples:7`**: the seventh part.
-34. **`npm run verify:examples:8`**: the eighth part.
-35. **`npm run verify:examples:9`**: the ninth part.
-36. **`npm run verify:examples:10`**: the tenth part.
-37. **`npm run verify:formal`**: the bounded models. See [Independent checks](#independent-checks).
+12. **`npm run live-smoke:test`**: each scenario of the [live smoke run](#live-smoke-run) against the twin, with PostgreSQL. It takes about 40 seconds, of which `migration-kit` waits 30 for its final check.
+13. **`npm run test:coverage`**: the Vitest projects `node` and `workerd` with V8 coverage of SDK source, without generated files, declarations and `src/testing/`. Floors: 97% statements, 92% branches, 98% functions, 98% lines. `npm run test:minimum` builds and runs the `node` project. `npm run test:replay` is the focused Clockify replay: component auth token, installed lifecycle, stored-token webhook verification and negative token and workspace cases.
+14. **`npm run lint`**: ESLint on the SDK, repository scripts, creator and Workers source. `repo/no-after-use-effect` rejects the unsupported `afterUseEffect` API. TypeScript files also fail on `@typescript-eslint/switch-exhaustiveness-check` and `@typescript-eslint/no-unnecessary-condition` (`addon-sdk/tsconfig.eslint.json`).
+15. **`npm run format:check`**: `addon-sdk/`, `scripts/`, `create-clockify-addon/` and `workers-compat/`. Vendored Marketplace docs, manifest schemas, generated models, build output, coverage and tarballs are ignored.
+16. **`npm run verify:public-api`**: the built ESM declarations of all 20 [JavaScript entry points](../../addon-sdk/docs/api-reference.md#entry-points) match `addon-sdk/public-api.snapshot.md`. The snapshot follows relative re-exports and imported base interfaces, with inherited runtime options. For an intended API change, run `npm run build`, then `npm run verify:public-api -w @apet97/clockify-addon-sdk -- --update`, and commit the snapshot diff.
+17. **`npm run verify:dist`**: imports the built ESM and CJS and boots the README quick start. A green `build` does not prove that the package imports.
+18. **`npm run audit:prod`**: `npm audit --omit=dev --json`.
+19. **`npm run audit:all`**: `npm audit --json`. Both audits must report 0 vulnerabilities.
+20. **`npm run test:creator:1`**: the first shard of the Vitest projects `creator` and `built`. `creator` holds each test file that uses `create-clockify-addon`, and `addon-sdk/vitest.config.mts` finds them by content. `built` (`addon-sdk/tests/*.built.test.ts`) runs generated projects against the built SDK, so `npm run build` comes first. These tests type-check whole projects and take most of the suite's time. `addon-sdk/tests/by-time.mts` divides the files between the shards by the time that they take. A new test file needs no entry there.
+21. **`npm run test:creator:2`**: the second shard.
+22. **`npm run test:creator:3`**: the third shard.
+23. **`npm run pack:dry-run`**: lists the contents of both packages, without the `prepack` scripts, because `ci:verify` runs those steps itself. The [release record](release-readiness.md#expected-package-shape) has the expected contents.
+24. **`npm run verify:package-lint`**: packs both artifacts with `--ignore-scripts`, then runs `publint --strict` and Are The Types Wrong on each tarball: the Node16 profile for the dual-format SDK, `esm-only` for the creator. Node10 findings do not block, because Node 22 is the oldest version that the packages run on.
+25. **`npm run verify:package-consumer`**: installs the packed SDK into temporary ESM and CJS consumers, runtime and TypeScript. It imports every JavaScript entry point, checks `generated.v1_5`, signs and verifies JWTs through `jose@6` dynamic imports and boots a `/manifest` server. Standalone consumers check the stores, jobs and component UI with `skipLibCheck: false` and no optional peers. When the client is available, a separate consumer links it, compiles both formats and exercises the bridge, the definition and the Node and Worker runtimes.
+26. **`npm run verify:scaffolds`**: see [Scaffold gate](#scaffold-gate).
+27. **`npm run verify:quick-start`**: see [Quick-start gate](#quick-start-gate).
+28. **`npm run verify:examples:1`**: the first tenth of the examples and of the shapes in `create-clockify-addon/shapes`. Each example runs its `npm run verify`: it type-checks, checks that spec, handlers and generated files agree (`spec:check`; `examples/e2e` has no spec), lints, checks formatting and runs its tests. Each example with a spec, and a new project from each shape, then runs `npm run planted` with every planted bug. A planted bug that no test notices is a warning in a project and fails here. `npm run verify:examples` runs all nine parts. `scripts/verify-examples.mjs` finds the projects and divides them by the time that they take, so a new example or shape needs no entry. An example that takes longer than 400 s is three items: its checks, and each half of its planted bugs with `npm run planted -- --part 1/2`. The script checks two items at once, the planted bugs of each on three cores, and each line of its output begins with the name of the project.
+29. **`npm run verify:examples:2`**: the second part.
+30. **`npm run verify:examples:3`**: the third part.
+31. **`npm run verify:examples:4`**: the fourth part.
+32. **`npm run verify:examples:5`**: the fifth part.
+33. **`npm run verify:examples:6`**: the sixth part.
+34. **`npm run verify:examples:7`**: the seventh part.
+35. **`npm run verify:examples:8`**: the eighth part.
+36. **`npm run verify:examples:9`**: the ninth part.
+37. **`npm run verify:examples:10`**: the tenth part.
+38. **`npm run verify:formal`**: the bounded models. See [Independent checks](#independent-checks).
 
 ### Scaffold gate
 
@@ -180,17 +181,27 @@ The source-build toolchain is TypeScript 6, Vitest 4 and Vite 8. The `prepack` c
 
 ## Live smoke run
 
-`node scripts/live-smoke.mjs <example> --hostname <public hostname>` runs `short-entries`, `time-ledger` or `approval-payroll` in a developer workspace of the real Clockify. It shows what no offline test can show: Clockify installs the add-on, its signed events and tokens are accepted, and nothing stays behind after the removal.
+`node scripts/live-smoke.mjs <example> --hostname <public hostname>` runs an example in a developer workspace of the real Clockify. It shows what no offline test can show: Clockify installs the add-on, its signed events and tokens are accepted, and nothing stays behind after the removal. Each scenario in `scripts/live-smoke/scenarios.mjs` also proves the main thing that its example does.
 
-Run it for all three before a release, and for one of them after a change to lifecycle, webhook or token code.
+Run all of them before a release, and one of them after a change to lifecycle, webhook or token code. Try a changed scenario with `--twin` first: it runs against the testkit's twin and needs no workspace, key or tunnel.
 
-1. Build the kit. The run needs the named Cloudflare Tunnel of [`--tunnel`](../guides/local-host.md).
+1. Build the kit. The run needs the named Cloudflare Tunnel of [`--tunnel`](../guides/local-host.md). `required-fields-audit-pg` also needs PostgreSQL, at `DATABASE_URL` or `postgres://localhost:5432/addon_test`.
 2. Set `CLOCKIFY_DEV_WORKSPACE_ID` and `CLOCKIFY_DEV_API_KEY`, the key of an admin, in the environment of the command only.
-3. Install the add-on by link when the script asks for it, and uninstall it when the script asks for that. The script does the rest: it writes one time entry, opens the page as a signed-in person, sends the page's actions and deletes its records.
+3. Install the add-on by link when the script asks for it, and uninstall it when the script asks for that. The script does the rest: it writes its records, opens the page as a signed-in person, sends the page's actions and deletes its records.
 
-After a failure the add-on stays installed. The next run asks you to uninstall it and starts again with the installation. `--receipt <file>` writes the steps of a complete run and their times.
+A run touches only records that it makes, named `zz-live-smoke`, for the person of the key. It sends no message to a person. Slack, Harvest, a calendar and a webhook receiver are a stand-in on this machine. Some examples need more care:
 
-The receipts of the last complete runs: [short-entries](live-smoke/short-entries.json), [time-ledger](live-smoke/time-ledger.json), [approval-payroll](live-smoke/approval-payroll.json). Write a new one with `--receipt docs/maintainers/live-smoke/<example>.json`.
+| Example           | What the run does about it                                                                                                                                                                                                                                                                                                                                                                                                      |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `long-entry-flag` | It tags the long entries of everybody, and no setting stops that. The script runs it in its own process and keeps every event about another entry away from it.                                                                                                                                                                                                                                                                 |
+| `approval-nudges` | It is a Worker, which `--tunnel` cannot serve. The script runs it in its own process, switches everybody but the person off, and gives its job the clock of a Monday to come.                                                                                                                                                                                                                                                   |
+| `client-approval` | It submits a timesheet, and Clockify can send an email about that. Directly before it, the run reads the notices of everybody, and leaves the submission, the link and the decision out when somebody has one on. The receipt lists them as skipped then. The run takes a past week without any time or request of the person, and withdraws the approval. The withdrawn request stays in Clockify, because nothing deletes it. |
+| `budget-alerts`   | It uses 15 % of a project's estimate. Look at Clockify's own project alerts first: one at 15 % or less could send an email.                                                                                                                                                                                                                                                                                                     |
+| `weekly-report`   | It waits for the add-on's own timer: 5 minutes as a rule, an hour at worst.                                                                                                                                                                                                                                                                                                                                                     |
+
+A failed run, or one that you stop with Ctrl+C, deletes its records too. The add-on stays installed then. The next run asks you to uninstall it and starts again with the installation. `--receipt <file>` writes the steps of a complete run and their times. The step that gets the person's token also has `tries`, because Clockify can refuse the token of a new installation with 401 for a moment.
+
+The receipts of the last complete runs are in `docs/maintainers/live-smoke/`. Write a new one with `--receipt docs/maintainers/live-smoke/<example>.json`.
 
 ## Development add-on
 
