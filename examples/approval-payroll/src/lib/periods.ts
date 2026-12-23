@@ -15,6 +15,8 @@ const WRITE_ATTEMPTS = 8;
 export interface Line {
   readonly userId: string;
   readonly name: string;
+  /** The name with the email address, for a person whose name another one has too. The export keeps `name`. */
+  readonly label?: string;
   readonly seconds: number;
   readonly digest: string;
 }

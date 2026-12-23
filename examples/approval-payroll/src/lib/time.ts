@@ -1,4 +1,5 @@
 import {
+  distinctNames,
   forEachRecord,
   listAll,
   timeEntriesIn,
@@ -112,13 +113,18 @@ export async function readLines(
     status: "ALL",
     "include-roles": false,
   });
+  const labels = distinctNames(users);
   const unread = new Set(users.map(({ id }) => id));
   try {
     await forEachRecord(users, async (user) => {
       const read = await linesIn(clockify, starts, user);
       unread.delete(user.id);
+      const label = labels.get(user.id);
       for (const [start, line] of read)
-        if (line.digest !== EMPTY) lines.get(start)!.push(line);
+        if (line.digest !== EMPTY)
+          lines
+            .get(start)!
+            .push(label === line.name ? line : { ...line, label });
     });
   } catch (error) {
     return { lines, unread, error };

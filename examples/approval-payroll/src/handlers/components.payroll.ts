@@ -151,7 +151,11 @@ function lines(period: Period) {
       table({
         caption,
         columns: [
-          { label: "Person", value: (line) => line.name, rowHeader: true },
+          {
+            label: "Person",
+            value: (line) => line.label ?? line.name,
+            rowHeader: true,
+          },
           {
             label: "Hours",
             value: (line) => hours(share.get(line.userId) ?? 0),

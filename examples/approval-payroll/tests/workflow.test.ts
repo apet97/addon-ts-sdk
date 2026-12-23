@@ -412,6 +412,30 @@ test("time that changes during a send that brings nothing reopens the week, and 
   }
 });
 
+test("the lines tell two people with the same name apart, and the export keeps the plain name", async () => {
+  await using world = await lab();
+  const users = world.clock.state.users as unknown as {
+    id: string;
+    name: string;
+  }[];
+  for (const user of users)
+    if (user.id === WORKER || user.id === WORKER2) user.name = "Ana Horvat";
+  await world.configure();
+  await world.act(MANAGER, "/actions/prepare", { period: WEEK });
+  await world.idle();
+  const html = await (
+    await world.clock.sendComponent("/components/payroll", { user: MANAGER })
+  ).text();
+  assert.match(html, /Ana Horvat \(wes@example\.com\)<\/th><td>16\.00</);
+  assert.match(html, /Ana Horvat \(wren@example\.com\)<\/th><td>19\.00</);
+  await world.throughConfirm(OTHER_WEEK);
+  await world.idle();
+  assert.deepEqual(
+    world.sink.received[0]?.lines.map(({ name }) => name).toSorted(),
+    ["Ana Horvat", "Ana Horvat", "Mina Manager"],
+  );
+});
+
 /** Confirm a week, and stop the process while the payroll system keeps the batch and gives no answer. */
 async function stopWhileSending(world: Lab) {
   await world.configure();
