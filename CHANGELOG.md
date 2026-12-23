@@ -1384,6 +1384,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - `--check` reads a query that the code builds in steps (`let text = "SELECT …"; text += " WHERE workspace_id = ?"`) with
   all its steps. It read only the first one, so it refused a right query with `E_ROWS_UNSCOPED`.
 - `E_BODY_UNDECLARED` looks only at the body of the request. It also took `const { subject, body } = reminder()` for it.
+- The questions and risks of a proposal count an add-on that keeps the time entries in a projection. `period.lateTime` is
+  asked for a scheduled job that reads only the projection, `records.handEdits` for a write in `changed` or `reconciled`,
+  and a page or view that every person can open is a risk when only admins may see the hours. Before, the proposal said
+  nothing in these cases.
 
 ### Maintainer tools
 

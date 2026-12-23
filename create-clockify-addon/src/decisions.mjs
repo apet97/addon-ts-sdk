@@ -1284,14 +1284,26 @@ const withoutStop = (slot) =>
       }
     : slot;
 
-/** The jobs that call Clockify on a schedule. One that only wakes up another job, as after a restart, calls nothing. */
+/** Whether the add-on keeps the time entries in a table that the kit fills. */
+const hasProjection = (spec) => Object.keys(spec.projections ?? {}).length > 0;
+
+/**
+ * The jobs that work with data of Clockify on a schedule. One that only wakes up another job, as after a restart, calls
+ * nothing. A read of a projection calls nothing either, so with one each job counts.
+ */
 const scheduledJobs = (spec, slots) =>
   slots.filter(
     ({ type, id, uses }) =>
       type === "Job" &&
       spec.jobs[id.slice("jobs.".length)].every &&
-      uses.length,
+      (uses.length || hasProjection(spec)),
   );
+/** The handlers that run without a person because time entries changed, or an hour passed. */
+const unattendedTypes = [
+  "Webhook",
+  "ProjectionChanged",
+  "ProjectionReconciled",
+];
 
 /** The inputs of a view or an action that a test accepts, by slot. */
 const inputs = (slots, accepts) =>
@@ -1405,7 +1417,7 @@ const conditions = {
   unattended: (operations, { spec, slots }) =>
     calls(
       [
-        ...slots.filter(({ type }) => type === "Webhook"),
+        ...slots.filter(({ type }) => unattendedTypes.includes(type)),
         ...scheduledJobs(spec, slots),
       ],
       operations,
@@ -1648,8 +1660,9 @@ function viewerRisks(choice, spec) {
   if (choice === "admins" || choice === "recipients") {
     const found = [];
     // A page without views shows the add-on's own records without an operation in its uses.
+    const keeps = spec.migrations?.length || hasProjection(spec);
     const reading = forEveryone.filter(
-      (page) => page.uses?.length || (spec.migrations?.length && !page.views),
+      (page) => page.uses?.length || (keeps && !page.views),
     );
     if (reading.length)
       found.push(
