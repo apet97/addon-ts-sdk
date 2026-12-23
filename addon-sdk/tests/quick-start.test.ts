@@ -127,7 +127,7 @@ describe("packed quick starts", () => {
     expect(spec?.[0]).toMatchObject({ file: "addon.spec.json" });
     expect(spec?.[1]).toEqual({
       command:
-        "npx -p create-clockify-addon -p @apet97/clockify-addon-sdk -p @apet97/clockify115-sdk create-clockify-addon ./entry-audit --spec ./addon.spec.json",
+        "npx -p create-clockify-addon@2 -p @apet97/clockify-addon-sdk -p @apet97/clockify115-sdk create-clockify-addon ./entry-audit --spec ./addon.spec.json",
     });
     for (const document of ["README.md", "addon-sdk/README.md", "docs/getting-started.md"])
       expect(quickStartFlows({ [document]: read(document) }).size).toBeGreaterThan(0);

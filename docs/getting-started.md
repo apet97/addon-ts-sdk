@@ -8,15 +8,19 @@ You also need npm, a Clockify developer workspace and a public HTTPS URL.
 
 ## Create a project
 
-> Until version 2 is on npm, these commands fetch 1.3.1, which has no `--shape` and no `--spec`. Set up a source
-> checkout as the [README](../README.md#build-your-first-add-on) shows. Then run
-> `npm run local:new -- ../my-addon --shape team-report --request "Show the hours of the team" --key team-time`
-> and skip `npm install` in the project.
+The command creates a working add-on: a page with the hours of a team. Set `--key` to the key of your add-on in the Developer Portal. The examples use `team-time`.
 
-This command creates a working add-on: a page with the hours of a team. Set `--key` to the key of your add-on in the Developer Portal. The examples use `team-time`:
+Version 2 is not on npm yet, so set up a source checkout as the [README](../README.md#build-your-first-add-on) shows, and run this in it:
+
+```bash
+npm run local:new -- ../my-addon --shape team-report --request "Show the hours of the team" --key team-time
+cd ../my-addon
+```
+
+Its `node_modules` links to the checkout, so skip `npm install`. From npm, when it has version 2:
 
 ```bash quick-start=node
-npx -p create-clockify-addon -p @apet97/clockify-addon-sdk -p @apet97/clockify115-sdk create-clockify-addon ./my-addon --shape team-report --request "Show the hours of the team" --key team-time
+npx -p create-clockify-addon@2 -p @apet97/clockify-addon-sdk -p @apet97/clockify115-sdk create-clockify-addon ./my-addon --shape team-report --request "Show the hours of the team" --key team-time
 cd my-addon
 npm install
 ```
@@ -25,7 +29,7 @@ npm install
 
 ### Cloudflare Workers
 
-The shapes run on Node. The runtime and the storage stand in `addon.spec.json`, so a Worker project starts from a spec. Save this as `addon.spec.json`:
+The shapes run on Node. The runtime and the storage stand in `addon.spec.json`, so a Worker project starts from a spec. Save this as `addon.spec.json` next to the checkout, and run `npm run local:new -- ../my-worker --spec ../addon.spec.json` in it:
 
 ```json quick-start=worker:addon.spec.json
 {
@@ -38,8 +42,10 @@ The shapes run on Node. The runtime and the storage stand in `addon.spec.json`, 
 }
 ```
 
+From npm, when it has version 2:
+
 ```bash quick-start=worker
-npx -p create-clockify-addon -p @apet97/clockify-addon-sdk -p @apet97/clockify115-sdk create-clockify-addon ./my-worker --spec ./addon.spec.json
+npx -p create-clockify-addon@2 -p @apet97/clockify-addon-sdk -p @apet97/clockify115-sdk create-clockify-addon ./my-worker --spec ./addon.spec.json
 ```
 
 The manifest schema (`schemaVersion`) and the minimum plan (`minimalSubscriptionPlan`) stand there too. The [spec reference](../create-clockify-addon/skill/references/spec.md) lists every field.

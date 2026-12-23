@@ -24,7 +24,9 @@ if (!isBuilt()) {
   );
   process.exit(1);
 }
-const directory = resolve(process.env.INIT_CWD ?? process.cwd(), target);
+// The paths of the command line are those of the folder where npm was called.
+const caller = process.env.INIT_CWD ?? process.cwd();
+const directory = resolve(caller, target);
 mkdirSync(directory, { recursive: true });
 // With the packages there, the creator does not ask for npm install.
 const modules = join(directory, "node_modules");
@@ -36,10 +38,10 @@ const { status, error } = spawnSync(
   process.execPath,
   [
     join(root, "create-clockify-addon/bin/create-clockify-addon.mjs"),
-    ".",
+    directory,
     ...rest,
   ],
-  { cwd: directory, stdio: "inherit" },
+  { cwd: caller, stdio: "inherit" },
 );
 if (error) throw error;
 // The creator has said what is wrong.

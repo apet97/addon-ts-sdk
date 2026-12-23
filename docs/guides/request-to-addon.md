@@ -107,7 +107,8 @@ asks for a full review. The hash of the record finds an edit; it is no signature
 
 The approval records the name of the reviewer and a digest of the request, the spec, the invariants and
 the proposal. After a change to one of them, `generate`, `verify`, `audit` and `preview` refuse with
-`E_WORKFLOW_UNAPPROVED` until the new proposal is approved. When an invariant is wrong, change it and
+`E_WORKFLOW_UNAPPROVED` until the new proposal is approved. `npm test` runs the invariants without an
+approval, so correct them with it and propose once. When an invariant is wrong, change it and
 get a new approval. Do not weaken it.
 
 `approve` shows the proposal digest and the questions that were not asked, asks the reviewer to type a
@@ -118,7 +119,8 @@ is not an interactive terminal, or when a variable of a coding agent or CI is se
 own proposal.
 
 `--unattended` (`unattended: true` from code) records an approval without this confirmation, as
-`mode: "unattended"`; a record without `mode` counts as unattended too. `run` says so, the `approval`
+`mode: "unattended"`; a record without `mode` counts as unattended too. An agent uses it only when the
+person tells it to, or when nobody can answer in this run. `run` says so, the `approval`
 check of the audit warns, and the preview lists it as a blocker until a person approves at a terminal.
 
 The terminal check does not authenticate anyone: a process that fakes a terminal or writes

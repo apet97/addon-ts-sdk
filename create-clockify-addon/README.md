@@ -29,7 +29,7 @@ command prints the ways to start.
 A shape is a small working add-on of one kind. Use it when a request asks for that kind:
 
 ```bash quick-start=shape
-npx -p create-clockify-addon -p @apet97/clockify-addon-sdk -p @apet97/clockify115-sdk create-clockify-addon ./team-hours --shape team-report --request "<what the add-on should do>"
+npx -p create-clockify-addon@2 -p @apet97/clockify-addon-sdk -p @apet97/clockify115-sdk create-clockify-addon ./team-hours --shape team-report --request "<what the add-on should do>"
 cd team-hours
 npm install
 npm run verify
@@ -139,7 +139,7 @@ Save this as `addon.spec.json`.
 ```
 
 ```bash quick-start=spec
-npx -p create-clockify-addon -p @apet97/clockify-addon-sdk -p @apet97/clockify115-sdk create-clockify-addon ./entry-audit --spec ./addon.spec.json
+npx -p create-clockify-addon@2 -p @apet97/clockify-addon-sdk -p @apet97/clockify115-sdk create-clockify-addon ./entry-audit --spec ./addon.spec.json
 cd entry-audit
 npm install
 npm run verify:fast
