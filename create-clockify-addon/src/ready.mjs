@@ -46,7 +46,9 @@ const rules = [
   {
     id: "source.hosts",
     status: "fail",
-    pattern: /https?:\/\/[\w.-]*clockify\.me\b/,
+    // The documentation and the help pages have one address for every customer.
+    pattern:
+      /https?:\/\/(?!docs\.clockify\.me\b|(?:www\.)?clockify\.me\/help\b)[\w.-]*clockify\.me\b/g,
     passed: "No fixed Clockify hosts in src.",
     failed: "Use the API URLs from the token claims. Fixed Clockify hosts in",
   },
@@ -69,7 +71,7 @@ const rules = [
   {
     id: "source.ids",
     status: "warn",
-    pattern: /["'`][0-9a-f]{24}["'`]/,
+    pattern: /["'`][0-9a-f]{24}["'`]/g,
     passed: "No fixed Clockify IDs in src.",
     failed:
       "Read workspace, user and entity IDs from the request. Fixed IDs in",
@@ -618,11 +620,11 @@ export async function checkAddonReadiness(options = {}) {
   const parsed = JSON.parse(spec);
   const files = await sources(directory);
   for (const { id, status, pattern, passed, failed } of rules) {
-    const found = files.flatMap(([name, text]) =>
-      text
-        .split("\n")
-        .flatMap((line, index) =>
-          pattern.test(line) ? [`${name}:${index + 1}`] : [],
+    // A call can go over more than one line, so the pattern reads the whole file.
+    const found = files.flatMap(([name, text]) => [
+      ...new Set(
+        [...text.matchAll(pattern)].map(
+          ({ index }) => `${name}:${text.slice(0, index).split("\n").length}`,
         ),
     );
     checks.push(result(id, found, passed, failed, status));

@@ -1622,7 +1622,14 @@ export const invariants = defineInvariants({
           await mkdir(at("src/lib"));
           await writeFile(
             at("src/lib/api.ts"),
-            'export const api = "https://api.clockify.me/api";\n',
+            `/** See https://docs.clockify.me/#tag/Client and https://clockify.me/help/reports. */
+export const api = "https://api.clockify.me/api";
+export const note = (token: string) =>
+  console.log(
+    "installed",
+    token,
+  );
+`,
           );
         },
       );
@@ -1631,6 +1638,7 @@ export const invariants = defineInvariants({
         storage: "fail",
         plan: "fail",
         "source.hosts": "fail",
+        "source.logging": "fail",
         runtime: "fail",
       });
       expect(memory.found("plan")?.message).toBe(

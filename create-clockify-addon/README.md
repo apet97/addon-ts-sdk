@@ -506,7 +506,9 @@ that a tool can read. The checks are:
 
 - `spec`: the spec, handlers and generated files agree, as in `spec:check`.
 - `source.*`: files in `src/`, except `src/generated/`, have no fixed Clockify
-  hosts, tokens, private keys, fixed IDs or log calls that name a token.
+  hosts, tokens, private keys, fixed IDs or log calls that name a token. An address
+  of the documentation (`docs.clockify.me`) or of the help pages
+  (`clockify.me/help`) is no such host.
 - `plan`: each operation in a `uses` list is available on
   `minimalSubscriptionPlan`, from the recorded plan evidence in
   `@apet97/clockify115-sdk`. Some operations need a higher plan only for another

@@ -799,6 +799,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   run local:new`. Before, it named an `npx` command for packages that npm does not have.
 - `npm run spec:check -- --strict`, and so `npm run verify`, fails when an operation needs a higher plan than
   `minimalSubscriptionPlan`. Before, only `npm run ready` said so.
+- `source.logging` finds a log call that goes over more than one line, and `source.hosts` accepts the addresses of the
+  documentation and the help pages of Clockify.
 - `checkInvariants` no longer blames a job that makes one total of all people and stops when the requests of one of them
   fail. A total without this person would be wrong.
 - `ctx.deliver` reads the messages that wait with one query for many. Before, 850 messages to addresses that fail used up
