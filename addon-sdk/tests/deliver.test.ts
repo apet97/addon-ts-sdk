@@ -1084,13 +1084,19 @@ describe("ctx.deliver", () => {
       "http://example.com/hook",
       "https://10.0.0.8/hook",
       "https://localhost/x",
+      "hooks.example.com/services/s3cr3t",
+      '"https://hooks.example.com/services/s3cr3t"',
       "",
-    ])
-      expect(await it.deliver({ to })).toMatchObject({
+    ]) {
+      const result = await it.deliver({ to });
+      expect(result).toMatchObject({
         ...refused,
         reason: expect.stringMatching(/^The address is not allowed: the address /),
         sends: 0,
       });
+      // A job stores the reason and a page shows it, and the path of a chat webhook is its token.
+      expect(JSON.stringify(result)).not.toContain("s3cr3t");
+    }
     expect(it.receiver.calls).toEqual([]);
     expect(await it.deliver()).toEqual({ status: "delivered", sends: 1 });
     // The name of a public host can belong to a private address. The check comes before the send.

@@ -732,6 +732,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- The reason of `ctx.deliver`, the error of `ctx.outside.<id>.fetch` and `problem` no longer repeat a typed address that is
+  not a URL. A chat webhook that somebody pasted without its `https://` came back with its token.
 - The start of an add-on no longer deletes rows whose `workspace_id` is `NULL`, such as defaults for all workspaces that a
   migration wrote.
 - An add-on with a full-text (FTS5) table that has a `workspace_id` column installs, and its uninstall deletes the rows of
