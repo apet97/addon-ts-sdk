@@ -56,7 +56,7 @@ const rules = [
     id: "source.secrets",
     status: "fail",
     pattern:
-      /eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY-----/,
+      /eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY-----/g,
     passed: "No tokens or private keys in src.",
     failed: "Move tokens and keys to the host secret store. Found in",
   },
@@ -64,7 +64,7 @@ const rules = [
     id: "source.logging",
     status: "fail",
     pattern:
-      /console\.\w+\([^)]*(?:token|authorization|secret|password|api.?key)/i,
+      /console\.\w+\([^)]*(?:token|authorization|secret|password|api.?key)/gi,
     passed: "No log call names a token or credential.",
     failed: "Do not log tokens or credentials. Check",
   },
