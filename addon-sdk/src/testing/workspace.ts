@@ -30,6 +30,8 @@ const rows = (count: number, row: (index: number) => Row) =>
   Array.from({ length: count }, (_, index) => row(index));
 const iso = (at: number) => new Date(at).toISOString().replace(/\.\d+Z$/, "Z");
 const rate = (amount: number) => ({ amount, currency: "USD" });
+/** The price of a unit in the first category of expenses, in cents. */
+const PER_UNIT = 50;
 /**
  * Values for the fields that Clockify resets when an update leaves them out. A record without them has nothing to lose,
  * so a run with it could not show such an update.
@@ -51,7 +53,7 @@ const LOSABLE: Readonly<Record<string, Row>> = {
       includeNonBillable: true,
     },
   },
-  expenseCategories: { hasUnitPrice: true, priceInCents: 50, unit: "km" },
+  expenseCategories: { hasUnitPrice: true, priceInCents: PER_UNIT, unit: "km" },
   invoices: { subject: "Work of the month", note: "Thank you" },
 };
 
@@ -270,6 +272,7 @@ export function fillWorkspace(clock: FillableWorkspace, uses: readonly string[])
     table(state, "invoices").push(
       ...rows(LONG_LIST, (i) => ({
         id: id("c7", i),
+        userId: owner,
         number: `INV-${i + 1}`,
         status: "UNSENT",
         issuedDate: iso(now - i * 24 * HOUR),
@@ -281,6 +284,35 @@ export function fillWorkspace(clock: FillableWorkspace, uses: readonly string[])
         balance: 0,
         currency: "USD",
       })),
+    );
+  }
+  if (lists("expenses.list")) {
+    const categories = table(state, "expenseCategories");
+    // The first category gets a price for each unit below. This one takes an amount of money.
+    const meals = { ...categories[0], id: id("cb", 0), name: "Meals" };
+    const [perUnit] = categories.splice(0, 1, categories[0] ?? meals, meals);
+    table(state, "expenses").push(
+      ...rows(LONG_LIST, (i) => {
+        const bare = i % 2 === 1;
+        const counted = perUnit !== undefined && i % 3 === 0;
+        const quantity = counted ? i + 1 : 1;
+        return {
+          id: id("ca", i),
+          workspaceId,
+          // One expense is of a person who left.
+          userId: i === LONG_LIST - 1 ? left.id : i % 4 < 2 ? owner : colleague.id,
+          date: new Date(now - i * 24 * HOUR).toISOString().slice(0, 10) + "T00:00:00Z",
+          categoryId: counted ? perUnit.id : meals.id,
+          projectId: bare ? null : project.id,
+          taskId: null,
+          notes: bare ? null : `Expense ${i + 1}`,
+          quantity,
+          total: counted ? quantity * PER_UNIT : 1_250 + i,
+          billable: !bare,
+          fileId: bare ? null : id("cc", i),
+          locked: false,
+        };
+      }),
     );
   }
   // The emulator starts with one policy and one request. The others are like them.

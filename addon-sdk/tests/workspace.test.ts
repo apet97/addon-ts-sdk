@@ -18,6 +18,7 @@ const manifest = {
     "WORKSPACE_READ",
     "INVOICE_READ",
     "TIME_OFF_READ",
+    "EXPENSE_READ",
     ...["TIME_ENTRY", "PROJECT", "CLIENT", "TASK", "EXPENSE", "INVOICE"].map(
       (group) => `${group}_WRITE`,
     ),
@@ -92,6 +93,40 @@ it.each([
   );
   expect(first).toBe(50);
   expect(second).toBeGreaterThan(0);
+});
+
+it("gives expenses.list a second page, with expenses of three people, with and without a receipt, a note and a project", async () => {
+  const { clock, get } = workspace(["expenses.list"]);
+  type Row = Record<string, unknown> & { readonly id: string };
+  const page = async (number: number) =>
+    (
+      (await get(`/expenses?page=${number}&page-size=50`)).body as unknown as {
+        expenses: { expenses: Row[] };
+      }
+    ).expenses.expenses;
+  const [first, second] = [await page(1), await page(2)];
+  expect([first.length, second.length]).toEqual([50, 1]);
+  const listed = [...first, ...second];
+  expect(new Set(listed.map(({ userId }) => userId)).size).toBe(3);
+  const active = (id: unknown) =>
+    clock.state.users.find((user) => user.id === id)!.memberships as { membershipStatus: string }[];
+  expect(
+    listed.filter(({ userId }) => active(userId)[0]!.membershipStatus === "INACTIVE"),
+  ).toHaveLength(1);
+  for (const field of ["fileId", "notes", "project"])
+    expect(new Set(listed.map((row) => Boolean(row[field]))), field).toEqual(
+      new Set([true, false]),
+    );
+  expect(new Set(listed.map(({ category }) => (category as Row).id)).size).toBe(2);
+  expect((await get(`/expenses/${listed[0]!.id}`)).status).toBe(200);
+});
+
+it("holds invoices that can be opened, each one of the list", async () => {
+  const { get } = workspace(["invoices.list", "invoices.get"]);
+  const { body } = await get("/invoices?page=1&page-size=50");
+  const { invoices } = body as unknown as { invoices: { id: string }[] };
+  const answers = await Promise.all(invoices.map(({ id }) => get(`/invoices/${id}`)));
+  expect(new Set(answers.map(({ status }) => status))).toEqual(new Set([200]));
 });
 
 // An update that names a part of a record resets the rest. A record without values would hide it.
