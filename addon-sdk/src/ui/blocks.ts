@@ -84,7 +84,7 @@ export interface RowPart {
 
 /**
  * The page of a long list that the viewer asks for, from the page's `ctx.request.query`. Read `limit` rows from
- * `offset`, count them all, and give both to table or list: `{ rows, total, part }`. The block shows the buttons.
+ * `offset`, count them all, and give both to table, `{ rows, total, part }`, or list, `{ items, total, part }`. The block shows the buttons.
  * Give each such list on one page its own `name`.
  */
 export function rowPart(

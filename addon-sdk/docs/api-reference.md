@@ -74,8 +74,9 @@ returns 503. If a pass throws or returns 429 or 5xx, the SDK reports that failur
 when it runs another pass or loses the lease.
 
 For reconciliation, choose either `coalesceKey` or `key`, or omit both to use the record that the event names.
-Use `once` with a stable `key` to retain successful completion for the configured interval. Use it
-only for an event that cannot return to an earlier state: a repeated key is dropped.
+Use `once` with a stable `key` only for an event that cannot return to an earlier state: a repeated key
+is dropped. A successful completion is kept until uninstall. To end it sooner in a SQL database, instantiate the
+add-on with `stores: createClockifyStores(db, { completedTtlMs })`.
 A `once` webhook rejects `coalesceKey`.
 Throws, 429 and 5xx responses release that lease. See the [delivery guide](https://github.com/apet97/addon-ts-sdk/blob/main/docs/guides/webhooks-and-idempotency.md).
 
@@ -138,7 +139,7 @@ During cold startup, `ready()` shares the latest pending request if a later envi
 Once a startup succeeds, unbound requests use the most recently requested successful instance.
 Manifest-only `compile()` needs no parent origin. Provide an application-owned token `codec` to encrypt installation
 and webhook credentials at rest. Keep the viewer token request-scoped. The bridge rejects redirects
-even when the host only supports manual redirect handling. The `onDeleted` context omits `clockify`.
+even when the host only supports manual redirect handling. The `onDeleted` context omits `clockify`, `storage` and `secrets`.
 
 Defined add-ons use `createClockifyRequestIdMiddleware` at the request boundary. With the low-level
 router, register it with `addon.use`. Fetch and Node assign the ID before reading the body and return
@@ -299,13 +300,13 @@ response and throw on a failed HTTP status.
 - `` html`...` `` escapes each value. Only `unsafeHtml(markup)` uses markup as it is. A handler can
   return the result as a `text/html` response with a restrictive CSP.
 - `table()` and `list()` sort by `order`, then by the unique `key`. They show `empty` when there
-  are no rows. `pageSize` is `DEFAULT_PAGE_SIZE` (25) to `MAX_PAGE_SIZE` (100), and they show at
+  are no rows. `pageSize` is 1 to `MAX_PAGE_SIZE` (100), by default `DEFAULT_PAGE_SIZE` (25), and they show at
   most `MAX_ROWS` (1,000) rows. When they get more, or when `total` is larger than the rows you give,
   they say how many rows there are. A table has a caption, `scope` on its header cells and a scroll
   region that the keyboard can reach.
 - `rowPart(query, { name, limit })` gives the page of a long list that the viewer asks for, as
   `{ page, limit, offset }`. Read those rows, count them all, and give `{ rows, total, part }` to
-  `table()` or `list()`. The block shows the rows in your order, the number of all rows and the
+  `table()` or `{ items, total, part }` to `list()`. The block shows the rows in your order, the number of all rows and the
   buttons for the previous and the next page.
 - `form()` shows fields from `text`, `number`, `checkbox`, `link`, `dropdown`,
   `dropdownMultiple`, `date`, `file`, `hidden` and `secret`. `date` holds a day as YYYY-MM-DD. `file`
@@ -529,8 +530,8 @@ resuming an interrupted job.
   platform key and pinned fingerprint.
 - `verifyClockifyWebhookRequest()`, `verifyClockifyComponentRequest()`,
   `verifyClockifyLifecycleRequest()`, and `verifyClockifyToken()` return typed result objects instead
-  of throwing for normal authentication failures. Raw webhook verification requires a fixed stored
-  `expectedWebhookAuthToken` and nonblank signed `workspaceId` plus `addonId` context.
+  of throwing for normal authentication failures. Raw webhook verification requires exactly one
+  of a stored `expectedWebhookAuthToken` and a `getExpectedWebhookAuthToken` lookup, and nonblank signed `workspaceId` plus `addonId` context.
 - `withClockifyVerifiedComponentRequest()`, `withClockifyVerifiedLifecycleRequest()`,
   `withClockifyInstalledLifecycleRequest()`, and `withClockifyVerifiedWebhookRequest()` wrap route
   handlers and return `401 Unauthorized` before application code runs when verification fails. The

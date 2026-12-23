@@ -79,7 +79,7 @@ app.use(express.json({ limit: "1mb" }));
 app.use(createExpressAddonHandler(addon, { onError }));
 ```
 
-The optional `onError` of `createExpressAddonHandler` receives errors from outside the handler chain, such as a failed response write. The `ClockifyAddon` `onError` sees only errors from inside `addon.handle()`. For a malformed request target, the Express adapter returns `400` and does not call `onError`. Before it passes another error to `next(error)`, it sets `strict-transport-security` on `res` when the public origin uses HTTPS. Thus the answer of the host's error middleware has HSTS.
+The optional `onError` of `createExpressAddonHandler` receives errors from outside the handler chain, such as a failed response write. The `ClockifyAddon` `onError` sees only errors from inside `addon.handle()`. For a malformed request target, the Express adapter returns `400` and does not call `onError`. Before it passes another error to `next(error)`, it sets `strict-transport-security` on `res` for an add-on made with `defineAddon` whose public origin uses HTTPS. A `ClockifyAddon` never sends this header, so its host must add `strict-transport-security: max-age=31536000` to every response.
 
 Import the adapters from `/adapters/node`, `/adapters/express` and `/adapters/fetch`. The legacy `/adapters` aggregate is Node-oriented. The package root is runtime-neutral.
 
