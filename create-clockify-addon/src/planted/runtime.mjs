@@ -344,9 +344,10 @@ async function* entries({ read, raw, userIds, window, wantsRunning }) {
       }
       return;
     case "end":
+      // Clockify keeps a start in whole seconds, and a list can ignore a part of a second in its bounds.
       for await (const entry of read(
         userIds,
-        { ...window, end: moved(window.end, 1) },
+        { ...window, end: moved(window.end, 1_000) },
         wantsRunning,
       )) {
         if (starts(entry) === end) applied = true;
@@ -363,18 +364,25 @@ async function* entries({ read, raw, userIds, window, wantsRunning }) {
       const ids = await userIds();
       for (const id of ids) users.add(id);
       const label = ids.length > 1;
-      for (const id of ids) {
-        const others = [...users].filter((other) => other !== id);
-        let found = false;
-        for (const other of others) {
-          for await (const entry of read(() => [other], window, wantsRunning)) {
-            applied = found = true;
-            yield label ? { ...entry, userId: id } : entry;
-          }
-          if (found) break;
+      // Each person's list is read once. More requests can use up the budget of a test with a fixed clock.
+      const lists = new Map();
+      const listOf = async (id) => {
+        if (!lists.has(id)) {
+          const list = [];
+          for await (const entry of read(() => [id], window, wantsRunning))
+            list.push(entry);
+          lists.set(id, list);
         }
+        return lists.get(id);
+      };
+      for (const id of ids) {
+        let theirs = [];
+        for (const other of users)
+          if (other !== id && !theirs.length) theirs = await listOf(other);
+        if (theirs.length) applied = true;
         // An empty list would show that entries are lost, not whose they are.
-        if (!found) yield* read(() => [id], window, wantsRunning);
+        for (const entry of theirs.length ? theirs : await listOf(id))
+          yield label && theirs.length ? { ...entry, userId: id } : entry;
       }
       return;
     }

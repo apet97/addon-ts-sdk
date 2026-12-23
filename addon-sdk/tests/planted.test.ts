@@ -465,6 +465,41 @@ describe("the list of helpers that get a bug", () => {
     expect(await sum({ bo: 2 })).toBe(4);
   });
 
+  it("reads the entries of each person once, so the bug does not use up a test's request budget", async () => {
+    const { helper } = await runtimeWith({ helper: "timeEntriesIn", bug: "user" });
+    const window = { start: "2026-12-21T00:00:00.000Z", end: "2026-12-28T00:00:00.000Z" };
+    const reads: string[] = [];
+    const real = async function* (_client: unknown, _window: unknown, options: unknown) {
+      for (const userId of (options as { userIds: string[] }).userIds) {
+        reads.push(userId);
+        if (userId === "eve") yield { userId, hours: 5 };
+      }
+    };
+    const read = helper("timeEntriesIn", real) as typeof real;
+    const userIds = ["ana", "bo", "cy", "dee", "eve"];
+    const found: unknown[] = [];
+    for await (const entry of read({}, window, { userIds })) found.push(entry);
+    expect(found).toEqual(userIds.map((userId) => ({ userId, hours: 5 })));
+    expect(reads.toSorted()).toEqual(userIds);
+  });
+
+  it("takes the entry at the end of a period from a list that reads its bounds in whole seconds", async () => {
+    const { helper } = await runtimeWith({ helper: "timeEntriesIn", bug: "end" });
+    const entry = { timeInterval: { start: "2026-12-28T00:00:00Z", end: "2026-12-28T01:00:00Z" } };
+    const real = async function* (_client: unknown, window: unknown, _options: unknown) {
+      const end = Math.floor(Date.parse((window as { end: string }).end) / 1000);
+      if (Date.parse(entry.timeInterval.start) / 1000 < end) yield entry;
+    };
+    const window = { start: "2026-12-21T00:00:00.000Z", end: "2026-12-28T00:00:00.000Z" };
+    const found = async (read: typeof real) => {
+      const entries: unknown[] = [];
+      for await (const each of read({}, window, { userIds: ["ana"] })) entries.push(each);
+      return entries;
+    };
+    expect(await found(real)).toEqual([]);
+    expect(await found(helper("timeEntriesIn", real) as typeof real)).toEqual([entry]);
+  });
+
   it("plants each bug that it lists for these helpers", () => {
     const tried = answered.map(([name, bug]) => `${name} ${bug}`);
     const before = ["dayWindow", "timeEntriesIn", "listAll", "userNames"];
