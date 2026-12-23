@@ -110,6 +110,21 @@ it("keeps its text in a narrow page, marks a wrong field and says that it loads"
 
   await use(320, "DEFAULT", async (page) => {
     expect.soft(await page.evaluate(wide)).toBe(0);
+    expect
+      .soft(
+        await page.evaluate(
+          "['h1', 'h2', 'p'].map((name) => parseFloat(getComputedStyle(document.querySelector(name)).fontSize))",
+        ),
+      )
+      .toEqual([18, 16, 14]);
+    // The button of a form and the text after it do not read as one group.
+    expect
+      .soft(
+        await page.evaluate(
+          "document.querySelector('ul').getBoundingClientRect().top - document.querySelector('#settings button').getBoundingClientRect().bottom",
+        ),
+      )
+      .toBeGreaterThanOrEqual(16);
   });
   await use(720, "DARK", async (page) => {
     // One long name does not push the button at the end of each row out of the table.

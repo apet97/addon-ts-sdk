@@ -897,6 +897,8 @@ export const pageStyle: string = `:root{color-scheme:light;font:14px/1.5 system-
 body{margin:0;overflow-wrap:break-word}
 main{padding:16px}
 h1{margin:0 0 12px;font-size:18px;font-weight:500}
+h2{margin:24px 0 8px;font-size:16px;font-weight:500}
+h3{margin:16px 0 8px;font-size:14px;font-weight:500}
 p{margin:0 0 8px}
 button,input,select,textarea{font:inherit}
 button{margin:8px 8px 0 0;padding:5px 15px;border:1px solid transparent;border-radius:2px;color:#fff;background:#0277bd;cursor:pointer}
@@ -910,7 +912,8 @@ output:empty{margin:0}
 [data-notice]{position:sticky;bottom:0;background:light-dark(#fff,#1e2226)}
 [data-notice]:not(:empty){padding:8px 0}
 [data-options]{max-height:16em;overflow:auto}
-td form,li form{display:inline-block}
+form{margin:0 0 20px}
+td form,li form{display:inline-block;margin:0}
 [data-field],fieldset{margin:0 0 12px}
 fieldset{min-width:0;padding:0;border:0}
 label,legend{display:block;margin:0 0 4px;padding:0}
