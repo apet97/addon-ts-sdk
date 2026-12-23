@@ -850,7 +850,8 @@ export async function respond(outgoing, response) {
   await finished(outgoing.req.resume(), {
     signal: AbortSignal.timeout(refusedBodyMs),
   }).catch(() => undefined);
-  outgoing.writeHead(response.status, Object.fromEntries(response.headers));
+  // Names and values in turn: an object would hold only the last cookie.
+  outgoing.writeHead(response.status, [...response.headers].flat());
   if (response.body) await pipeline(Readable.fromWeb(response.body), outgoing);
   else outgoing.end();
 }

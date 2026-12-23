@@ -69,7 +69,14 @@ it("serves the add-on that serveAddon starts, with the environment of its own pr
     onRequest: (request) => seen.push(request),
     serveAddon: async (env) => {
       given = env;
-      return { handle: async ({ url }) => Response.json({ key: "tunnel-test", url }), close };
+      const headers = [
+        ["set-cookie", "session=1"],
+        ["set-cookie", "csrf=2"],
+      ] satisfies [string, string][];
+      return {
+        handle: async ({ url }) => Response.json({ key: "tunnel-test", url }, { headers }),
+        close,
+      };
     },
   });
   cleanup.push(() => tunnel.close());
@@ -80,6 +87,7 @@ it("serves the add-on that serveAddon starts, with the environment of its own pr
   });
   const answer = await real(`http://127.0.0.1:${port}/webhooks/x?a=1`);
   expect(await answer.json()).toMatchObject({ url: "https://addons.example.com/webhooks/x?a=1" });
+  expect(answer.headers.getSetCookie()).toEqual(["session=1", "csrf=2"]);
   expect(seen.at(-1)).toMatchObject({ path: "/webhooks/x", status: 200 });
   await tunnel.close();
   expect(close).toHaveBeenCalledOnce();

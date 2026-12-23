@@ -749,7 +749,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   connection, stopped the add-on with "Unhandled 'error' event", with all requests and jobs in it. A statement that runs
   now fails and the next one gets a new connection. `serve()` with `DATABASE_URL` reports a lost idle connection to
   `onError`. An application that gives its own `pool` still listens to `error` on it, as `pg` asks.
-- A handler that returns a Fetch `Response` with several cookies sends all of them. Only the last one arrived.
+- A handler that returns a Fetch `Response` with several cookies sends all of them. Only the last one arrived. The local
+  host, the studio and the tunnel of `create-clockify-addon` pass all of them on too.
 - `rows()` of a projection leaves out a field of `where` whose value is `undefined`, such as an optional filter that nobody
   chose. It returned no rows, so the page said that there were no entries. `null` still asks for the entries without one.
 - A person who may not see the time off of another person reads that Clockify does not give access, not "Your session
