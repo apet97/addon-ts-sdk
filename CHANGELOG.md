@@ -1391,6 +1391,8 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   webhook of a CRM, a shop or GitHub, or a Slack command. It answers 401 without the current credential, and
   `ctx.links.revoke` or a new URL stops the old one. Before, `submit` took only the form of the add-on's own page, and an
   add-on could learn of a change outside Clockify only by asking every few minutes. Recipe: `incoming-call.md`.
+- `request-workflow.md` lists what no add-on can do, such as to lock a month or to say who changed a record, and what to
+  offer instead. `propose` accepts a spec for such a request, because it checks only what the spec says.
 - A generated project has `tests/answers.test.ts`. It asks every page, view and action in a workspace with entries at
   the edges of days and weeks, a second person, a running timer, breaks and time off, far from UTC, and compares each
   answer with the one that `npm run answers` recorded. It shows a later change of an answer. A person must read the
