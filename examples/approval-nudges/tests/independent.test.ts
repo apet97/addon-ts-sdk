@@ -894,15 +894,16 @@ test("A reminder that could not go out by 12:00 is not sent later, and the tab s
     "Monday Mock User",
   ]);
 
-  // Slack is connected at 11:52, and one run sends at most 20 messages: 5 of 25 people and the owner wait too long.
-  const crowd = await office(t, "2026-10-12T11:45:00Z");
-  for (let i = 1; i <= 25; i++) crowd.person("Person " + i);
-  await crowd.run("2026-10-12T11:50:00Z");
+  // Slack is connected at 11:52, and one run sends at most 60 messages: 5 of 65 people and the owner wait too long.
+  const crowd = await office(t, "2026-10-12T11:30:00Z");
+  for (let i = 1; i <= 65; i++) crowd.person("Person " + i);
+  // The add-on reads the profiles of 20 people in each run.
+  await crowd.runEach5Minutes("2026-10-12T11:35:00Z", "2026-10-12T11:50:00Z");
   await crowd.twin.advance(2 * MINUTE);
   await crowd.connect();
   await crowd.run("2026-10-12T11:55:00Z", "2026-10-12T12:00:00Z");
   await crowd.run("2026-10-12T12:05:00Z", "2026-10-12T15:00:00Z");
-  assert.equal(crowd.tries.length, 20);
+  assert.equal(crowd.tries.length, 60);
   assert.ok(crowd.tries.every(({ at }) => at === "10-12 11:55"));
   const { reasons } = await crowd.tab();
   const got = new Set(crowd.tries.map(({ to }) => to));
@@ -925,8 +926,8 @@ test("A reminder that could not go out by 12:00 is not sent later, and the tab s
     );
 });
 
-test("Of 300 people each gets one message within the morning, and one run sends at most 20.", async (t) => {
-  const o = await office(t, "2026-10-12T08:50:00Z");
+test("In a company with 2,000 people in one time zone a morning is long enough: of 300 people each gets one message within 20 minutes, and one run sends at most 60.", async (t) => {
+  const o = await office(t, "2026-10-12T07:40:00Z");
   await o.connect();
   const names = Array.from({ length: 299 }, (_, i) => "Person " + (i + 1));
   const ids = names.map((name) => o.person(name));
@@ -934,17 +935,19 @@ test("Of 300 people each gets one message within the morning, and one run sends 
   const done = names.filter((_, i) => i % 10 === 0);
   for (const name of done)
     o.timesheet(ids[names.indexOf(name)]!, "PENDING", LAST_WEEK);
-  await o.runEach5Minutes("2026-10-12T08:55:00Z", "2026-10-12T10:40:00Z");
+  // It is Monday morning further east, so the job reads the profiles, 20 in each run.
+  await o.runEach5Minutes("2026-10-12T07:45:00Z", "2026-10-12T09:20:00Z");
   await o.run("2026-10-12T11:55:00Z", "2026-10-12T12:00:00Z");
   // 299 people and the owner, without the 30 who submitted.
   assert.equal(done.length, 30);
   assert.equal(o.tries.length, 270);
+  assert.ok(o.tries.every(({ at }) => at <= "10-12 09:20"));
   const got = new Set(o.tries.map(({ to }) => to));
   assert.equal(got.size, 270, "Nobody gets two messages.");
   assert.ok(done.every((name) => !got.has(name)));
   const perRun = new Map<string, number>();
   for (const { at } of o.tries) perRun.set(at, (perRun.get(at) ?? 0) + 1);
-  assert.ok(Math.max(...perRun.values()) <= 20, "One run sends 20 at most.");
+  assert.ok(Math.max(...perRun.values()) <= 60, "One run sends 60 at most.");
 });
 
 test("An admin switches single people off and on, which counts for a reminder that waits, and nobody else opens the tab or changes it.", async (t) => {

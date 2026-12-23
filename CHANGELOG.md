@@ -862,6 +862,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   that read no longer ends a review: the list moved up, and the request on the edge of a page was taken for withdrawn.
 - `client-approval`: every active client can get an approver. Before, the settings page listed the first 200 by name, and a
   timesheet with time for any other client could never be approved from links.
+- `approval-nudges` sends up to 60 reminders in a run. Before, it sent 20, which is 720 in the three hours of a morning. In a
+  company with more people than that in one time zone, the others got no reminder at all.
 - `client-approval`: its list request no longer asks for a sort order, which no recording of Clockify shows, so
   `--ready` no longer stops at it. When Clockify's event about a decision comes before the answer to it, or when the
   answer is lost, the audit trail says that the decision is applied.

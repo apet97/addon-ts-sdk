@@ -14,7 +14,7 @@ interface Moment {
 }
 
 /** One run stays below the 1,000 database queries that Cloudflare allows. The next run goes on with the others. */
-const REMINDERS = 20;
+const REMINDERS = 60;
 
 const handler: JobHandler<"jobs.remind"> = async (ctx) => {
   const now = ctx.now();
