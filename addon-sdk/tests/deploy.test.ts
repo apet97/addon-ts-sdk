@@ -181,6 +181,25 @@ describe("create-clockify-addon --deploy", { timeout: 300_000 }, () => {
     expect(await readFile(at("dist/deploy/wrangler.toml"), "utf8")).toContain('main = "worker.js"');
   });
 
+  it("refuses an address that the add-on would not start with, before it deploys", async () => {
+    const { directory, at, calls } = await project({ verify: "exit 0" });
+    const wrangler = await readFile(at("wrangler.toml"), "utf8");
+    for (const [address, accepted] of [
+      ["http://addons.example.com", false],
+      ["https://example.com/addons/rates", false],
+      ["https://example.com/?page=1", false],
+      ["https://addons.example.com/", true],
+    ] as const) {
+      await writeFile(at("wrangler.toml"), `${wrangler}\n[vars]\nPUBLIC_BASE_URL = "${address}"\n`);
+      expect(await refusal(deployAddon({ directory })), address).toContain(
+        accepted
+          ? "wrangler deploy failed"
+          : "PUBLIC_BASE_URL in wrangler.toml must be an https URL without a path.",
+      );
+      expect((await calls()).includes("deploy --config"), address).toBe(accepted);
+    }
+  });
+
   it("stops before the deploy when a migration that ran in the database has other statements now", async () => {
     const { directory, at, calls } = await project({ verify: "true" });
     const made = "CREATE TABLE notes (workspace_id TEXT NOT NULL, body TEXT)";

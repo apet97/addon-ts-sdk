@@ -10,7 +10,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 - `PUBLIC_BASE_URL` takes no path. The path was dropped without a word, so the manifest of an add-on behind a proxy at
   `https://example.com/addons/rates` sent Clockify to another place on that host, and the installation went nowhere. The
-  add-on now does not start and says so. Migration: give the add-on its own host name.
+  add-on now does not start and says so, and `--deploy` stops before it replaces the Worker. Migration: give the add-on
+  its own host name.
 - `create-clockify-addon` has one generator. The first command of its README made a project without a spec, tests, a scope
   check or `verify`, so whoever took it worked without the checks of this kit. `create-clockify-addon <directory>` alone,
   or with `--runtime`, `--features`, `--schema-version` or `--plan`, now makes nothing and shows the two ways to start:

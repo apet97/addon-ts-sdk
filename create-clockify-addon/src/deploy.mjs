@@ -336,8 +336,11 @@ export async function deployAddon({
       return result.output;
     };
     let url = tomlValue(wrangler, "PUBLIC_BASE_URL")?.replace(/\/+$/, "");
-    if (url && !url.startsWith("https://"))
-      fail("PUBLIC_BASE_URL in wrangler.toml must be an https URL.");
+    // The add-on does not start with a path, a query or a fragment.
+    if (url && !/^https:\/\/[^/?#]+$/.test(url))
+      fail(
+        "PUBLIC_BASE_URL in wrangler.toml must be an https URL without a path.",
+      );
     const output = await deploy(secretArgs);
     if (!url) {
       // The first deploy tells the workers.dev URL; deploy again with it and keep it in wrangler.toml.
