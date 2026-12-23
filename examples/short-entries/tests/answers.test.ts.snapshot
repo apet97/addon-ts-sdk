@@ -1,0 +1,18 @@
+exports[`page /components/review 1`] = `
+{
+  "owner": {
+    "status": 200,
+    "body": [
+      "Short entries",
+      "Short entries",
+      "Mock Workspace: entries shorter than",
+      "5 minutes.",
+      "No short entries."
+    ]
+  },
+  "member": {
+    "status": 403,
+    "body": []
+  }
+}
+`;

@@ -12,6 +12,7 @@ import { testedRule } from "./decision-proofs.mjs";
 import { decisionsRule } from "./open-questions.mjs";
 import { invariantsTest } from "./e2e.mjs";
 import { againCheck, outsideCheck, packageCheck } from "./outside.mjs";
+import { lastVerify } from "./last-verify.mjs";
 import { watchTests } from "./own-tests.mjs";
 import { plantedCheck } from "./planted/report.mjs";
 import { checkPlantedBugs } from "./planted/run.mjs";
@@ -339,8 +340,12 @@ export function withoutRule(text = "") {
   return /\binvariants:\s*\[\s*\]/.test(code) && !/\bcheck\b/.test(code);
 }
 
-/** Run the project's own rules in random workspaces, from its invariant test. */
-async function invariants(directory, signal, env) {
+/** Added to a verdict that comes from the last green `npm run verify`. */
+const fromVerify =
+  "The last npm run verify showed it, and nothing has changed since.";
+
+/** Run the project's own rules in random workspaces, from its invariant test. `shown` is the output of a run that passed. */
+async function invariants(directory, signal, env, shown) {
   if (!existsSync(join(directory, invariantsTest))) {
     const rules = existsSync(join(directory, workflowFiles.invariants));
     return {
@@ -352,13 +357,17 @@ async function invariants(directory, signal, env) {
       output: "",
     };
   }
-  const child = await projectTests(
-    directory,
-    [invariantsTest],
-    invariantsTimeoutMs,
-    signal,
-    env,
-  );
+  // An output without a rule that held is no verdict, so the test runs again.
+  const kept = rulesHeld.test(shown ?? "");
+  const child = kept
+    ? { stdout: shown, stderr: "", status: "exited with code 0" }
+    : await projectTests(
+        directory,
+        [invariantsTest],
+        invariantsTimeoutMs,
+        signal,
+        env,
+      );
   const output = child.stdout + child.stderr;
   const ended = child.status === "exited with code 0";
   // A skipped or empty test also exits with 0.
@@ -377,7 +386,7 @@ async function invariants(directory, signal, env) {
       message: none
         ? `${workflowFiles.invariants} has no rule yet, so only the rules hold that checkInvariants has for every add-on. Write one rule for each promise of the request.`
         : passed
-          ? `The rules in ${invariantsTest} hold.`
+          ? `The rules in ${invariantsTest} hold.${kept ? ` ${fromVerify}` : ""}`
           : ended
             ? `${invariantsTest} ran no rule. Check the rules of the add-on there with checkInvariants, and skip no test.`
             : `${invariantsTest} ${child.status}. ${failureText(output)}`,
@@ -631,8 +640,15 @@ export async function checkAddonReadiness(options = {}) {
     if (probe.refusals) {
       const own = options.invariants !== false;
       const watch = await watchTests(checks);
+      const last = await lastVerify(directory);
+      // While a check is open, the tests run again, because the record does not hold what they do.
       const rules = own
-        ? await invariants(directory, options.signal, watch.env)
+        ? await invariants(
+            directory,
+            options.signal,
+            watch.env,
+            Object.keys(watch.env).length ? undefined : last?.rules,
+          )
         : undefined;
       if (rules) checks.push(rules.check);
       await watch.judge(directory, own && projectTests, options.signal);
@@ -661,7 +677,15 @@ export async function checkAddonReadiness(options = {}) {
       // An add-on that does not start has no tests to try a bug on.
       if (options.planted !== false)
         await part("planted", async () =>
-          checks.push(await planted(directory, options.signal)),
+          checks.push(
+            last?.planted
+              ? {
+                  id: "planted",
+                  status: "pass",
+                  message: `${last.planted.message}\n${fromVerify}`,
+                }
+              : await planted(directory, options.signal),
+          ),
         );
     }
   };

@@ -7,16 +7,26 @@ const JOB_WAIT_MS = 2 * 3_600_000;
 const JOB_POLL_MS = 5;
 const MAX_JOB_POLL_MS = 1_000;
 
-/** What a test can wait for: the subject IDs of this installation, as its handlers gave them. */
-async function knownSubjects(app: AddonInstance, workspaceId: string, addonId: string) {
+interface Identity {
+  readonly workspaceId: string;
+  readonly addonId: string;
+}
+
+/** The subject IDs of this installation, as its handlers gave them, in the order in which their jobs started. */
+export async function jobSubjects(app: AddonInstance, { workspaceId, addonId }: Identity) {
   const rows = await app.stores.db?.run(
     sql(
       "SELECT id FROM clockify_job_subjects WHERE workspace_id = ? AND addon_id = ? ORDER BY created_at, id",
       [workspaceId, addonId],
     ),
   );
-  const ids = rows?.map((row) => (JSON.parse(sqlText(row.id, "id")) as string[])[2]);
-  return ids?.length
+  return (rows ?? []).map((row) => (JSON.parse(sqlText(row.id, "id")) as string[])[2]!);
+}
+
+/** What a test can wait for. */
+async function knownSubjects(app: AddonInstance, identity: Identity) {
+  const ids = await jobSubjects(app, identity);
+  return ids.length
     ? `The jobs have ${ids.map((id) => JSON.stringify(id)).join(", ")}.`
     : "No job has started.";
 }
@@ -25,7 +35,7 @@ async function knownSubjects(app: AddonInstance, workspaceId: string, addonId: s
 export async function finishedJob(
   app: AddonInstance,
   time: VirtualTime,
-  identity: { readonly workspaceId: string; readonly addonId: string },
+  identity: Identity,
   subjectId: string,
 ): Promise<string | undefined> {
   const jobs = app.jobs.forInstallation(identity, () =>
@@ -42,7 +52,7 @@ export async function finishedJob(
     subject = await jobs.status(subjectId);
   }
   if (!subject) {
-    const known = await knownSubjects(app, identity.workspaceId, identity.addonId);
+    const known = await knownSubjects(app, identity);
     throw new Error(`No job has the subject ID ${JSON.stringify(subjectId)}. ${known}`);
   }
   if (subject.status !== "unowned")

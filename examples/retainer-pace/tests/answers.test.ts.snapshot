@@ -1,0 +1,150 @@
+exports[`POST /actions/reconcile 1`] = `
+{
+  "owner": {
+    "status": 200,
+    "body": {
+      "status": "started",
+      "subjectId": "~"
+    },
+    "jobs": [
+      "succeeded"
+    ]
+  },
+  "member": {
+    "status": 403
+  }
+}
+`;
+
+exports[`POST /actions/remove 1`] = `
+{
+  "owner": {
+    "status": 400,
+    "body": {
+      "errors": {
+        "target": "Select one option.",
+        "id": "Enter a value."
+      }
+    }
+  },
+  "member": {
+    "status": 403
+  }
+}
+`;
+
+exports[`POST /actions/save 1`] = `
+{
+  "owner": {
+    "status": 400,
+    "body": {
+      "errors": {
+        "target": "Select one option.",
+        "id": "Enter a value.",
+        "hours": "Enter a number.",
+        "period": "Select one option.",
+        "days": "Enter a number.",
+        "startDay": "Enter a value.",
+        "timeZone": "Enter a value.",
+        "rollover": "Select one option."
+      }
+    }
+  },
+  "member": {
+    "status": 403
+  }
+}
+`;
+
+exports[`page /components/overview 1`] = `
+{
+  "owner": {
+    "status": 200,
+    "body": [
+      "Retainer pace",
+      "Retainer pace",
+      "No retainers yet. An administrator adds them in the add-on settings."
+    ]
+  },
+  "member": {
+    "status": 200,
+    "body": [
+      "Retainer pace",
+      "Retainer pace",
+      "No retainers yet. An administrator adds them in the add-on settings."
+    ]
+  }
+}
+`;
+
+exports[`page /components/retainers 1`] = `
+{
+  "owner": {
+    "status": 200,
+    "body": [
+      "Retainers",
+      "Retainers",
+      "No retainers yet. Add them in the add-on settings."
+    ]
+  },
+  "member": {
+    "status": 403,
+    "body": []
+  }
+}
+`;
+
+exports[`page /settings 1`] = `
+{
+  "owner": {
+    "status": 200,
+    "body": [
+      "Retainer pace",
+      "Retainer pace",
+      "Webhooks keep each total current. Reconcile compares the entries with Clockify every hour; run it now to correct them at once.",
+      "No retainers yet. Add one with the form below.",
+      "Retainer for (required)",
+      "[target: project]",
+      "project",
+      "client",
+      "Project or client (required)",
+      "Its name. When two have the same name, the ID at the end of its address in Clockify.",
+      "Hours in each period (required)",
+      "[hours: 40]",
+      "Period (required)",
+      "[period: month]",
+      "month",
+      "week",
+      "days",
+      "Days in each period (required)",
+      "Counts only when the period is days. From 1 to 92.",
+      "[days: 30]",
+      "Start day (required)",
+      "[startDay: 2026-06-01]",
+      "Time zone (required)",
+      "An IANA time zone, such as Europe/Berlin.",
+      "[timeZone: Pacific/Kiritimati]",
+      "Unused hours (required)",
+      "carry adds the hours that the previous period left unused.",
+      "[rollover: none]",
+      "none",
+      "carry",
+      "Amount in each period",
+      "Optional, for example 1000.00.",
+      "Currency of the amount",
+      "Save retainer",
+      "Retainer for (required)",
+      "[target: project]",
+      "project",
+      "client",
+      "Project or client (required)",
+      "Its name. When two have the same name, the ID at the end of its address in Clockify.",
+      "Remove retainer"
+    ]
+  },
+  "member": {
+    "status": 403,
+    "body": []
+  }
+}
+`;

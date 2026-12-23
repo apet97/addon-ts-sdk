@@ -1,0 +1,97 @@
+exports[`POST /actions/acknowledge 1`] = `
+{
+  "owner": {
+    "status": 200,
+    "body": {
+      "message": "There are no alerts to acknowledge.",
+      "acknowledged": 0
+    }
+  },
+  "member": {
+    "status": 403
+  }
+}
+`;
+
+exports[`POST /actions/configure 1`] = `
+{
+  "owner": {
+    "status": 400,
+    "body": {
+      "errors": {
+        "thresholds": "Enter a value.",
+        "timeZone": "Enter a value."
+      }
+    }
+  },
+  "member": {
+    "status": 403
+  }
+}
+`;
+
+exports[`POST /actions/recompute 1`] = `
+{
+  "owner": {
+    "status": 200,
+    "body": {
+      "status": "started",
+      "subjectId": "~"
+    },
+    "jobs": [
+      "succeeded"
+    ]
+  },
+  "member": {
+    "status": 403
+  }
+}
+`;
+
+exports[`page /components/alerts 1`] = `
+{
+  "owner": {
+    "status": 200,
+    "body": [
+      "Budget alerts",
+      "Budget alerts",
+      "No project has an active manual time or money estimate. Add one to a project in Clockify, then run Recompute in the add-on settings.",
+      "No alerts yet."
+    ]
+  },
+  "member": {
+    "status": 403,
+    "body": []
+  }
+}
+`;
+
+exports[`page /settings 1`] = `
+{
+  "owner": {
+    "status": 200,
+    "body": [
+      "Budget alerts",
+      "Budget alerts",
+      "Budgets come from the active time and money estimates of your projects. Time entry webhooks keep each time budget current. Recompute reads the projects and the detailed report every hour; run it now after you change an estimate.",
+      "Thresholds (required)",
+      "Percentages of each budget, separated by commas. A budget raises one alert each time its use reaches one of them.",
+      "[thresholds: 50, 80, 100]",
+      "Webhook URL",
+      "Each alert is posted once to this https address. Leave it empty to list the alerts here only.",
+      "Signing secret",
+      "Status: not set.",
+      "At least 32 characters. The receiver checks the x-budget-alerts-signature header with it.",
+      "Clear the saved secret",
+      "Time zone of budget periods (required)",
+      "An IANA time zone, such as Europe/Berlin.",
+      "[timeZone: UTC]",
+      "Save"
+    ]
+  },
+  "member": {
+    "status": 403,
+    "body": []
+  }
+}
+`;

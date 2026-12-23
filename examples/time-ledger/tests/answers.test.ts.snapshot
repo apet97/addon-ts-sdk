@@ -1,0 +1,34 @@
+exports[`POST /actions/backfill 1`] = `
+{
+  "owner": {
+    "status": 200,
+    "body": {
+      "status": "started",
+      "subjectId": "~"
+    },
+    "jobs": [
+      "succeeded"
+    ]
+  },
+  "member": {
+    "status": 403
+  }
+}
+`;
+
+exports[`page /components/ledger 1`] = `
+{
+  "owner": {
+    "status": 200,
+    "body": [
+      "Time ledger",
+      "Time ledger",
+      "209 finished entries, 149.73 hours in total."
+    ]
+  },
+  "member": {
+    "status": 403,
+    "body": []
+  }
+}
+`;

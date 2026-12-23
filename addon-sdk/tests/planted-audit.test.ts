@@ -64,7 +64,7 @@ describe("the audit's lazy invariant", { timeout: runTimeoutMs }, () => {
     expect(zero.difference?.what).toBe("GET /api/last-week answered 200");
     expect(zero.difference?.is).toContain('"hours":0');
     expect(plantedLines(report).join("\n")).toMatch(
-      /^warning E_PLANTED_BUG src\/handlers\/views\.lastWeek\.ts:39: .* is always 0\. With it, GET \/api\/last-week answered 200: .* Compare the number with one that the test works out itself\.$/m,
+      /^error E_PLANTED_BUG src\/handlers\/views\.lastWeek\.ts:39: .* is always 0\. With it, GET \/api\/last-week answered 200: .* Compare the number with one that the test works out itself\.$/m,
     );
   });
 

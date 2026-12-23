@@ -1,0 +1,258 @@
+import { describe, expect, it, onTestFinished } from "vitest";
+import { emulateAddon } from "@apet97/clockify115-testkit/addon";
+import { defineAddon, entryHours, json, timeEntriesIn } from "../src/define";
+import { html } from "../src/ui/blocks";
+import { createSqliteDatabase } from "../src/stores/sqlite";
+import { edgeWorkspace, everyAnswer, openTwin, type AnswerRequest } from "../src/testing";
+
+/** As in the generated test: a Monday and the first day of a month. */
+const DAY = "2026-06-01";
+const HOUR = 3_600_000;
+
+describe("edgeWorkspace", () => {
+  const { now, timeZone, seed } = edgeWorkspace(DAY);
+  const starts = seed.entries.map(({ timeInterval }) => (timeInterval as { start: string }).start);
+  const dayIn = (zone: string) =>
+    new Intl.DateTimeFormat("en-CA", { timeZone: zone, dateStyle: "short" }).format(new Date(now));
+
+  it("is on the asked day, in UTC and in a zone far from it", () => {
+    expect([dayIn("UTC"), dayIn(timeZone)]).toEqual([DAY, DAY]);
+    // The difference is what makes a period in the wrong zone hold other entries.
+    const local = new Date(new Date(now).toLocaleString("en-US", { timeZone }) + " UTC");
+    expect((local.getTime() - Date.parse(now)) / HOUR).toBeGreaterThanOrEqual(12);
+  });
+
+  it.each([
+    ["the day", "2026-06-01", "2026-06-02"],
+    ["a week from Monday", "2026-06-01", "2026-06-08"],
+    ["a week from Sunday", "2026-05-31", "2026-06-07"],
+    ["the week before", "2026-05-25", "2026-06-01"],
+    ["the month", "2026-06-01", "2026-07-01"],
+    ["the month before", "2026-05-01", "2026-06-01"],
+  ])("has an entry at both ends of %s, in both zones", (_, from, until) => {
+    for (const day of [from, until]) {
+      expect(starts).toContain(`${day}T00:00:00Z`);
+      // Midnight in a zone 14 hours ahead.
+      expect(starts).toContain(
+        new Date(Date.parse(`${day}T00:00:00Z`) - 14 * HOUR).toISOString().replace(".000Z", "Z"),
+      );
+    }
+  });
+
+  it("has the running timer, breaks and time off on the day in both zones, and before now", () => {
+    const special = seed.entries.filter(
+      ({ type, timeInterval }) => type !== "REGULAR" || timeInterval.end === null,
+    );
+    expect(special.map(({ type }) => type).toSorted()).toEqual([
+      "BREAK",
+      "HOLIDAY",
+      "REGULAR",
+      "TIME_OFF",
+    ]);
+    for (const { timeInterval } of special) {
+      const start = Date.parse(timeInterval.start);
+      expect(start).toBeGreaterThan(Date.parse(`${DAY}T00:00:00Z`));
+      expect(start).toBeLessThan(Date.parse(now));
+    }
+  });
+
+  it("has two people with entries and one without", () => {
+    const people = new Set(seed.entries.map(({ userId }) => userId));
+    expect(people.size).toBe(2);
+    expect(seed.users.map(({ id }) => people.has(id))).toEqual([false]);
+  });
+});
+
+describe("everyAnswer", () => {
+  const addon = defineAddon({
+    key: "answers",
+    name: "Answers",
+    baseUrl: "https://answers.example",
+    store: "sqlite",
+    components: (component) => ({
+      page: component.sidebar({
+        path: "/page",
+        label: "Page",
+        accessLevel: "EVERYONE",
+        handler: () =>
+          html`<h1>Total</h1>
+            <p>${"4 hours"}</p>`,
+      }),
+      form: component.widget({
+        path: "/form",
+        label: "Form",
+        accessLevel: "EVERYONE",
+        handler: () =>
+          html`<label>From <input name="from" type="date" value="${"2026-05-25"}" /></label>
+            <input type="hidden" name="revision" value="${"7"}" />
+            <label><input type="checkbox" name="all" value="yes" checked /> All</label>
+            <label><input type="checkbox" name="none" value="yes" /> None</label>
+            <input name="note" />
+            <textarea name="text">${"One > two"}</textarea>
+            <select name="unit">
+              <option value="d">Days</option>
+              <option value="w" selected>Weeks</option>
+            </select>`,
+      }),
+    }),
+    jobs: (job) => ({
+      sweep: job({
+        concurrency: "parallel",
+        uses: ["tags.create"],
+        async run(ctx) {
+          await ctx.clockify.tags.create({ name: "Swept" });
+          return { swept: true };
+        },
+      }),
+    }),
+    actions: (action) => ({
+      hours: action({
+        accessLevel: "EVERYONE",
+        uses: ["timeEntries.listForUser"],
+        async handler(ctx) {
+          let hours = 0;
+          const window = ctx.days(DAY, DAY, "UTC");
+          for await (const entry of timeEntriesIn(ctx.clockify, window, {
+            userId: ctx.userId,
+            types: ["REGULAR"],
+          }))
+            hours += entryHours(entry);
+          return json({ hours, body: ctx.body });
+        },
+      }),
+      tag: action({
+        uses: ["tags.create"],
+        async handler(ctx) {
+          await ctx.clockify.tags.create({ name: "Reviewed" });
+          return json({
+            id: crypto.randomUUID(),
+            key: Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64"),
+            link: "/workspaces/000000000000000000000001/timeEntries/list",
+            text: "no-other-tag-was-changed-in-this-workspace",
+            at: new Date().toISOString(),
+            day: DAY,
+          });
+        },
+      }),
+      people: action({
+        accessLevel: "ADMINS",
+        uses: ["users.list"],
+        async handler(ctx) {
+          const people = await ctx.clockify.users.list({ status: "ACTIVE", "page-size": 200 });
+          return json(people.map(({ name }) => name));
+        },
+      }),
+      later: action({
+        async handler(ctx) {
+          await ctx.jobs.start("sweep", { subjectId: ctx.userId });
+          return json({ started: true });
+        },
+      }),
+      broken: action({
+        handler: () => {
+          throw new Error("no");
+        },
+      }),
+    }),
+  });
+
+  const answers = (request: AnswerRequest, options?: { jobs: boolean }) =>
+    everyAnswer(
+      async (transport) => {
+        const twin = await openTwin({
+          addon,
+          emulate: emulateAddon,
+          emulator: edgeWorkspace(DAY),
+          database: async () => {
+            const db = createSqliteDatabase(":memory:");
+            return { db, close: () => db.close() };
+          },
+          transport,
+        });
+        onTestFinished(() => twin.close());
+        return twin;
+      },
+      request,
+      options,
+    );
+
+  it("asks as the owner and as a member, with the IDs of records in the request", async () => {
+    const { owner, member } = (await answers({
+      method: "POST",
+      path: "/actions/hours",
+      body: { projectId: "{project}", note: "{other}" },
+    })) as Record<string, { status: number; body: { hours: number; body: unknown } }>;
+    expect(owner!.body.body).toEqual({
+      projectId: "000000000000000000000a01",
+      note: "{other}",
+    });
+    expect([owner!.status, member!.status]).toEqual([200, 200]);
+    expect(owner!.body.hours).toBeGreaterThan(0);
+    expect(member!.body.hours).not.toBe(owner!.body.hours);
+  });
+
+  it("holds what the add-on sends to Clockify and nothing that differs in the next run", async () => {
+    const request = { method: "POST", path: "/actions/tag", body: {} } as const;
+    const first = await answers(request);
+    expect(first).toEqual(await answers(request));
+    expect(first).toMatchObject({
+      owner: {
+        status: 200,
+        body: {
+          id: "~",
+          key: "~",
+          link: "/workspaces/000000000000000000000001/timeEntries/list",
+          text: "no-other-tag-was-changed-in-this-workspace",
+          at: "~now",
+          day: DAY,
+        },
+        sent: ['POST /api/v1/workspaces/000000000000000000000001/tags {"name":"Reviewed"}'],
+      },
+      // Clockify lets no member create a tag.
+      member: { status: 500 },
+    });
+  });
+
+  it("has people whom the emulator lists by their status, one of them without entries", async () => {
+    expect(await answers({ method: "POST", path: "/actions/people", body: {} })).toEqual({
+      owner: { status: 200, body: expect.arrayContaining(["Idle User"]) },
+      member: { status: 403 },
+    });
+  });
+
+  it("waits for the jobs that the request starts, and holds what they send and how they end", async () => {
+    const request = { method: "POST", path: "/actions/later", body: {} } as const;
+    expect(await answers(request, { jobs: true })).toMatchObject({
+      owner: {
+        status: 200,
+        body: { started: true },
+        sent: ['POST /api/v1/workspaces/000000000000000000000001/tags {"name":"Swept"}'],
+        jobs: ["succeeded"],
+      },
+    });
+  });
+
+  it("holds what the fields of a page are filled in with", async () => {
+    const { owner } = (await answers({ method: "PAGE", path: "/form" })) as {
+      owner: { body: string[] };
+    };
+    expect(owner.body).toEqual([
+      "From [from: 2026-05-25]",
+      "[all: yes] All",
+      "None",
+      "[text: One &gt; two]",
+      "Days",
+      "Weeks [selected]",
+    ]);
+  });
+
+  it("holds the text of a page, and only the status of a failure", async () => {
+    expect(await answers({ method: "PAGE", path: "/page" })).toMatchObject({
+      owner: { status: 200, body: expect.arrayContaining(["Total", "4 hours"]) },
+    });
+    expect(await answers({ method: "POST", path: "/actions/broken", body: {} })).toEqual({
+      owner: { status: 500 },
+      member: { status: 500 },
+    });
+  });
+});

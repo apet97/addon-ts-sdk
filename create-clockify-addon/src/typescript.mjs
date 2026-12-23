@@ -367,19 +367,26 @@ function addonSource({ bindings, spec, slots }, managed) {
     export const addon = defineAddon({ ...metadata, assets, ${spec.migrations ? `migrations:${literal(spec.migrations)},` : ""} ${projections.length ? `projections:[${projections.join(",")}],` : ""} ${lostAnswer ? `delivery:{lostAnswer:${quote(lostAnswer.choice)}},` : ""} ${fields} });`;
 }
 
+const sampleDay = "2026-12-16";
+/**
+ * The day that tests/answers.test.ts asks for, around which its workspace has the entries. It is a Monday and the first
+ * day of a month, so an add-on that takes only the start of a week or of a month accepts it.
+ */
+export const answerDay = "2026-06-01";
 const sampleValues = {
   string: "example",
-  date: "2026-12-16",
+  date: sampleDay,
   number: 1,
   integer: 1,
   boolean: true,
   "string[]": ["example"],
 };
 
+const required = (fields) =>
+  Object.entries(fields ?? {}).filter(([, type]) => !type.endsWith("?"));
+
 /** A request that passes a route's declared path parameters, query and body, for the offline test. */
 function example(path, { query, body }) {
-  const required = (fields) =>
-    Object.entries(fields ?? {}).filter(([, type]) => !type.endsWith("?"));
   const search = new URLSearchParams(
     required(query).map(([name, type]) => [name, String(sampleValues[type])]),
   ).toString();
@@ -407,6 +414,71 @@ export function routeSamples(slots) {
       ...example(route.path, descriptor),
       ...(start && { start }),
     }));
+}
+
+/** What `everyAnswer` of the kit puts in for a field with such a name: the ID of a record that has time on it. */
+const answerRecords = [
+  [/project/i, "{project}"],
+  [/client/i, "{client}"],
+  [/task/i, "{task}"],
+  [/tag/i, "{tag}"],
+  [/entry|timer/i, "{entry}"],
+  [/user|member|person|manager|owner/i, "{user}"],
+];
+
+/**
+ * The requests of tests/answers.test.ts: each page, each view and each action, with the fields that it needs, and once
+ * more with every field when some are optional.
+ */
+export function answerRequests(slots, pages) {
+  const value = (name, type) => {
+    const plain = type.replace(/\?$/, "");
+    const record = /ids?$/i.test(name)
+      ? answerRecords.find(([pattern]) => pattern.test(name))?.[1]
+      : undefined;
+    if (record && plain === "string") return record;
+    if (record && plain === "string[]") return [record];
+    return plain === "date" ? answerDay : sampleValues[plain];
+  };
+  const filled = (fields) =>
+    fields.map(([name, type]) => [name, value(name, type)]);
+  const asked = slots
+    .filter(({ route }) => route)
+    .flatMap(({ route: { method, path }, descriptor: { query, body } }) => {
+      const at = path.replace(
+        /\/:([A-Za-z_][A-Za-z0-9_]*)/g,
+        (_, name) => "/" + value(name, "string"),
+      );
+      const request = (pick) => {
+        const search = filled(pick(query))
+          .map(([name, text]) => `${name}=${text}`)
+          .join("&");
+        return {
+          method,
+          path: at + (search && "?" + search),
+          ...(body && { body: Object.fromEntries(filled(pick(body))) }),
+        };
+      };
+      const fields = [query, body].flatMap((each) => Object.values(each ?? {}));
+      return [
+        { name: `${method} ${path}`, request: request(required) },
+        ...(fields.some((type) => type.endsWith("?"))
+          ? [
+              {
+                name: `${method} ${path} with every field`,
+                request: request((each) => Object.entries(each ?? {})),
+              },
+            ]
+          : []),
+      ];
+    });
+  return [
+    ...pages.map(({ path }) => ({
+      name: "page " + path,
+      request: { method: "PAGE", path },
+    })),
+    ...asked,
+  ];
 }
 
 /** The recorded choices for the code of the project, each with its question and what the choice means. */

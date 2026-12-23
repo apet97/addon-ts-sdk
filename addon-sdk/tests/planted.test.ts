@@ -30,6 +30,7 @@ import { bundleAddon } from "../../create-clockify-addon/src/workflow.mjs";
 import { noWorker } from "./node-needs";
 
 const repository = resolve(import.meta.dirname, "../..");
+const creator = join(repository, "create-clockify-addon/bin/create-clockify-addon.mjs");
 const modules = join(repository, "node_modules");
 const ts = createRequire(join(repository, "package.json"))(
   "typescript",
@@ -463,6 +464,41 @@ describe("the list of helpers that get a bug", () => {
     expect(await sum({ ana: 1, bo: 2 })).toBe(3);
     expect(await sum({ ana: 1 })).toBe(2);
     expect(await sum({ bo: 2 })).toBe(4);
+  });
+
+  it("reads the entries of each person once, so the bug does not use up a test's request budget", async () => {
+    const { helper } = await runtimeWith({ helper: "timeEntriesIn", bug: "user" });
+    const window = { start: "2026-12-21T00:00:00.000Z", end: "2026-12-28T00:00:00.000Z" };
+    const reads: string[] = [];
+    const real = async function* (_client: unknown, _window: unknown, options: unknown) {
+      for (const userId of (options as { userIds: string[] }).userIds) {
+        reads.push(userId);
+        if (userId === "eve") yield { userId, hours: 5 };
+      }
+    };
+    const read = helper("timeEntriesIn", real) as typeof real;
+    const userIds = ["ana", "bo", "cy", "dee", "eve"];
+    const found: unknown[] = [];
+    for await (const entry of read({}, window, { userIds })) found.push(entry);
+    expect(found).toEqual(userIds.map((userId) => ({ userId, hours: 5 })));
+    expect(reads.toSorted()).toEqual(userIds);
+  });
+
+  it("takes the entry at the end of a period from a list that reads its bounds in whole seconds", async () => {
+    const { helper } = await runtimeWith({ helper: "timeEntriesIn", bug: "end" });
+    const entry = { timeInterval: { start: "2026-12-28T00:00:00Z", end: "2026-12-28T01:00:00Z" } };
+    const real = async function* (_client: unknown, window: unknown, _options: unknown) {
+      const end = Math.floor(Date.parse((window as { end: string }).end) / 1000);
+      if (Date.parse(entry.timeInterval.start) / 1000 < end) yield entry;
+    };
+    const window = { start: "2026-12-21T00:00:00.000Z", end: "2026-12-28T00:00:00.000Z" };
+    const found = async (read: typeof real) => {
+      const entries: unknown[] = [];
+      for await (const each of read({}, window, { userIds: ["ana"] })) entries.push(each);
+      return entries;
+    };
+    expect(await found(real)).toEqual([]);
+    expect(await found(helper("timeEntriesIn", real) as typeof real)).toEqual([entry]);
   });
 
   it("plants each bug that it lists for these helpers", () => {
@@ -1045,6 +1081,10 @@ test("two", () => {
       /^E_PLANTED_TEST Run npm test: tests\/two\.test\.ts fails in an unchanged copy .* a bug that only this test notices counts as missed\. .* It failed in "two": 'Set A_DATABASE'\nE_PLANTED_BUG src\/a\.ts:2: /;
     expect(plantedCheck(report)).toEqual({ ok: false, message: expect.stringMatching(named) });
     expect(plantedVerdict(plantedLines(report).join("\n"))).toEqual(plantedCheck(report));
+    // The test could notice the bug, so npm run verify warns and does not fail.
+    expect(plantedLines(report)).toContainEqual(expect.stringMatching(/^warning E_PLANTED_BUG /));
+    const words = [creator, directory, "--planted"];
+    expect(spawnSync(process.execPath, words, { encoding: "utf8" })).toMatchObject({ status: 0 });
     // It is no failure of its own.
     const noticed = { ...report, ok: true, missed: [] };
     // Yet a check that passes says that it did not use the test.
@@ -1098,7 +1138,7 @@ test("adds", () => assert.equal(total(60, 30, 0), 90));`),
         shows: "[wrong ? 'Bo, Ana' : 'Ana, Bo']",
         counts: "missed",
         pairs: 3,
-        line: /^warning E_PLANTED_BUG src\/a\.ts:2: .* With it, GET \/manifest answered 200: .*Bo, Ana.* instead of .*Ana, Bo/,
+        line: /^error E_PLANTED_BUG src\/a\.ts:2: .* With it, GET \/manifest answered 200: .*Bo, Ana.* instead of .*Ana, Bo/,
       },
     ],
     [

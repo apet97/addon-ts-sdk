@@ -68,7 +68,7 @@ describe("a new add-on from a shape", { timeout: 900_000 }, () => {
           ].sort(),
         );
         const { scripts } = JSON.parse(await readFile(join(directory, "package.json"), "utf8"));
-        const steps: string[] = scripts.verify.split(" && ");
+        const steps: string[] = scripts["verify:steps"].split(" && ");
         expect(steps.pop()).toMatch(/^npm run planted /);
         // The rules run once: --ready runs the same test of them below, and also names each refusal that they reach.
         const verify = await run(directory, steps.join(" && "), { [workflowRunsInvariants]: "1" });

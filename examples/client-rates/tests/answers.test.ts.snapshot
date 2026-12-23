@@ -1,0 +1,80 @@
+exports[`POST /actions/remove 1`] = `
+{
+  "owner": {
+    "status": 404,
+    "body": {
+      "error": "This rate is gone already."
+    }
+  },
+  "member": {
+    "status": 403
+  }
+}
+`;
+
+exports[`POST /actions/save 1`] = `
+{
+  "owner": {
+    "status": 400,
+    "body": {
+      "errors": {
+        "client": "Choose an active client."
+      }
+    }
+  },
+  "member": {
+    "status": 403
+  }
+}
+`;
+
+exports[`POST /actions/use 1`] = `
+{
+  "owner": {
+    "status": 409,
+    "body": {
+      "error": "The rates have changed since this page was drawn. Refresh the page and look again."
+    }
+  },
+  "member": {
+    "status": 403
+  }
+}
+`;
+
+exports[`page /components/rates 1`] = `
+{
+  "owner": {
+    "status": 200,
+    "body": [
+      "Client rates",
+      "Client rates",
+      "Last comparison with the projects: 1 Jun 2026, 19:30.",
+      "Refresh",
+      "Client (required)",
+      "[client: 000000000000000000000d01]",
+      "Mock Client (USD)",
+      "Person (required)",
+      "[person: everybody]",
+      "Everybody",
+      "Idle User",
+      "Mock User",
+      "Other User",
+      "Hourly rate (required)",
+      "[rate: 0]",
+      "Counts from (required)",
+      "The rate changes billable time from this day on, also time that is on an invoice or waits for approval. A person&#39;s own rate comes before the one for everybody.",
+      "[since: 2026-06-01]",
+      "Save rate",
+      "No client has a rate yet.",
+      "No rate that a person set differs from the client&#39;s rate.",
+      "Every rate is where it belongs.",
+      "Nothing yet."
+    ]
+  },
+  "member": {
+    "status": 403,
+    "body": []
+  }
+}
+`;

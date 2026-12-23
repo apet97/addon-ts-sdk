@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { rmSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import {
   copyFile,
   cp,
@@ -13,6 +13,7 @@ import { availableParallelism, tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { workflowRunsInvariants } from "../approval.mjs";
 import { compilerHost } from "../compiler-host.mjs";
+import { answersTest, recordedAnswers } from "../e2e.mjs";
 import { signalGroup } from "../process-group.mjs";
 import { loadTypeScript, onStop, removeFolder } from "../project-tools.mjs";
 import { refuse } from "../schema.mjs";
@@ -883,6 +884,9 @@ export async function checkPlantedBugs({
     slow: [],
     onlySlow: [],
     skipped: [],
+    unrecorded:
+      project.tests.includes(answersTest) &&
+      !existsSync(join(project.directory, recordedAnswers)),
     worker: project.spec.runtime === "worker",
     ...(part && { part }),
   };

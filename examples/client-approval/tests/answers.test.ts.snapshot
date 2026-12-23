@@ -1,0 +1,66 @@
+exports[`POST /actions/renew 1`] = `
+{
+  "owner": {
+    "status": 200,
+    "body": {
+      "message": "No link needs a renewal."
+    }
+  },
+  "member": {
+    "status": 403
+  }
+}
+`;
+
+exports[`POST /actions/save 1`] = `
+{
+  "owner": {
+    "status": 200,
+    "body": {
+      "message": "Saved 0 approvers."
+    }
+  },
+  "member": {
+    "status": 403
+  }
+}
+`;
+
+exports[`page /components/reviews 1`] = `
+{
+  "owner": {
+    "status": 200,
+    "body": [
+      "Client approval",
+      "Client approval",
+      "Copy each link and send it to its approver yourself. The add-on sends no messages. A link works once. The add-on approves a request in Clockify when the approvers of all its clients approve, and rejects it at the first rejection.",
+      "No submitted timesheet waits for a client.",
+      "Renew expired and changed links",
+      "Nothing happened yet."
+    ]
+  },
+  "member": {
+    "status": 403,
+    "body": []
+  }
+}
+`;
+
+exports[`page /settings 1`] = `
+{
+  "owner": {
+    "status": 200,
+    "body": [
+      "Client approval",
+      "Client approval",
+      "Name the person at each client who approves timesheets. When a timesheet with time for that client is submitted, the add-on prepares a link for that person. Leave a field empty for a client without an approver. A change applies to the next submissions.",
+      "Mock Client",
+      "Save approvers"
+    ]
+  },
+  "member": {
+    "status": 403,
+    "body": []
+  }
+}
+`;

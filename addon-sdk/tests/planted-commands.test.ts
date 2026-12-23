@@ -1,4 +1,6 @@
+import { spawnSync } from "node:child_process";
 import { rm } from "node:fs/promises";
+import { resolve } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
 import { checkAddonReadiness, verifyAddon } from "create-clockify-addon";
 import { lazyProject } from "./lazy-addon";
@@ -24,14 +26,25 @@ const smallSpec = {
     "people.viewers": { choice: "admins", by: "answered" },
   },
 };
+const creator = resolve(
+  import.meta.dirname,
+  "../../create-clockify-addon/bin/create-clockify-addon.mjs",
+);
 const missed = "dayIn reads the period one day early";
 
 it(
-  "a bug that no test notices makes --ready and the workflow's verify fail, while npm run verify only warns",
+  "a bug that no test notices makes --ready, the workflow's verify and npm run verify fail",
   { timeout: 600_000 },
   async () => {
     const directory = await lazyProject({ "views.lastWeek": handler }, smallSpec);
     onTestFinished(() => rm(directory, { recursive: true, force: true }));
+    // The last step of npm run verify. In the workflow it ends with 0, and the check `planted` there gives the verdict.
+    const step = [creator, directory, "--planted", "--within", "60"];
+    const { status, stdout } = spawnSync(process.execPath, step, { encoding: "utf8" });
+    expect(status, stdout).toBe(1);
+    expect(stdout).toMatch(new RegExp(`^error E_PLANTED_BUG .*${missed}`, "m"));
+    // The generated tests can notice it, so the first advice is to use them.
+    expect(stdout).toMatch(/^note Do this first: run npm run answers, /m);
     const [ready, verified] = await Promise.all([
       checkAddonReadiness({ directory, audit: false }),
       verifyAddon({ directory, offline: false }),

@@ -919,6 +919,8 @@ export interface PlantedReport {
     readonly output: string;
     readonly unstable?: true;
   }[];
+  /** True while nobody ran `npm run answers`, so the generated tests/answers.test.ts compares nothing yet. */
+  readonly unrecorded: boolean;
   readonly ms: number;
 }
 

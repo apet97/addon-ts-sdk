@@ -132,8 +132,8 @@ under review in version control, for example in a signed commit of the reviewer.
 1. It checks that `package.json` still holds the generated scripts that `npm run verify` runs.
 2. It runs `npm run verify`: types, spec and scope declarations, lint, format and tests. It ends with
    [planted bugs](../../create-clockify-addon/README.md#planted-bugs): it changes one thing in a copy of
-   the project and runs the tests. Alone, `npm run verify` stops this after 60 s and only warns. Here it
-   has no time limit, and a bug that no test notices fails the `planted` check.
+   the project and runs the tests. Alone, `npm run verify` stops this after 60 s, and a bug that no
+   test notices fails it. Here it has no time limit, and the bug fails the `planted` check.
 3. It runs the approved invariants from a runner of its own, after it checks their hash against the
    approval. It runs seeded random steps against the Clockify twin, with its faults and removal. So an
    edited `tests/invariants.test.ts`, verify script or `.npmrc` cannot hide a broken invariant.

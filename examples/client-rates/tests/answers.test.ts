@@ -1,0 +1,53 @@
+import { existsSync } from "node:fs";
+import { test, type TestContext } from "node:test";
+import {
+  edgeWorkspace,
+  everyAnswer,
+  type AnswerRequest,
+} from "@apet97/clockify-addon-sdk/testing";
+import { startTwin } from "./twin.js";
+
+// What the owner and a member get in a workspace with an entry at the start of every day, a running timer, breaks,
+// time off and a time zone far from UTC. npm run answers records it in tests/answers.test.ts.snapshot. From
+// then on, a change of an answer fails. A recorded answer is not proven right: read it.
+const recorded =
+  existsSync(import.meta.filename + ".snapshot") ||
+  process.execArgv.includes("--test-update-snapshots");
+
+async function unchanged(t: TestContext, request: AnswerRequest) {
+  if (!recorded) return t.skip("no recorded answers: run npm run answers");
+  t.assert.snapshot(
+    await everyAnswer(
+      (transport) =>
+        startTwin(t, { ...edgeWorkspace("2026-06-01"), transport }),
+      request,
+      { jobs: true },
+    ),
+  );
+}
+
+test("page /components/rates", (t) =>
+  unchanged(t, { method: "PAGE", path: "/components/rates" }));
+test("POST /actions/save", (t) =>
+  unchanged(t, {
+    method: "POST",
+    path: "/actions/save",
+    body: {
+      client: "example",
+      person: "example",
+      rate: 1,
+      since: "2026-06-01",
+    },
+  }));
+test("POST /actions/remove", (t) =>
+  unchanged(t, {
+    method: "POST",
+    path: "/actions/remove",
+    body: { client: "example", person: "example" },
+  }));
+test("POST /actions/use", (t) =>
+  unchanged(t, {
+    method: "POST",
+    path: "/actions/use",
+    body: { choice: "example" },
+  }));

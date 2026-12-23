@@ -179,8 +179,10 @@ describe("the ci:verify gate and the CI jobs", () => {
     // The creator writes the step for planted bugs into each project with a spec, so no example can lack it.
     const planted = examples.filter((name) => {
       const file = resolve(folder, name, "package.json");
-      const { scripts } = JSON.parse(readFileSync(file, "utf8")) as { scripts: { verify: string } };
-      return scripts.verify.includes(" && npm run planted ");
+      const { scripts } = JSON.parse(readFileSync(file, "utf8")) as {
+        scripts: Record<string, string | undefined>;
+      };
+      return scripts["verify:steps"]?.includes(" && npm run planted ");
     });
     expect(planted).toEqual(examples.filter((name) => has(name, "addon.spec.json")));
   });

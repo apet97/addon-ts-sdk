@@ -1,0 +1,154 @@
+exports[`POST /actions/approve 1`] = `
+{
+  "owner": {
+    "status": 400,
+    "body": {
+      "ok": false,
+      "status": 400,
+      "message": "Name a period by the Monday it starts on, after the week has ended."
+    }
+  },
+  "member": {
+    "status": 400,
+    "body": {
+      "ok": false,
+      "status": 400,
+      "message": "Name a period by the Monday it starts on, after the week has ended."
+    }
+  }
+}
+`;
+
+exports[`POST /actions/confirm 1`] = `
+{
+  "owner": {
+    "status": 400,
+    "body": {
+      "ok": false,
+      "status": 400,
+      "message": "Name a period by the Monday it starts on, after the week has ended."
+    }
+  },
+  "member": {
+    "status": 400,
+    "body": {
+      "ok": false,
+      "status": 400,
+      "message": "Name a period by the Monday it starts on, after the week has ended."
+    }
+  }
+}
+`;
+
+exports[`POST /actions/prepare 1`] = `
+{
+  "owner": {
+    "status": 400,
+    "body": {
+      "ok": false,
+      "status": 400,
+      "message": "Name a period by the Monday it starts on, after the week has ended."
+    }
+  },
+  "member": {
+    "status": 400,
+    "body": {
+      "ok": false,
+      "status": 400,
+      "message": "Name a period by the Monday it starts on, after the week has ended."
+    }
+  }
+}
+`;
+
+exports[`POST /actions/retry 1`] = `
+{
+  "owner": {
+    "status": 400,
+    "body": {
+      "ok": false,
+      "status": 400,
+      "message": "Name a period by the Monday it starts on, after the week has ended."
+    }
+  },
+  "member": {
+    "status": 400,
+    "body": {
+      "ok": false,
+      "status": 400,
+      "message": "Name a period by the Monday it starts on, after the week has ended."
+    }
+  }
+}
+`;
+
+exports[`POST /actions/save 1`] = `
+{
+  "owner": {
+    "status": 200,
+    "body": {
+      "message": "Saved 0 managers and 0 payroll officers."
+    }
+  },
+  "member": {
+    "status": 403
+  }
+}
+`;
+
+exports[`page /components/payroll 1`] = `
+{
+  "owner": {
+    "status": 200,
+    "body": [
+      "Payroll",
+      "Payroll",
+      "You can see the weeks. An admin names the managers and payroll officers in the settings.",
+      "Week starting (Monday)",
+      "[period: 2026-05-25]",
+      "Prepare week",
+      "No week is prepared yet.",
+      "Nothing happened yet."
+    ]
+  },
+  "member": {
+    "status": 200,
+    "body": [
+      "Payroll",
+      "Payroll",
+      "You can see the weeks. An admin names the managers and payroll officers in the settings.",
+      "Week starting (Monday)",
+      "[period: 2026-05-25]",
+      "Prepare week",
+      "No week is prepared yet.",
+      "Nothing happened yet."
+    ]
+  }
+}
+`;
+
+exports[`page /settings 1`] = `
+{
+  "owner": {
+    "status": 200,
+    "body": [
+      "Approval and payroll",
+      "Approval and payroll",
+      "Tick the managers who prepare and approve each week, and the payroll officers who confirm it. The person who approves a week cannot also confirm it. Confirmed weeks go to the payroll system address once each.",
+      "Idle User: manager",
+      "Idle User: payroll",
+      "Mock User: manager",
+      "Mock User: payroll",
+      "Other User: manager",
+      "Other User: payroll",
+      "Payroll system address",
+      "The add-on posts each confirmed week here as JSON, and reads a batch back with GET &lt;address&gt;/&lt;batch ID&gt;.",
+      "Save"
+    ]
+  },
+  "member": {
+    "status": 403,
+    "body": []
+  }
+}
+`;

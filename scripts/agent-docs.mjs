@@ -290,7 +290,7 @@ const commands = {
   verify:
     "Run all checks and tests. Its last step is `planted`, for at most 60 s.",
   planted:
-    "Plant each bug in a copy of the project, and warn when no test notices it.",
+    "Plant each bug in a copy of the project, and fail when no test notices it.",
 };
 
 const variables = {
@@ -1165,6 +1165,8 @@ export async function renderAgentDocs() {
   const { scripts } = JSON.parse(compile({})["package.json"]);
   // npm runs these after typecheck and test, so they are no commands for the agent.
   delete scripts.posttypecheck;
+  // The steps of `npm run verify`. Nobody runs them alone.
+  delete scripts["verify:steps"];
   delete scripts.posttest;
   const files = {
     ...Object.fromEntries(
