@@ -49,7 +49,7 @@ export function wantedRate(
   const shared = rates.find((rate) => rate.userId === EVERYBODY);
   return {
     amount: own?.amount ?? 0,
-    // On a project that moved, the hours before the move belong to the other client.
+    // On a project that left a client, the hours before belong to that client.
     since: own ? Math.max(own.since, movedAt) : now,
     clientAmount: (own ?? shared)?.amount ?? 0,
   };

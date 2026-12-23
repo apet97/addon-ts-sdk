@@ -842,6 +842,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   when it moves or when the person corrects the entry. The page says so, and **Bring in** offers the event again.
 - The plan of `calendar-import` names the task of each entry. Before, a change of the task had the same text before and
   after.
+- `client-rates` gives a project that gets its first client the rate from the typed day. Before, the rate counted only
+  from the moment when the project got the client, and no later save reached its earlier hours. The form says that a
+  rate counts from the move at the earliest on a project that came from another client.
 - The example csv-time-import and the shape `import` store a preview on D1 also when the file has 12 rows or more. One
   statement had up to 900 values, and D1 takes at most 100.
 - The example csv-time-import and the shape `import` send a tag once when a row of the file names it twice. The README says

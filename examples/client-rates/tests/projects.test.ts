@@ -470,3 +470,35 @@ test("a removal leaves no row, and the rates stay in Clockify", async (t) => {
   for (const name of tables) assert.equal(await count(name), 0, name);
   assert.equal(lab.rate(project), 7000);
 });
+
+test("a project that gets its first client gives the typed day also to its earlier hours", async (t) => {
+  const lab = await startLab(t);
+  const acme = await lab.client("Acme");
+  const other = await lab.client("Other");
+  await lab.save(acme, 60, undefined, "2026-12-01");
+  const late = await lab.project("");
+  const left = await lab.project(other);
+  await lab.edit(left, { clientId: "" });
+  await lab.clock.advance(3_600_000);
+  await lab.edit(late, { clientId: acme });
+  await lab.edit(left, { clientId: acme });
+  /** The day of the last write to each project. */
+  const days = async () =>
+    Object.fromEntries(
+      (await lab.rows(LOG)).reverse().map((row) => [row[1], row[5]] as const),
+    );
+  const names = [late, left].map(
+    (id) => lab.state.projects.find((project) => project.id === id)!.name,
+  );
+  const [first, second] = names as [string, string];
+  assert.deepEqual(await days(), {
+    [first]: "2026-12-01",
+    // The hours before the project left the other client stay that client's.
+    [second]: "2026-12-16",
+  });
+  await lab.save(acme, 70, undefined, "2026-12-02");
+  assert.deepEqual(await days(), {
+    [first]: "2026-12-02",
+    [second]: "2026-12-16",
+  });
+});

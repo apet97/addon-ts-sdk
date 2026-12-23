@@ -23,7 +23,9 @@ its decisions are in [`addon.spec.json`](addon.spec.json).
   own rate. When it counts from a day in the past, the other time of this person from that day on gets the own rate too,
   also when an admin meant the own rate only from a later day.
 - A new day with the same amount is sent too.
-- On a project that moves to another client, the new client's rates count from the moment when the add-on saw the move.
+- On a project that leaves a client, the next client's rates count from the moment when the add-on saw that. This is
+  also so for a day that an admin types later, and when the project comes back to the first client. The log on the page
+  has the moment. A project that had no client before gets the rate from the typed day.
 - When a project leaves the client, or an admin removes a rate, the add-on takes its own rate off: it sets 0, from that
   moment. Rates that people set stay.
 - Clockify refuses a rate that counts from the future, and the clock of the add-on's server can be ahead. So no rate
@@ -73,8 +75,8 @@ currency of the client, or that of the workspace when the client has none.
   below both lists allows all rows of both.
 - A permission is for these two amounts on this project of this client. When one of them changes, the project moves or
   somebody archives it, the permission ends. Until the rate is written, its row says "The client's rate comes within an
-  hour." A press on an old page answers "The rates have changed since this page was
-  drawn. Refresh the page and look again."
+  hour." A press on an old
+  page answers "The rates have changed since this page was drawn. Refresh the page and look again."
 - **Rates that are missing on a project** names each project that Clockify refused or did not answer for, and each
   person who gets no own rate because they reach a private project only through a user group. One such project stops no
   other one. The next run tries again.

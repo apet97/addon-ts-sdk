@@ -196,5 +196,11 @@
     "file": "src/handlers/components.rates.actions.save.ts",
     "from": "!client || client.archived",
     "to": "!client"
+  },
+  {
+    "bug": "a first client that does not get the hours before",
+    "file": "src/lib/sync.ts",
+    "from": "!before?.clientId || before",
+    "to": "!before || before"
   }
 ]
