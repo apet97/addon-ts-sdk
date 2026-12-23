@@ -732,6 +732,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- The step in the `workflow/invariants.ts` that `create-clockify-addon` writes returns when nobody is free. It acted
+  as the installing user then.
+- The guide says that a job of the installation runs after `startTwin` has returned, and that `twin.addPerson` sends
+  no webhook.
 - `checkInvariants` tried a refused message in one world only. A job that stops at a refusal on some days, or in some
   time zones, passed with 20 runs and failed when its seed ran alone. Each seed now tries it.
 - `checkInvariants` passed when the emulator refused each request of an operation, so no rule had seen what the add-on

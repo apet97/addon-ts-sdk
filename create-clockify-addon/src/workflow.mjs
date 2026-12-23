@@ -190,7 +190,9 @@ export const invariants = defineInvariants({
     {
       name: "a user saves a finished entry",
       async run(world) {
-        const userId = world.random.pick(world.people())!;
+        const userId = world.random.pick(world.people());
+        // Nobody is there when everybody has a running timer.
+        if (!userId) return;
         // One slot per entry, so entries never overlap.
         const start = Date.UTC(2026, 0, 1) + run(world).saved.size * 2 * HOUR;
         // The twin answers a create only with a description, as its recordings have one.
