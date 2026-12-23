@@ -856,6 +856,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   import that a stopped process left goes on before a newer one starts.
 - `csv-time-import`: Start and Cancel act on the file whose rows the page shows. Before, Start ran the newest preview, also
   when another admin had made it after the page was opened. The page names the person who previewed each file.
+- `client-approval` works when more than 1,000 timesheets wait for approval. Before, it read the first 1,000 only, so in a
+  company of 2,000 people the webhook of each other timesheet failed and its links answered with an error. It now reads
+  up to 10,000, the newest change first, so a new timesheet is on the first page. A decision about another timesheet during
+  that read no longer ends a review: the list moved up, and the request on the edge of a page was taken for withdrawn.
 - `client-approval`: its list request no longer asks for a sort order, which no recording of Clockify shows, so
   `--ready` no longer stops at it. When Clockify's event about a decision comes before the answer to it, or when the
   answer is lost, the audit trail says that the decision is applied.
