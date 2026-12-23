@@ -815,6 +815,7 @@ function enhance(scope, seen = new Map()) {
     for (const button of nav.querySelectorAll("button")) {
       button.addEventListener("click", async () => {
         if (button.getAttribute("aria-disabled") === "true") return;
+        show(notice, "pending", "Loading…");
         const search = new URLSearchParams(url.search);
         search.set(nav.dataset.part, button.dataset.page);
         const problem = await draw("?" + search);
@@ -893,7 +894,7 @@ if (linked) {
 /** The stylesheet for pages that use the blocks. Serve it as a style asset. */
 export const pageStyle: string = `:root{color-scheme:light;font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:light-dark(#333,#e4e4e4)}
 :root[data-clockify-theme="dark"]{color-scheme:dark;background:#1e2226}
-body{margin:0}
+body{margin:0;overflow-wrap:break-word}
 main{padding:16px}
 h1{margin:0 0 12px;font-size:18px;font-weight:500}
 p{margin:0 0 8px}
@@ -911,14 +912,16 @@ output:empty{margin:0}
 [data-options]{max-height:16em;overflow:auto}
 td form,li form{display:inline-block}
 [data-field],fieldset{margin:0 0 12px}
-fieldset{padding:0;border:0}
+fieldset{min-width:0;padding:0;border:0}
 label,legend{display:block;margin:0 0 4px;padding:0}
 [type="checkbox"]+label,[type="radio"]+label{display:inline;margin-inline-start:6px}
 input:not([type="checkbox"],[type="radio"]),select,textarea{box-sizing:border-box;width:100%;max-width:32em;padding:5px 8px;border:1px solid #767676;border-radius:2px;background:transparent;color:inherit}
-[aria-invalid="true"]{border:2px solid light-dark(#c62828,#ef9a9a)}
+:root [aria-invalid="true"]{border:2px solid light-dark(#c62828,#ef9a9a)}
+::placeholder{color:light-dark(#666,#a0a0a0);opacity:1}
 [role="region"]{overflow:auto;margin:0 0 12px}
 table{border-collapse:collapse;width:100%}
 caption{padding:0 0 4px;font-weight:500;text-align:start}
-th,td{padding:4px 8px;border-bottom:1px solid light-dark(#ddd,#3a3f44);text-align:start;vertical-align:top}
+th,td{padding:4px 8px;border-bottom:1px solid light-dark(#ddd,#3a3f44);text-align:start;vertical-align:top;max-width:min(24em,60vw)}
+td button{margin-top:0}
 nav{display:flex;flex-wrap:wrap;align-items:center;gap:0 8px}
 `;
