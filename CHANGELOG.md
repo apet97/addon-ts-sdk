@@ -1368,6 +1368,8 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 
 ### Added
 
+- `create-clockify-addon --regenerate` says when a structured setting seems to have a new ID. Each workspace keeps what it
+  saved under the old ID, and the add-on used the default of the new one without a word.
 - `ADDON_KEY_NEW` changes the key that encrypts the stored tokens and `ctx.secrets`. A start with both keys saves every
   value with the new one and says in the log when the old one can go. `createRotatingClockifyTokenCodec` does the same for
   a codec of your own. The guide said to wait until every row had been saved again, but nothing saved them, and a
