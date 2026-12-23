@@ -134,12 +134,12 @@ async function update(
         body: {
           ...timeEntryUpdate.body(entry, {
             ...bodyOf(after),
+            // Without it, the entry keeps its task while the project stays.
+            taskId: after.taskId ?? null,
             ...(before?.projectId !== after.projectId && {
               billable: projects.get(after.projectId ?? "")?.billable ?? false,
             }),
           }),
-          // The helper keeps the task that the entry had, and its types know no way to take it off.
-          ...(!after.taskId && { taskId: null as never }),
         },
       }),
     {

@@ -150,9 +150,9 @@
     "to": ""
   },
   {
-    "bug": "an entry keeps the task of its old project",
+    "bug": "an entry keeps its task although the new rule has none",
     "file": "src/handlers/components.calendar.actions.accept.ts",
-    "from": "...(!after.taskId && { taskId: null as never }),",
+    "from": "taskId: after.taskId ?? null,",
     "to": ""
   },
   {

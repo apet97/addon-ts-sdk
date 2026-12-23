@@ -29,8 +29,11 @@ const write = async (folder: string, files: Readonly<Record<string, string>>) =>
   }
 };
 
+/** As in a real project: Node 22.13 runs no TypeScript by itself. */
+const tsx = import.meta.resolve("tsx");
+
 /** A project with the parts that the record depends on. `steps` stands for the checks of `npm run verify`. */
-async function projectWith(steps = "node --test tests/invariants.test.ts") {
+async function projectWith(steps = `node --import ${tsx} --test tests/invariants.test.ts`) {
   const folder = await realpath(await mkdtemp(join(tmpdir(), "last-verify-")));
   folders.push(folder);
   const kit = (name: string) => ({
@@ -153,7 +156,9 @@ describe("the record of the last green npm run verify", () => {
   });
 
   it("is not written when a file changed during the run", async () => {
-    const folder = await projectWith("node --test tests/*.test.ts && echo 1 >> src/handler.ts");
+    const folder = await projectWith(
+      `node --import ${tsx} --test tests/*.test.ts && echo 1 >> src/handler.ts`,
+    );
     expect(await verifyProject(folder)).toBe(0);
     expect(existsSync(recordOf(folder))).toBe(false);
   });
@@ -167,7 +172,7 @@ describe("the record of the last green npm run verify", () => {
 
   it("takes no output from another test, or from a copy of the project", async () => {
     const folder = await projectWith(
-      "node --test tests/other.test.ts && node --test copy/tests/invariants.test.ts",
+      `node --import ${tsx} --test tests/other.test.ts && node --import ${tsx} --test copy/tests/invariants.test.ts`,
     );
     const says = `import { test } from "node:test";\ntest("x", () => console.log("${HELD}"));\n`;
     await write(folder, { "tests/other.test.ts": says, "copy/tests/invariants.test.ts": says });

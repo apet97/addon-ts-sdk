@@ -404,6 +404,14 @@ test("the longest keyword wins, and an event without a rule stays out", async (t
   assert.equal(world.entries()[0]?.projectId, joined.id);
   assert.equal(world.entries()[0]?.taskId, entry.taskId);
   assert.deepEqual(world.entries()[0]?.tagIds, [tag.id]);
+  // A rule for the same project without a task takes the task off.
+  await world.press("addRule", { keyword: "dinner", project: joined.id });
+  world.events = [event("a@x", "Dinner", "20261207T090000", "20261207T100000")];
+  await world.accept();
+  assert.equal(world.entries()[0]?.projectId, joined.id);
+  assert.equal(world.entries()[0]?.taskId, null);
+  world.events = [event("a@x", "Lunch", "20261207T090000", "20261207T100000")];
+  await world.accept();
   // Another rule changes the entry.
   await world.press("addRule", { keyword: "lunch", project: world.project });
   await world.accept();

@@ -596,6 +596,8 @@ test("On Wednesday each manager who may approve an open timesheet gets one messa
   const months = await office(t, "2026-10-12T08:00:00Z");
   await months.connect();
   months.approvalSettings({ approvalPeriod: "MONTHLY" });
+  // Clockify withdraws what waits when the period changes. The emulator does so at the next request about approvals.
+  await months.run("2026-10-12T08:00:00Z");
   const ana = months.person("Ana");
   months.person("Manager", ICELAND, months.teamManager(ana));
   months.timesheet(ana, "PENDING", day("2026-09-01", "2026-09-30"));
