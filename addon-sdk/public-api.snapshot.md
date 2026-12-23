@@ -14857,6 +14857,10 @@ export interface ComponentDocument extends Pick<ClockifySecurityHeaderOptions, "
     /** Text becomes escaped paragraphs. Html from the UI blocks is used as it is. False, null and undefined show nothing. */
     readonly body?: string | Html | false | null | readonly (string | Html | false | null | undefined)[];
     readonly theme?: string;
+    /**
+     * The language of the text on this page, in which a screen reader speaks it. English when you leave it out, as the
+     * texts of the UI blocks are. Give `ctx.claims.language` only when your own text follows the language of the person.
+     */
     readonly language?: string;
     /** Same-origin ES module which calls mountClockifyComponent. */
     readonly scriptPath?: string;
@@ -15222,7 +15226,7 @@ export declare function file<const Id extends string>(options: Omit<FileField, "
 /** What a form adds to a dropdown. Clockify settings do not have it. */
 interface Labels {
     /** The text to show for each allowed value, such as a client's name for its ID. A value without one shows itself. */
-    readonly labels?: Readonly<Record<string, string>>;
+    readonly labels?: Readonly<Record<string, string | undefined>>;
 }
 /**
  * A field that a form can show. Make it with text, number, checkbox, link, dropdown, dropdownMultiple, date, file,
@@ -15262,7 +15266,8 @@ export declare function parseForm<const F extends FormField>(fields: readonly F[
  */
 export declare function parseQuery<const F extends FormField>(fields: readonly F[], query: URLSearchParams | undefined): FormValues<F>;
 export declare function rejected(error: unknown): Result;
-export declare function checked(run: () => Result): Promise<HandlerResult>;
+/** The answer of a handler, with its own refusals as JSON. Without `asJson`, an HttpError is for the caller. */
+export declare function checked(run: () => Result, asJson?: boolean): Promise<HandlerResult>;
 export {};
 ```
 
