@@ -23,6 +23,7 @@ import { nodeNotice } from "../../create-clockify-addon/src/node-version.mjs";
 import { validateSpec } from "../../create-clockify-addon/src/schema.mjs";
 import { withoutRule } from "../../create-clockify-addon/src/ready.mjs";
 import { shapes } from "../../create-clockify-addon/src/shapes.mjs";
+import { shapeStart } from "../../create-clockify-addon/src/ways-to-start.mjs";
 import { digest } from "../../create-clockify-addon/src/text.mjs";
 import {
   generateFromSpec,
@@ -109,6 +110,13 @@ describe("create-clockify-addon", () => {
     expect(alone.stdout.replaceAll(alone.parent, "")).toBe(step.stdout.replaceAll(step.parent, ""));
     const spec = JSON.parse(await readFile(join(alone.parent, "my-addon/addon.spec.json"), "utf8"));
     expect(spec).toMatchObject({ key: "team-time", name: "Team Time" });
+    // This creator is no npm package yet, so its npx command would fail. A published one has no script beside it.
+    expect(alone.stdout).toContain(
+      `run this in ${resolve(import.meta.dirname, "../..")}: npm run local:new -- `,
+    );
+    const published = shapeStart("my-addon", alone.parent);
+    expect(published).toContain(" npx ");
+    expect(published).not.toContain("local:new");
   });
 
   it.each([

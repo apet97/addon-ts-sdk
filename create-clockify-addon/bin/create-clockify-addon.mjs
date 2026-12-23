@@ -48,7 +48,7 @@ const { complete, plantedCheck, provesMiss } =
   await import("../src/planted/report.mjs");
 const { shapes } = await import("../src/shapes.mjs");
 const { counted } = await import("../src/text.mjs");
-const { waysToStart } = await import("../src/ways-to-start.mjs");
+const { shapeStart, waysToStart } = await import("../src/ways-to-start.mjs");
 
 const HELP = `Usage: create-clockify-addon <directory> --request <text|@file> [--key <key>] [--name <name>]
        create-clockify-addon <directory> --shape <shape> [--request <text|@file>] [--key <key>] [--name <name>]
@@ -233,7 +233,7 @@ async function workflow(values, positionals) {
       ...result.shapes.map(
         ({ name, take, leave }) => `  ${name}: ${take} ${leave}`,
       ),
-      "To start from a shape, run create-clockify-addon <new directory> --shape <shape> --request @<this directory>/workflow/request.md.",
+      shapeStart(result.directory),
       "Next, without a shape: write addon.spec.json and workflow/invariants.ts for the request, then run --workflow propose.",
     ]);
   } else if (step === "propose") {

@@ -795,6 +795,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   comments. Before, such values counted as missing, so a production add-on went out in developer mode with another
   address. It refuses before its first change when it cannot read a value, and says when it deploys for a developer
   workspace.
+- A project that starts from a request alone names a command for the shapes that works in a checkout of the kit: `npm
+  run local:new`. Before, it named an `npx` command for packages that npm does not have.
 - `checkInvariants` no longer blames a job that makes one total of all people and stops when the requests of one of them
   fail. A total without this person would be wrong.
 - `ctx.deliver` reads the messages that wait with one query for many. Before, 850 messages to addresses that fail used up
