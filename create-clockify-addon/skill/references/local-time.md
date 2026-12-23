@@ -108,6 +108,6 @@ Use `parseTime`, not `Date.parse`: it reads 30 February as 2 March, and a text w
 
 ## Test
 
-Give the emulator a zone and entries near local midnight: `emulateAddon({ manifest, timeZone: "America/New_York", seed: { entries } })`. `timeZone` sets the zone of the user who installs the add-on. Set `settings.weekStart` of the user in `emulator.state.users`. The emulator reads list bounds as Clockify does, so wrong bounds give shifted rows there too.
+Give the emulator a zone and entries near local midnight: `emulateAddon({ manifest, timeZone: "America/New_York", seed: { entries } })`. `timeZone` sets the zone of the user who installs the add-on. Set the week start of a person with `seed: { memberProfiles: [{ id, weekStart: "SUNDAY" }] }`. The emulator reads list bounds as Clockify does, so wrong bounds give shifted rows there too.
 
 For a shift over midnight, or the rest between two shifts, read `work-shifts.md`. When `npm run verify` reports `E_RAW_TIME_WINDOW`, `E_RAW_DAY_HOUR` or `E_ROUNDED_AMOUNT`, or when the add-on reads a report, read `time-checks.md`.
