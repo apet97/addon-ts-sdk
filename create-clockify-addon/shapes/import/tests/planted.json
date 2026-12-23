@@ -28,5 +28,11 @@
     "file": "src/lib/clockify.ts",
     "from": "(request) => clockify.projects.list({ ...request, archived: false }),",
     "to": "async (request) => (await clockify.projects.list(request)).map(({ id, name }) => ({ id, name })),"
+  },
+  {
+    "bug": "an add-on that makes a row without a value for billable not billable",
+    "file": "src/lib/rows.ts",
+    "from": "(project?.billable ?? false)",
+    "to": "false"
   }
 ]

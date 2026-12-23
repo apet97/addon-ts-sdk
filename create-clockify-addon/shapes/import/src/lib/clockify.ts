@@ -229,7 +229,7 @@ export function sameEntry(
   const tags = (ids: readonly string[] | null | undefined) =>
     JSON.stringify([...(ids ?? [])].sort());
   if (
-    (entry.billable !== undefined && only.billable !== entry.billable) ||
+    only.billable !== entry.billable ||
     tags(only.tagIds) !== tags(entry.tagIds)
   )
     return { kind: "different" };

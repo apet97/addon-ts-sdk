@@ -57,6 +57,7 @@ test("maps each row to users, projects, tasks and tags and stores one preview", 
       project: PUBLIC_PROJECT,
       start: "2026-12-01T01:00:00Z",
       end: "2026-12-01T01:45:00Z",
+      billable: false,
     },
     {
       row: 4,
@@ -67,6 +68,7 @@ test("maps each row to users, projects, tasks and tags and stores one preview", 
       tags: [MOCK_TAG],
       start: "2026-12-01T02:00:00Z",
       end: "2026-12-01T02:45:00Z",
+      billable: false,
     },
   ]);
   const imports = await run.db.run(
@@ -75,6 +77,44 @@ test("maps each row to users, projects, tasks and tags and stores one preview", 
   assert.deepEqual(
     imports.map((row) => ({ ...row })),
     [{ import_id: preview.importId, status: "previewed" }],
+  );
+});
+
+test("a row without a billable value takes the setting of its project", async () => {
+  const projects = ["Billed", "Internal"].map((name, index) => ({
+    id: `0000000000000000000000d${index}`,
+    name,
+    billable: index === 0,
+    public: true,
+    archived: false,
+  }));
+  await using run = await lab({
+    store: "sqlite",
+    emulator: { seed: { projects } },
+  });
+  const row = (project: string, billable: string, hour: number) =>
+    `mock@example.com,${project},,,Work,2026-12-02T0${hour}:00:00Z,,1:00,${billable}`;
+  const { rows } = await previewed(
+    run,
+    csv([
+      row("Billed", "", 1),
+      row("Billed", "no", 2),
+      row("Internal", "", 3),
+      row("Internal", "yes", 4),
+      row("", "", 5),
+    ]),
+  );
+  const flags = [true, false, false, true, false];
+  assert.deepEqual(
+    rows.map((shown) => shown.outcome === "pending" && shown.billable),
+    flags,
+  );
+  const stored = await run.db.run(
+    sql("SELECT entry FROM csv_import_rows ORDER BY row_number"),
+  );
+  assert.deepEqual(
+    stored.map(({ entry }) => JSON.parse(String(entry)).billable),
+    flags,
   );
 });
 

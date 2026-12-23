@@ -826,6 +826,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - The example time-ledger says on its page when the last read of all entries did not finish, so that the total can be
   incomplete, and names a minimum above 0. The page takes the minimum from the settings that the kit stores for the
   installation. Its own copy could keep the value of an installation that was removed while the server was down.
+- The example csv-time-import and the shape `import` always send `billable`: the value of the row, or the setting of its
+  project when the cell is empty. They left it out then, and Clockify made each such entry non-billable. The preview has
+  a column Billable.
 - The advice of `E_BARE_WRITE` names the `read` of `writeOnce` for a write that does not name its record, such as
   `invoiceItems.delete`. Without it, `writeOnce` gives up after one refusal for the rate limit.
 - `npm run ready` no longer takes the word "since" in the title of a test for a test of the first day of a new rate

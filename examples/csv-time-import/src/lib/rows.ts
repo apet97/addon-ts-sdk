@@ -33,7 +33,7 @@ export const PREVIEW_FIELDS = [
     name: "CSV file",
     accept: ".csv,text/csv",
     required: true,
-    description: `Save the file as UTF-8 text. It can have a maximum of ${MAX_ROWS} rows and about 1 MB. Use these columns: ${COLUMNS.join(", ")}. A time without an offset is in the time zone of the user.`,
+    description: `Save the file as UTF-8 text. It can have a maximum of ${MAX_ROWS} rows and about 1 MB. Use these columns: ${COLUMNS.join(", ")}. A time without an offset is in the time zone of the user. A row without a value for billable is billable when its project is.`,
   }),
 ];
 
@@ -46,12 +46,16 @@ export interface Entry {
   readonly projectId?: string;
   readonly taskId?: string;
   readonly tagIds?: readonly string[];
-  readonly billable?: boolean;
+  readonly billable: boolean;
 }
 
 export interface Named {
   readonly id: string;
   readonly name: string;
+}
+
+interface Project extends Named {
+  readonly billable?: boolean;
 }
 
 interface User extends Named {
@@ -62,7 +66,7 @@ interface User extends Named {
 /** The Clockify records that a preview resolves names against. */
 export interface Directory {
   readonly users: readonly User[];
-  readonly projects: readonly Named[];
+  readonly projects: readonly Project[];
   readonly tags: readonly Named[];
   /** The active tasks of one project. */
   tasks(projectId: string): Promise<readonly Named[]>;
@@ -77,7 +81,7 @@ export interface Mapping {
   readonly tags?: readonly Named[];
   readonly start: string;
   readonly end: string;
-  readonly billable?: boolean;
+  readonly billable: boolean;
 }
 
 /** A data row after validation. */
@@ -273,11 +277,12 @@ export async function readRow(
     problems.push("Write the duration as H:MM or as hours, for example 1.5.");
   if (!cell("end") && !cell("duration"))
     problems.push("Give an end or a duration.");
+  // Clockify makes an entry without this field not billable, also on a billable project. Its web app takes the setting of
+  // the project.
   const billable = cell("billable")
     ? BILLABLE[cell("billable").toLowerCase()]
-    : undefined;
-  if (cell("billable") && billable === undefined)
-    problems.push("Write billable as yes or no.");
+    : (project?.billable ?? false);
+  if (billable === undefined) problems.push("Write billable as yes or no.");
   let finish: number | undefined;
   if (start && !skipped && (end || !cell("end"))) {
     finish =
@@ -293,7 +298,13 @@ export async function readRow(
     )
       problems.push("The end and the duration do not agree.");
   }
-  if (problems.length || !user || !start || finish === undefined)
+  if (
+    problems.length ||
+    !user ||
+    !start ||
+    finish === undefined ||
+    billable === undefined
+  )
     return { row, outcome: "invalid", problem: problems.join(" ") };
   const entry: Entry = {
     userId: user.id,
@@ -303,7 +314,7 @@ export async function readRow(
     ...(project && { projectId: project.id }),
     ...(task && { taskId: task.id }),
     ...(tags.length > 0 && { tagIds: tags.map(({ id }) => id) }),
-    ...(billable !== undefined && { billable }),
+    billable,
   };
   // Clockify always refuses such an entry, but after the send the job cannot tell its answer from a lost one.
   const refusal = inputLimitRefusal("timeEntries.createForUser", entry);
@@ -329,7 +340,7 @@ export async function readRow(
       ...(tags.length > 0 && { tags: tags.map(named) }),
       start: entry.start,
       end: entry.end,
-      ...(billable !== undefined && { billable }),
+      billable,
     },
   };
 }

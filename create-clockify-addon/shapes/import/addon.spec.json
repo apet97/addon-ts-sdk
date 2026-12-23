@@ -131,6 +131,16 @@
       "by": "open",
       "reason": "The preview and the start of the job look for an equal entry."
     },
+    "billable": {
+      "question": "Is the entry of a row without a value for billable billable?",
+      "options": {
+        "project": "When its project is. The preview shows it for each row.",
+        "no": "No. Only a row that says yes is billable."
+      },
+      "choice": "project",
+      "by": "open",
+      "reason": "Clockify's web app does the same when a person picks a project."
+    },
     "undo": {
       "question": "Can the admin take an import back?",
       "options": {
