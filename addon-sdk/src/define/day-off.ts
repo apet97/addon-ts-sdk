@@ -3,6 +3,7 @@ import { isDay } from "./inputs";
 
 const NOON = 12;
 const WHOLE_DAY = 86_400_000;
+const MINUTE = 60_000;
 const WEEKDAYS = [
   "SUNDAY",
   "MONDAY",
@@ -96,19 +97,43 @@ function hoursOn(
   return start <= noon && noon <= end ? [[0, WHOLE_DAY]] : [];
 }
 
-/** Whether the requests take the whole working day. The same hours in two requests count once. */
-function takesAll(requests: readonly TimeOffRow[], day: string, person: WorkingPerson): boolean {
-  const capacity = milliseconds(person.workCapacity);
-  const hours = requests
-    .flatMap((request) => hoursOn(day, person.timeZone, request))
-    .sort(([a], [b]) => a - b);
-  let off = 0;
-  let until = 0;
-  for (const [from, to] of hours) {
-    off += Math.max(0, to - Math.max(from, until));
-    until = Math.max(until, to);
+const dayAfter = (day: string) => new Date(Date.parse(day) + WHOLE_DAY).toISOString().slice(0, 10);
+/** How long a day is on the clock of a time zone. */
+const lengthOf = (day: string, timeZone: string) =>
+  Date.parse(startOfDayIn(dayAfter(day), timeZone)) - Date.parse(startOfDayIn(day, timeZone));
+
+/** The hours that the requests take on a day, in order. The same hours in two requests count once. */
+function blocksOn(day: string, timeZone: string, requests: readonly TimeOffRow[]) {
+  const blocks: { from: number; to: number }[] = [];
+  const midnight = lengthOf(day, timeZone);
+  const hours = requests.flatMap((request) => hoursOn(day, timeZone, request));
+  for (const [from, end] of hours.sort(([a], [b]) => a - b)) {
+    // Clockify takes no end at midnight, so a request until then ends at 23:59 or so.
+    const to = end >= midnight - MINUTE ? Math.max(end, midnight) : end;
+    const last = blocks.at(-1);
+    if (last && from <= last.to) last.to = Math.max(last.to, to);
+    else blocks.push({ from, to });
   }
-  return hours.length > 0 && off >= capacity;
+  return blocks;
+}
+
+/** Whether the requests take the whole working day, or the whole night that begins on this day. */
+function takesAll(requests: readonly TimeOffRow[], day: string, person: WorkingPerson): boolean {
+  const { timeZone } = person;
+  const blocks = blocksOn(day, timeZone, requests);
+  if (!blocks.length) return false;
+  const capacity = milliseconds(person.workCapacity);
+  if (blocks.reduce((sum, { from, to }) => sum + to - from, 0) >= capacity) return true;
+  // Clockify takes a night only as two requests in hours: until midnight, and from midnight on the next day.
+  const nights = requests.filter(
+    ({ timeUnit, timeOffPeriod }) => timeUnit === "HOURS" && !timeOffPeriod?.halfDay,
+  );
+  const evening = blocksOn(day, timeZone, nights).at(-1);
+  const [morning] = blocksOn(dayAfter(day), timeZone, nights);
+  if (!evening || evening.to < lengthOf(day, timeZone) || !morning || morning.from > 0)
+    return false;
+  // A morning that fills a working day by itself is the next day off, and no part of a night.
+  return morning.to < capacity && evening.to - evening.from + morning.to >= capacity;
 }
 
 /** A date in another year. 29 February becomes 28 February in a year without one. */
@@ -134,12 +159,13 @@ function covers({ datePeriod, occursAnnually }: HolidayRow, day: string): boolea
  * reach somebody on a free day.
  *
  * Time off counts when it is approved and takes the whole working day, in one request or in several. A pending request is
- * no day off yet. A half day is none, except when other approved hours fill the rest. A holiday counts for the people and
- * the groups that it names.
+ * no day off yet. A half day is none, except when other approved hours fill the rest. A night belongs to the day on which
+ * it begins: 22:00 to 23:59 and 0:00 to 6:00 of the next day are a day off for somebody who works 8 hours. A holiday
+ * counts for the people and the groups that it names.
  *
  * Read `timeOff.list` from a day before to a day after, because Clockify compares instants and people live in different
- * time zones. Throws a RangeError for a day or a working time that cannot be read, and for an unknown time zone when the
- * person has time off.
+ * time zones. Throws a RangeError for a day that cannot be read. It throws one for an unknown time zone when the person
+ * has time off, and for a working time that cannot be read when some of it is on this day.
  */
 export function dayOff(
   day: string,

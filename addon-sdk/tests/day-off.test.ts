@@ -86,6 +86,45 @@ describe("dayOff", () => {
     expect(why([both], "2026-12-23")).toBeUndefined();
   });
 
+  it("counts a night for the day on which it begins", () => {
+    // Belgrade is one hour ahead of UTC. Clockify refuses a request that ends earlier in the day than it starts.
+    const evening = (day: string, from = "21:00") =>
+      request(`${day}T${from}:00Z`, `${day}T22:59:00Z`, { timeUnit: "HOURS" });
+    const morning = (before: string, to: string) =>
+      request(`${before}T23:00:00Z`, to, { timeUnit: "HOURS" });
+    const TUESDAY = "2026-12-22";
+    const night = [evening(MONDAY), morning(MONDAY, `${TUESDAY}T05:00:00Z`)];
+    expect(why(night)).toEqual(OFF);
+    expect(why(night, TUESDAY)).toBeUndefined();
+    expect(why(night, "2026-12-18")).toBeUndefined();
+    // A late shift until midnight is a day off without a morning.
+    expect(why([evening(MONDAY, "15:00")])).toEqual(OFF);
+    // One half of it is no night.
+    for (const part of night) expect(why([part])).toBeUndefined();
+    // A night that is shorter than the person works, and one that ends too early to reach the morning.
+    expect(why([evening(MONDAY), morning(MONDAY, `${TUESDAY}T04:00:00Z`)])).toBeUndefined();
+    expect(why([hours("20:00", "22:00"), night[1]!])).toBeUndefined();
+    // Two nights: the morning after the second one is no day off.
+    const two = [...night, evening(TUESDAY), morning(TUESDAY, "2026-12-23T05:00:00Z")];
+    expect([MONDAY, TUESDAY, "2026-12-23"].map((day) => why(two, day))).toEqual([
+      OFF,
+      OFF,
+      undefined,
+    ]);
+    // The whole next day off, as a day or in hours, does not make an evening off longer.
+    expect(why([evening(MONDAY), request("2026-12-21T23:00:00Z", "2026-12-22T22:59:59Z")])).toBe(
+      undefined,
+    );
+    expect(why([evening(MONDAY), morning(MONDAY, `${TUESDAY}T11:00:00Z`)])).toBeUndefined();
+    // The night of the change to summer time has 23 hours in its day.
+    const spring = { ...ana, workingDays: ["SUNDAY"], workCapacity: "PT7H" };
+    const long = [
+      request("2027-03-28T20:00:00Z", "2027-03-28T21:59:00Z", { timeUnit: "HOURS" }),
+      request("2027-03-28T22:00:00Z", "2027-03-29T03:00:00Z", { timeUnit: "HOURS" }),
+    ];
+    expect(why(long, "2027-03-28", spring)).toEqual(OFF);
+  });
+
   it("does not take a request that it cannot read for a day off", () => {
     expect(why([request(START, "")])).toBeUndefined();
     expect(why([request("", END, { timeUnit: "HOURS" })])).toBeUndefined();
@@ -136,7 +175,12 @@ describe("dayOff", () => {
   it("refuses a day and a working time that it cannot read", () => {
     expect(() => why([], "21.12.2026")).toThrow(RangeError);
     for (const workCapacity of ["", "8", "PT", "P1D"])
-      expect(() => why([], MONDAY, { ...ana, workCapacity }), workCapacity).toThrow(RangeError);
+      expect(
+        () => why([hours("08:00", "12:00")], MONDAY, { ...ana, workCapacity }),
+        workCapacity,
+      ).toThrow(RangeError);
+    // Who has no time off on this day works, however long.
+    expect(why([], MONDAY, { ...ana, workCapacity: "P1D" })).toBeUndefined();
     expect(why([hours("08:00", "15:30")], MONDAY, { ...ana, workCapacity: "PT7H30M" })).toEqual(
       OFF,
     );
