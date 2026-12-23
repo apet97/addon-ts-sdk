@@ -60,3 +60,25 @@ for (const [how, end] of [
         assert.ok(!names.includes(made.name), kind);
       }
     }));
+
+test("the token step repeats a 401 and records how often, and repeats nothing else", (t) =>
+  onTwin(t, "short-entries", async (stage, options) => {
+    const { fetch } = stage;
+    const token = "Clockify signs a token for the person who opens the page";
+    const run = async (...refusals) => {
+      stage.fetch = async (request) =>
+        request.url.endsWith("/token") && refusals.length
+          ? Response.json({ code: 4017 }, { status: refusals.shift() })
+          : fetch(request);
+      const steps = await runScenario(
+        { run: async () => undefined },
+        stage,
+        options,
+      );
+      return steps.find(({ step }) => step === token);
+    };
+    const { tries, refusedWith } = await run(401, 401);
+    assert.deepEqual({ tries, refusedWith }, { tries: 3, refusedWith: [4017] });
+    assert.equal((await run()).tries, 1);
+    await assert.rejects(run(403), /HTTP 403/);
+  }));

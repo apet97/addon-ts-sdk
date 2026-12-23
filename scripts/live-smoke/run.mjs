@@ -21,8 +21,10 @@ export async function runScenario(
     if (ended) throw new Error("The run has ended.");
     const started = Date.now();
     try {
-      const result = await run();
-      steps.push({ step: what, ms: Date.now() - started });
+      // What a step measures besides its time goes into the receipt.
+      const measured = {};
+      const result = await run(measured);
+      steps.push({ step: what, ms: Date.now() - started, ...measured });
       log.log(`ok      ${what} (${Date.now() - started} ms)`);
       return result;
     } catch (error) {
@@ -135,13 +137,25 @@ export async function runScenario(
       );
     const token = await step(
       "Clockify signs a token for the person who opens the page",
-      async () => {
-        const response = await stage.fetch(
-          new Request(`${backendUrl}/addon/user/${person.id}/token`, {
-            method: "POST",
-            headers: { "x-addon-token": authToken },
-          }),
-        );
+      async (measured) => {
+        measured.tries = 0;
+        // Clockify refuses the installation token until it has the add-on's answer to INSTALLED, and this script sees the
+        // event before that answer leaves.
+        const response = await until(async () => {
+          measured.tries++;
+          const answer = await stage.fetch(
+            new Request(`${backendUrl}/addon/user/${person.id}/token`, {
+              method: "POST",
+              headers: { "x-addon-token": authToken },
+            }),
+          );
+          if (answer.status !== 401) return answer;
+          const { code } = await answer.json().catch(() => ({}));
+          measured.refusedWith = [
+            ...new Set([...(measured.refusedWith ?? []), code ?? "no code"]),
+          ];
+          return undefined;
+        }, 15_000);
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         return (await response.text()).trim();
       },
@@ -203,7 +217,9 @@ export async function runScenario(
         step(`The page shows ${what}`, () =>
           until(async () => {
             const response = await stage.visit(
-              new Request(`${url}${page}?auth_token=${token}`),
+              new Request(
+                `${url}${page}${page.includes("?") ? "&" : "?"}auth_token=${token}`,
+              ),
             );
             if (!response.ok) throw new Error(`HTTP ${response.status}`);
             const html = await response.text();
