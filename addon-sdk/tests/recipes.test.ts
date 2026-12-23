@@ -650,8 +650,8 @@ test("the new link opens the same page after the old one ended", async (t) => {
     return { until, open: () => open(link!), decide: () => open(link!, {}) };
   };
   const first = await renew();
-  assert.equal(first.until, new Date(began + 30 * day).toISOString().slice(0, 10));
-  await advance(29 * day);
+  assert.equal(first.until, new Date(began + 92 * day).toISOString().slice(0, 10));
+  await advance(91 * day);
   const second = await renew();
   assert.equal((await first.open()).status, 200);
   await advance(2 * day);
