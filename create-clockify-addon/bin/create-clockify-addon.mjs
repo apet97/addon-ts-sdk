@@ -99,7 +99,7 @@ ${shapes.map(({ name, take }) => `                               ${name}: ${take
                                then check that the deployed /manifest answers 200 and validates.
   --force                      With --deploy: deploy even when npm run verify fails.
   --studio                     Run the add-on in the emulator with page previews, events and checks.
-  --host                       Install the add-on in a simulated workspace, open and screenshot each page,
+  --host                       Install the add-on in a simulated workspace, open each page (in Chrome with --screenshots),
                                deliver each declared webhook from a twin change, uninstall it and check
                                that no data remains. Prints a JSON report. Refuses non-loopback fetch
                                and Chrome traffic; other sockets need --offline.
