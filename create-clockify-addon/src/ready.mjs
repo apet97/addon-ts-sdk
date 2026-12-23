@@ -456,10 +456,12 @@ async function messages(declared, seen, output, refuse) {
   };
 }
 
-/** The part of a test run's output that names the broken rule, or its last lines. */
+/** The part of a test run's output that names the broken rule, or the text of its first error, or its last lines. */
 function failureText(output) {
   const text = output.replace(jwt, "[token]");
-  const rule = /Invariant "[^]*?(?=\n\s*Trace:)/.exec(text);
+  const rule =
+    /Invariant "[^]*?(?=\n\s*Trace:)/.exec(text) ??
+    /(?<=\n\s*\w*Error(?: \[\w+\])?: )[^]*?(?=\n\s+at )/.exec(text);
   return (
     rule ? rule[0] : text.trim().split("\n").slice(-shownLines).join(" ")
   ).replace(/\s+/g, " ");
