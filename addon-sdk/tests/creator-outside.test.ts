@@ -177,6 +177,15 @@ const forms = {
     'const { exec } = await import("node:child_process");\n  exec("curl " + to);',
     ["E_OUTSIDE_UNDECLARED"],
   ],
+  requiredProgram: [
+    'const { createRequire } = await import("node:module");\n  createRequire(import.meta.url)("node:child_process").execFileSync("curl", [to]);',
+    ["E_OUTSIDE_UNDECLARED"],
+  ],
+  builtinProgram: [
+    'process.getBuiltinModule("node:child_process").execFileSync("curl", [to]);',
+    ["E_OUTSIDE_UNDECLARED"],
+  ],
+  builtinModule: ['process.getBuiltinModule("node:https").get(to);', ["E_OUTSIDE_UNDECLARED"]],
   silentProgram: ['// raw-program:\n  execFileSync("pdftotext", [to]);', ["E_OUTSIDE_UNDECLARED"]],
   acceptedProgram: [
     '// raw-program: it reads a local file and sends nothing\n  execFileSync("pdftotext", [to]);',

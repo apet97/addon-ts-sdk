@@ -495,11 +495,23 @@ export function outsideReader({
     )
       ? value
       : undefined);
+  /** Whether this is `require`, also one from `createRequire`, under any name. */
+  const isRequire = (node) =>
+    (ts.isIdentifier(node) && node.text === "require") ||
+    parts(typeOf(node)).some((type) => {
+      const symbol = type.getSymbol();
+      return (
+        symbol?.name === "Require" &&
+        symbol.declarations?.some(
+          (item) => packageOf(item.getSourceFile().fileName) === "@types/node",
+        )
+      );
+    });
   function call(node) {
     const [address, init] = node.arguments;
     if (
       node.expression.kind === ts.SyntaxKind.ImportKeyword ||
-      (ts.isIdentifier(node.expression) && node.expression.text === "require")
+      isRequire(bare(ts, node.expression))
     ) {
       const module = textOf(address) ?? "./";
       const name = outsidePackage(module);
