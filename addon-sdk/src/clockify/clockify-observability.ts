@@ -64,6 +64,8 @@ const SENSITIVE =
  */
 const ERROR_CODE =
   /(?<![\w-])(?![\w-]{40})(?:[a-z]+(?:_[a-z]+)+|[A-Z]+(?:_[A-Z]+)+)(?=[.!"')\]}]*$)/;
+/** An address outside Clockify, below its host. A chat webhook and a private calendar have their secret in the path. */
+const ADDRESS_PATH = /\b(https?:\/\/(?![\w.-]+\.clockify\.me\/)[\w.:[\]-]+)\/[^\s"'<>`]+/gi;
 /** The errors that this module made. A second look would hide a route with the names of its query. */
 const copies = new WeakSet<object>();
 
@@ -72,12 +74,10 @@ function data(value: object, key: PropertyKey): unknown {
 }
 
 function safeText(value: unknown): string {
-  return typeof value === "string" &&
-    value.length <= MAX_TEXT &&
-    !hasAsciiControl(value) &&
-    !SENSITIVE.test(value.replace(ERROR_CODE, ""))
-    ? value
-    : REDACTED;
+  if (typeof value !== "string" || value.length > MAX_TEXT || hasAsciiControl(value))
+    return REDACTED;
+  const text = value.replace(ADDRESS_PATH, "$1/…");
+  return SENSITIVE.test(text.replace(ERROR_CODE, "")) ? REDACTED : text;
 }
 
 function errorRequest(error: object): Pick<AddonRequest, "method" | "path"> | undefined {

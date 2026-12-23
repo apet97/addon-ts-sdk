@@ -480,6 +480,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   other hour, and it says how many of the 168 it saw.
 - `input.wrong` of `--ready` names the action that accepted a wrong value when a page breaks on that value later. It
   blamed the query of the page before.
+- `secrets.stored` of `--ready` fails also when a page shows a secret again that a person typed, because everybody who
+  can open the page can then read it. Migration: show only whether there is one, with `set` of the `secret` field.
 - `secrets.stored` of `--ready` looks at the forms that the check fills in, so it also covers a form with a list or a
   date that the action needs.
 - `--ready` has the check `work.seen`. It fails when the add-on declares writes to Clockify and neither the run nor a
@@ -712,6 +714,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   or `INSTALLED` with it: change the settings of the admins, or remove the installation with its data.
   `verifyClockifyLifecycleRequest` and every route that uses it now answer 401 to a token with a `workspaceRole`. Update
   each add-on that runs an earlier version.
+- The log line of an error keeps only the host of an address outside Clockify (`https://hooks.slack.com/…`). The path of a
+  chat webhook or of a private calendar is a secret, and an error text of the add-on could bring it into the log.
 - `jobs.people` of `--ready` starts the jobs at 09:00 UTC of each day first, and goes on with the next hour when a run sends
   more queries than ever before. Before, the 30 seconds could end before the busiest hour. The check warns when they end
   before the seventh day. That stood in a line with `pass`.
