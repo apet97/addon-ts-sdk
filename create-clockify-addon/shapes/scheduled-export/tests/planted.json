@@ -34,5 +34,17 @@
     "file": "src/handlers/components.exports.ts",
     "from": "names.get(owner) ??",
     "to": "owner ??"
+  },
+  {
+    "bug": "an add-on that rounds the hours of each line",
+    "file": "src/lib/rows.ts",
+    "from": "round(entryHours(entry), 6)",
+    "to": "round(entryHours(entry), 2)"
+  },
+  {
+    "bug": "an add-on that does not say that a new address gives no data",
+    "file": "src/handlers/actions.rotate.ts",
+    "from": "(await ownerHasAccess(ctx.clockify, saved.value.owner))",
+    "to": "saved"
   }
 ]

@@ -19,7 +19,8 @@
       "accessLevel": "ADMINS"
     },
     "rotate": {
-      "accessLevel": "ADMINS"
+      "accessLevel": "ADMINS",
+      "uses": ["users.list"]
     },
     "revoke": {
       "accessLevel": "ADMINS"
@@ -40,12 +41,17 @@
     "period.runningTimers": {
       "choice": "skipped",
       "by": "open",
-      "reason": "The file holds finished entries only."
+      "reason": "The file holds finished entries only. Work that still runs at a fetch comes in a later file, when that file goes back to the day on which the work started."
     },
     "period.entryTypes": {
       "choice": "work",
       "by": "open",
       "reason": "Breaks, holidays and time off are not in the file."
+    },
+    "period.rounding": {
+      "choice": "exact",
+      "by": "open",
+      "reason": "The hours have six decimals, so the other tool can add up many lines and round the sum."
     },
     "people.viewers": {
       "choice": "recipients",
@@ -55,7 +61,7 @@
     "people.covered": {
       "choice": "everyone",
       "by": "open",
-      "reason": "The file has the entries of every person."
+      "reason": "The file has the entries of every person. Clockify documents that its list of people leaves out limited accounts, such as people who only use a kiosk. Their entries can be missing."
     },
     "people.inactiveUsers": {
       "choice": "included",

@@ -811,6 +811,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - The shape `bulk-fix` gives the real reason when a fix does not start, such as too many jobs of other workspaces. It
   always said "Another fix runs." Its page says that entries of limited accounts can be missing, as Clockify documents
   for its list of people.
+- The shape `scheduled-export` writes hours with six decimals in place of two, so the sum of a file is right for entries
+  of some minutes. The help of Days says to fetch at least one day more than the interval. A new address of a feed whose
+  admin left says that it gives no data. The page says that entries of limited accounts can be missing.
 - The advice of `E_BARE_WRITE` names the `read` of `writeOnce` for a write that does not name its record, such as
   `invoiceItems.delete`. Without it, `writeOnce` gives up after one refusal for the rate limit.
 - `npm run ready` no longer takes the word "since" in the title of a test for a test of the first day of a new rate

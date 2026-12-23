@@ -12,7 +12,7 @@ const handler: ComponentHandler<"components.exports"> = async (ctx) => {
   return defineComponent({
     ...page("components.exports"),
     body: [
-      "Each export is an address that another tool opens on its own schedule. It gives data only while the admin who made it is an admin. Whoever has the address gets the data.",
+      "Each export is an address that another tool opens on its own schedule. It gives data only while the admin who made it is an admin. Whoever has the address gets the data. Entries of limited accounts, such as people who only use a kiosk, can be missing.",
       table({
         caption: "Exports",
         rows: await feeds(ctx.storage),

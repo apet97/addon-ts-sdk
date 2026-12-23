@@ -26,7 +26,11 @@ const done = (world: InvariantWorld) => runs.get(world.clock)!;
 async function act(world: InvariantWorld, path: string, body: object) {
   const response = await world.action(path, body);
   if (!response.ok) throw new Error(`${path} answered ${response.status}.`);
-  return (await response.json()) as { feed: string; url: string };
+  return (await response.json()) as {
+    feed: string;
+    url: string;
+    message: string;
+  };
 }
 
 async function create(world: InvariantWorld) {
@@ -110,7 +114,9 @@ function expected(world: InvariantWorld) {
         personName(users, userId),
         projectName(world, projectId),
         text.startsWith("=") ? `'${text}` : text,
-        ((Date.parse(timeInterval.end!) - start) / HOUR).toFixed(2),
+        String(
+          Number(((Date.parse(timeInterval.end!) - start) / HOUR).toFixed(6)),
+        ),
       ];
     });
 }
@@ -143,7 +149,7 @@ export const invariants = defineInvariants({
           timeInterval: {
             start: new Date(start).toISOString(),
             // One timer still runs.
-            end: index === 5 ? null : new Date(start + HOUR / 2).toISOString(),
+            end: index === 5 ? null : new Date(start + HOUR / 6).toISOString(),
           },
         };
       }),
@@ -199,7 +205,7 @@ export const invariants = defineInvariants({
     {
       name: "the file has exactly the finished entries of its days",
       description:
-        "Each fetch gives one line for each finished working entry of the last full days in the zone of the export, oldest day first. A text that a spreadsheet would run has an apostrophe.",
+        "Each fetch gives one line for each finished working entry of the last full days in the zone of the export, oldest day first. The hours are exact enough to add up. A text that a spreadsheet would run has an apostrophe.",
       async check(world) {
         const { feed, url, maker } = done(world);
         if (!feed || maker !== "an admin") return;
@@ -278,9 +284,11 @@ export const invariants = defineInvariants({
       async run(world) {
         const state = done(world);
         if (!state.feed) return;
-        const { url } = await act(world, "/actions/rotate", {
+        const { url, message } = await act(world, "/actions/rotate", {
           feed: state.feed,
         });
+        if (message.includes("gives no data") === (state.maker === "an admin"))
+          throw new Error(`The maker is now ${state.maker}: ${message}`);
         state.old.push(state.url);
         state.url = url;
       },
