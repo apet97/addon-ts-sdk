@@ -37,6 +37,10 @@ export type AddonErrorSource = "router" | "job" | "storage" | "health" | "expres
 export interface AddonErrorContext {
     readonly source: AddonErrorSource;
     readonly request?: AddonRequest;
+    /** The job that failed, by its name in `jobs`. */
+    readonly job?: string;
+    /** The workspace of the job or of the install migration that failed. */
+    readonly workspaceId?: string;
     /** @deprecated Adapters omit native requests because they can contain credentials. */
     readonly nativeRequest?: unknown;
 }
@@ -861,8 +865,8 @@ export interface RedactedClockifyError extends Error {
 }
 /** Copy bounded error chains without provider text, headers, payloads, or original stacks. */
 export declare function redactClockifyError(error: unknown): RedactedClockifyError;
-/** Format an add-on failure as one redacted line: its source, the request method and path, and each message in its cause chain. */
-export declare function formatAddonError(error: unknown, { source, request }: AddonErrorContext): string;
+/** Format an add-on failure as one redacted line: its source, the job, the workspace, the request method and path, and each message in its cause chain. */
+export declare function formatAddonError(error: unknown, { source, request, job, workspaceId }: AddonErrorContext): string;
 /** Write an add-on failure to stderr as one redacted line. The runtime uses it when the application passes no onError. */
 export declare function logAddonError(error: unknown, context: AddonErrorContext): void;
 ```
@@ -924,6 +928,10 @@ export interface ClockifyTokenCodec {
 export declare function createClockifyAesGcmTokenCodec(key: ClockifyAesGcmKey, { keyId }?: {
     readonly keyId?: string;
 }): ClockifyTokenCodec;
+/**
+ * A codec that writes with the new key and reads with either one. A `/define` add-on that starts with it saves each
+ * stored token and secret with the new key, and tells `onError` when the old key can go.
+ */
 export declare function createRotatingClockifyTokenCodec(newCodec: ClockifyTokenCodec, oldCodec: ClockifyTokenCodec): ClockifyTokenCodec & {
     migrate(encoded: string, context?: string): Promise<string>;
 };
@@ -4879,8 +4887,8 @@ export interface RedactedClockifyError extends Error {
 }
 /** Copy bounded error chains without provider text, headers, payloads, or original stacks. */
 export declare function redactClockifyError(error: unknown): RedactedClockifyError;
-/** Format an add-on failure as one redacted line: its source, the request method and path, and each message in its cause chain. */
-export declare function formatAddonError(error: unknown, { source, request }: AddonErrorContext): string;
+/** Format an add-on failure as one redacted line: its source, the job, the workspace, the request method and path, and each message in its cause chain. */
+export declare function formatAddonError(error: unknown, { source, request, job, workspaceId }: AddonErrorContext): string;
 /** Write an add-on failure to stderr as one redacted line. The runtime uses it when the application passes no onError. */
 export declare function logAddonError(error: unknown, context: AddonErrorContext): void;
 ```
@@ -4942,6 +4950,10 @@ export interface ClockifyTokenCodec {
 export declare function createClockifyAesGcmTokenCodec(key: ClockifyAesGcmKey, { keyId }?: {
     readonly keyId?: string;
 }): ClockifyTokenCodec;
+/**
+ * A codec that writes with the new key and reads with either one. A `/define` add-on that starts with it saves each
+ * stored token and secret with the new key, and tells `onError` when the old key can go.
+ */
 export declare function createRotatingClockifyTokenCodec(newCodec: ClockifyTokenCodec, oldCodec: ClockifyTokenCodec): ClockifyTokenCodec & {
     migrate(encoded: string, context?: string): Promise<string>;
 };
@@ -12407,6 +12419,7 @@ export interface AddonSecrets {
     /** Delete a secret. Returns whether there was one. */
     delete(name: string): Promise<boolean>;
 }
+export declare const secretContext: (workspaceId: string, addonId: string, name: string) => string;
 /** Secrets kept in `storage`. The name and the installation are authenticated, so a value read in another place fails. */
 export declare function addonSecrets(storage: WorkspaceData, workspaceId: string, addonId: string, codec: ClockifyTokenCodec | undefined, durable: boolean): AddonSecrets;
 ```
@@ -13892,6 +13905,8 @@ export declare function variableProblems(outside: OutsideDeclarations | undefine
 export interface OutsideTarget {
     /** The whole address. It can hold a token, so do not store or log it. */
     readonly address: string;
+    /** Whether a person types the address in the add-on. Otherwise only the owner of the add-on can correct it. */
+    readonly typed: boolean;
     /** Why the add-on does not call a typed address, as far as its text tells. `call` throws it too. */
     readonly refused: OutsideAddressError | undefined;
     /**
@@ -15276,6 +15291,7 @@ export {};
 ### runtime/shared.d.ts
 
 ```ts
+import { type ClockifyTokenCodec } from "../clockify/clockify-installation-store.js";
 import type { CompiledAddon, RuntimeEnv, Store } from "../define/index.js";
 export interface RuntimeOptions extends RuntimeEnv {
     readonly publicBaseUrl?: string;
@@ -15290,5 +15306,10 @@ export declare function configuration(addon: CompiledAddon, options: RuntimeOpti
     parentOrigin: string;
     developer: boolean;
 };
+/**
+ * The codec of the add-on. With `ADDON_KEY_NEW`, 32 random bytes in base64, it reads with either key and writes with
+ * the new one, and the start saves everything that is stored with the new key.
+ */
+export declare function configuredCodec(codec: ClockifyTokenCodec | undefined, env: Bindings): ClockifyTokenCodec | undefined;
 export declare function configuredStore(addon: CompiledAddon, options: RuntimeOptions, runtime: "node" | "worker"): Store | undefined;
 ```

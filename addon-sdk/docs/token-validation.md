@@ -62,6 +62,7 @@ Measured on developer.clockify.me on 2026-12-20, with an add-on that the workspa
 | Installation token (`INSTALLED` body `authToken`, sent as `X-Addon-Token`) | `addonId`, `backendUrl`, `exp`, `iat`, `iss`, `jti`, `locationsUrl`, `ptoUrl`, `reportsUrl`, `screenshotsUrl`, `sub`, `type`, `user`, `workspaceId` | 3,153,600,000 s (100 years) |
 | Component token (`auth_token` query parameter, owner)                      | The same, plus `language`, `theme`, `workspaceRole` (`OWNER`)                                                                                       | 1,800 s (30 minutes)        |
 
+- The lifecycle tokens of `INSTALLED`, `STATUS_CHANGED`, `SETTINGS_UPDATED` and `DELETED` and the webhook tokens (`Clockify-Signature`) carried `addonId`, `exp`, `iat`, `iss`, `jti`, `sub`, `type` and `workspaceId`, and no `workspaceRole` (measured on 2026-12-23 with one installation).
 - The installation token's `user` is the `addonUserId` of the `INSTALLED` body. It is the add-on's own user, not the installer (`asUser`), and not a member in the workspace's user list. The kit's `INSTALLED` handler rejects a token whose `user` differs from `addonUserId`.
 - The component token's `user` equals the `userId` query parameter of the iframe. The iframe URL carries `auth_token`, `userId` and `initialUrl`.
 - Neither token carried `timezone`, a plan or `apiUrl`. Without `timezone`, `ctx.timeZone` is `UTC`. When a handler needs the viewer's zone, `viewerCalendar(ctx.clockify, ctx.claims)` reads it from the profile.

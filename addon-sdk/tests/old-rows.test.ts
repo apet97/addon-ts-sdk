@@ -11,7 +11,7 @@ const stores = [
   ["node", "postgres"],
 ] as const;
 const compile = (
-  [runtime, store]: (typeof stores)[number],
+  [runtime, store]: readonly [string, string],
   ...versions: readonly (readonly string[])[]
 ) =>
   compileSpec({
