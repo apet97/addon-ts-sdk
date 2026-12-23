@@ -98,7 +98,8 @@ export async function serve(
   compiled: CompiledAddon,
   options: ServeOptions = {},
 ): Promise<RunningAddon> {
-  const { env = process.env, host = "127.0.0.1", listener = true } = options;
+  const { env = process.env, listener = true } = options;
+  const host = options.host ?? variable(env, "LISTEN_HOST") ?? "127.0.0.1";
   const requested = listenPort(options.port ?? variable(env, "PORT") ?? 8080);
   const onError = errorReporter(options.onError);
   let instance: AddonInstance | undefined;

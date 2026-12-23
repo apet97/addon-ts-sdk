@@ -581,6 +581,19 @@ describe("Node runtime", { timeout: 20000 }, () => {
     expect((await fetch(running.url + "/healthz")).status).toBe(200);
   });
 
+  it("listens on the address in LISTEN_HOST, which a container needs", async () => {
+    const running = await serve(defineAddon({ ...definition, store: "memory" }), {
+      port: 0,
+      env: {
+        CLOCKIFY_PARENT_ORIGIN: parentOrigin,
+        PUBLIC_BASE_URL: origin,
+        LISTEN_HOST: "0.0.0.0",
+      },
+    });
+    onTestFinished(() => running.close());
+    expect(running.server.address()).toMatchObject({ address: "0.0.0.0" });
+  });
+
   it("supports listener-free startup, trusted request IDs and a borrowed store", async () => {
     const db = createSqliteDatabase(":memory:");
     const app = defineAddon({ ...definition, store: "sqlite" });

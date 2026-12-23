@@ -310,6 +310,8 @@ const variables = {
   ALLOW_EPHEMERAL_STORAGE:
     "`true` keeps data in memory when no database is set. The data is lost when the process stops. Local development only.",
 };
+  LISTEN_HOST:
+    "The address to listen on. The default is `127.0.0.1`. Set `0.0.0.0` in a container, or behind a proxy on another machine.",
 
 const fail = (message) => {
   throw new Error(message);

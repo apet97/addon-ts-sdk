@@ -126,6 +126,7 @@ const reserved = new Set([
   "DATABASE_URL",
   "DB",
   "DEVELOPER_MODE",
+  "LISTEN_HOST",
   "PORT",
   "PUBLIC_BASE_URL",
   OUTSIDE_LOCAL_ORIGIN,

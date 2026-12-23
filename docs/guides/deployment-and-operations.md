@@ -51,7 +51,7 @@ For PostgreSQL, omit `--external:pg --external:pg-native`, so that the driver is
 
 ## Startup, health and shutdown
 
-The generated Node entry point loads an optional local `.env` when you start it directly. A host can supply the variables in the process environment. `PORT` is a decimal integer in `0..65535`, default `8080`, and startup reports the bound port. `PORT=0` takes a free port.
+The generated Node entry point loads an optional local `.env` when you start it directly. A host can supply the variables in the process environment. `PORT` is a decimal integer in `0..65535`, default `8080`. `PORT=0` takes a free port. The server listens on `127.0.0.1`. In a container, or behind a proxy on another machine, set `LISTEN_HOST=0.0.0.0`.
 
 Probe the running service before you install it:
 
