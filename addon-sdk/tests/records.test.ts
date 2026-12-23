@@ -257,7 +257,7 @@ describe("people", () => {
   });
 
   it("throws when a project manager comes without the projects of the role", async () => {
-    // The first form is the only one in the recordings.
+    // The recordings have `entities` with the ID and the name of each project.
     for (const role of [
       { role: "PROJECT_MANAGER" },
       { role: "PROJECT_MANAGER", entities: ["website"] },
