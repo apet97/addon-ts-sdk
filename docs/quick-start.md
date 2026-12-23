@@ -7,18 +7,16 @@ start from a working add-on, see [Getting started](getting-started.md).
 You need Node 24.15 or later to build an add-on: this repository, the creator and every generated project use it. The published packages also run in an application on Node 22.13 or later. You need a Clockify developer workspace
 and a public HTTPS URL (a tunnel is fine) for the last step only. Everything before it runs offline.
 
-> **From source, until version 2 is on npm.** The `npx -p ...` commands below fetch 1.3.1, which
-> has no `--workflow` or `--spec`. Set up a source checkout as the
-> [README](../README.md#build-your-first-add-on) shows instead. Then use
-> `npm run local:new -- ../my-addon --request "..."` for step 1
-> and `npx create-clockify-addon . <options>` inside the project for every later command. Skip
-> `npm install`: the project's `node_modules` links to the checkout.
+> Until version 2 is on npm, the commands need a source checkout: set it up as the
+> [README](../README.md#build-your-first-add-on) shows. From npm, `npm run local:new -- <directory>` becomes
+> `npx -p create-clockify-addon@2 -p @apet97/clockify-addon-sdk -p @apet97/clockify115-sdk create-clockify-addon <directory>`,
+> and `npm install` follows each generation.
 
 ## 1. Turn the request into a spec
 
 ```sh
-npx -p create-clockify-addon -p @apet97/clockify-addon-sdk -p @apet97/clockify115-sdk \
-  create-clockify-addon ./my-addon --request "<what the add-on should do>"
+npm run local:new -- ../my-addon --request "<what the add-on should do>"   # in the checkout
+cd ../my-addon
 ```
 
 This writes `workflow/request.md`, a starter `addon.spec.json` and `workflow/invariants.ts`. Fill
@@ -30,28 +28,25 @@ in [`llms.txt`](../llms.txt) are complete to start from. Write the business rule
 implies as invariants, then get the plan approved:
 
 ```sh
-npx create-clockify-addon ./my-addon --workflow propose
-npx create-clockify-addon ./my-addon --workflow approve --by "<reviewer>"
+npx create-clockify-addon . --workflow propose
+npx create-clockify-addon . --workflow approve --by "<reviewer>"
 ```
 
 `propose` writes `workflow/PROPOSAL.md` with the questions that the request leaves open, the spec, the
 plan of API effects from the behaviour model, the invariants and the risks. Ask the requester the open
 questions, write the answers in `decisions` in the spec and propose again: `approve` refuses while a
 question has no answer. A person reviews it and approves it by running `approve` in
-their own terminal and typing the one-time code it shows. An agent cannot complete that step; a run
-with no person present can only record an approval marked unattended with `--unattended`. After approval,
-`--workflow generate` writes the project and `--workflow run` takes every remaining step (verify,
-audit, preview) in order and stops at the first one that is not done. The
-[request workflow guide](guides/request-to-addon.md) covers each step. The steps below are the
-same checks run by hand, and the path for a spec you already have.
+their own terminal and typing the one-time code it shows. An agent cannot complete that step. It uses
+`--unattended` only when the person tells it to, or when nobody can answer in this run. After approval,
+`--workflow run` takes every remaining step (generate, verify, audit, preview) in order and stops at the
+first one that is not done. The [request workflow guide](guides/request-to-addon.md) covers each step. The
+steps below are the same checks run by hand.
 
 ## 2. Generate the project
 
 ```sh
-npx -p create-clockify-addon -p @apet97/clockify-addon-sdk -p @apet97/clockify115-sdk \
-  create-clockify-addon ./my-addon --spec ./addon.spec.json
-cd my-addon
-npm install
+npx create-clockify-addon . --workflow generate                      # an approved request
+npm run local:new -- ../my-addon --spec ../addon.spec.json   # or, in the checkout, a spec that you have
 ```
 
 The generator writes the manifest, the exact scopes from each `uses` list, typed handler
@@ -62,14 +57,18 @@ signatures, a signed offline test and the agent skill. Write the handlers in `sr
 
 ```sh
 npm run format
+npm run answers   # with pages or actions: records what they answer
 npm run verify
 ```
+
+Change `workflow/invariants.ts` as often as you need: `npm test` runs it without an approval. Propose it again once,
+when the rules hold.
 
 `npm run format` formats the files you wrote. `npm run verify` type-checks, checks that the spec,
 handlers and generated files agree, and runs the signed offline test against the Clockify emulator.
 Then it plants bugs in copies of the project and fails when a run proves that no test notices one.
-`npm run answers` records the answers of your pages and actions for `tests/answers.test.ts`, which
-notices most of them. Read what it recorded.
+`tests/answers.test.ts` notices most of them, with the answers that `npm run answers` recorded. Read them: they
+show what the code does, not what is right.
 `npm run verify` also fails while a handler that calls Clockify, or a webhook, job, action, view, link or projection, is
 still the generated stub.
 
@@ -94,8 +93,8 @@ policy, lifecycle cleanup and response time. Fix each `fail` line and run it aga
 
 ## 6. Install it in the developer workspace
 
-Start the add-on with `PUBLIC_BASE_URL` set to its public HTTPS origin and
-`CLOCKIFY_PARENT_ORIGIN=https://developer.clockify.me`, then confirm the manifest answers:
+Put [these variables](getting-started.md#configure-it) in `.env`, with the public HTTPS origin as `PUBLIC_BASE_URL`.
+Then confirm that the manifest answers:
 
 ```sh
 npm start

@@ -89,11 +89,12 @@ export function pinnedScripts(scripts) {
 }
 
 const codec = `import {createClockifyAesGcmTokenCodec, type ClockifyTokenCodec} from "${sdk}";
+import {AddonDefinitionError} from "${sdk}/define";
 
 export function tokenCodec(secret:unknown): ClockifyTokenCodec {
-  if (typeof secret !== "string" || !secret) throw new Error("Set ADDON_KEY to a base64-encoded 32-byte secret.");
+  if (typeof secret !== "string" || !/^[A-Za-z0-9+/]{43}=?$/.test(secret))
+    throw new AddonDefinitionError("Set ADDON_KEY to 32 random bytes in base64, for example from: openssl rand -base64 32");
   const bytes = Uint8Array.from(atob(secret), char=>char.charCodeAt(0));
-  if(bytes.length !== 32) throw new Error("ADDON_KEY must decode to 32 bytes.");
   let pending:Promise<ClockifyTokenCodec> | undefined;
   const load=()=>pending ??= crypto.subtle.importKey("raw",bytes,"AES-GCM",false,["encrypt","decrypt"])
     .then(key=>createClockifyAesGcmTokenCodec(key));
@@ -370,7 +371,7 @@ ${cronLine}
       import {addon} from "./generated/addon.js";
       ${d1 ? 'import {env} from "cloudflare:workers";' : ""}
       ${memory ? "" : 'import {tokenCodec} from "./generated/codec.js";'}
-      ${worker ? "export default" : "await"} ${start}(addon${memory ? "" : `, {codec:tokenCodec(${d1 ? 'Reflect.get(env,"ADDON_KEY")' : "process.env.ADDON_KEY"})}`});`,
+      ${worker ? "export default" : "await"} ${start}(addon${memory ? "" : `, {codec:()=>tokenCodec(${d1 ? 'Reflect.get(env,"ADDON_KEY")' : "process.env.ADDON_KEY"})}`});`,
     ...(!memory && { "src/generated/codec.ts": header + codec }),
     "tests/addon.e2e.test.ts": e2e(plan),
     ...(harness && { "tests/twin.ts": twinHelper(spec) }),

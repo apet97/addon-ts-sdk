@@ -11463,7 +11463,7 @@ import { type AuthorInput, type Definition } from "./definition.js";
 import { type AddonInstance } from "./instance.js";
 import type { ManagedSettings } from "./settings.js";
 import type { Allowed, UnverifiedOperation } from "./policy.js";
-export { AddonDefinitionError, type JsonValue } from "./common.js";
+export { AddonDefinitionError, type JsonOf, type JsonValue } from "./common.js";
 export { json, httpResponse, HttpError, type JsonResult, type HttpResult } from "./responses.js";
 export { isDay, readBody, readQuery, type InputDeclaration, type InputType, type InputValues, type PathParams, type TimeWindow, } from "./inputs.js";
 export { COMPLETE_LIST, csv, dayWindow, entryHours, entryMilliseconds, hoursToMilliseconds, listAll, projectNames, round, timeEntriesIn, workspaceCurrency, type EntryOptions, type EntryType, } from "./reports.js";
@@ -11539,6 +11539,9 @@ export declare function redefineAddon(addon: CompiledAddon, changes: Partial<Omi
 export declare class AddonDefinitionError extends Error {
     readonly name = "AddonDefinitionError";
 }
+/** What keeps the add-on from starting. The SDK writes the text, so a log shows it without redaction. */
+export declare class AddonStartError extends AddonDefinitionError {
+}
 export type Collection<T> = readonly T[] | Readonly<Record<string, T>>;
 export declare function entries<T extends {
     readonly id?: string;
@@ -11546,6 +11549,13 @@ export declare function entries<T extends {
 export type JsonValue = string | number | boolean | null | readonly JsonValue[] | {
     readonly [name: string]: JsonValue;
 };
+/**
+ * `T` where JSON keeps it, and `never` for each part that JSON loses, such as a function, a Date or undefined. A type of
+ * the project fits as `interface` too, which TypeScript never takes for a `JsonValue`.
+ */
+export type JsonOf<T> = T extends string | number | boolean | null ? T : T extends readonly (infer Item)[] ? readonly JsonOf<Item>[] : T extends (...given: never) => unknown ? never : T extends object ? {
+    readonly [K in keyof T]: JsonOf<T[K]>;
+} : never;
 export declare function snapshot<T>(value: T, seen?: WeakMap<object, object>): T;
 export declare function assertManifestJson(value: unknown, ancestors?: Set<object>): void;
 export declare function requireParentOrigin(value: unknown): string;
@@ -11784,7 +11794,7 @@ export declare function workspaceCurrency(clockify: {
 type Cell = string | number | boolean | null | undefined;
 /**
  * A CSV file response (RFC 4180, `\n` line ends, UTF-8): the header row, then one line per row. With
- * `filename`, browsers download it under that name.
+ * `filename`, browsers download it under that name, and the page script saves it when an action returns it.
  *
  * A spreadsheet runs a text that starts with `=`, `+`, `-`, `@`, a tab or a carriage return as a formula, and people
  * write such texts in Clockify. The file has an apostrophe before it. Pass a number as a number: it stays as it is.
@@ -11814,8 +11824,8 @@ export declare function instantOf(wallClock: number, timeZone: string): {
     readonly skipped: boolean;
 };
 /**
- * The instant when a clock in a time zone shows `hour` on a YYYY-MM-DD day, as an ISO string. 9 is 09:00 and 9.5 is
- * 09:30. Use it instead of adding hours to the start of a day: on the day of a clock change the start of the day plus
+ * The instant when a clock in a time zone shows `hour` on a YYYY-MM-DD day, as an ISO string: compare it with `ctx.now()`
+ * through `Date.parse`. 9 is 09:00 and 9.5 is 09:30. Use it instead of adding hours to the start of a day: on the day of a clock change the start of the day plus
  * nine hours is 08:00 or 10:00. An hour that the clock shows twice is the first one. An hour that the clock skips is
  * read with the offset before the change, so 02:30 becomes 03:30. Throws a RangeError for a bad day, hour or zone.
  */
@@ -13458,9 +13468,10 @@ export type LinkContext<U extends Uses = never, S = Values> = Pick<HandlerContex
     readonly expiresAt: number;
 };
 /**
- * A public page for people without a Clockify account, opened only through a signed link. With `feed: true` it is a
- * pull endpoint instead, for tools such as Excel or Power BI: GET with the credential in the `key` query parameter or
- * an `Authorization: Bearer` header returns the handler's response as it is, the URL has no expiry, and
+ * A public page for people without a Clockify account, opened only through a signed link. With `feed: true` it is an
+ * endpoint for another system instead: GET with the credential in the `key` query parameter or an `Authorization: Bearer`
+ * header returns the handler's response as it is, for tools such as Excel or Power BI. With `submit`, a POST with the same
+ * credential delivers something, such as the webhook of a CRM or a Slack command. The URL has no expiry, and
  * `ctx.links.revoke` or a new `ctx.links.url` for the same subject stops it.
  */
 export type Link<U extends Uses = never, S = Values, Body = unknown> = OperationList<U> & {
@@ -13474,7 +13485,10 @@ export type Link<U extends Uses = never, S = Values, Body = unknown> = Operation
     handler(ctx: LinkContext<U, S>): Result<HandlerResponse>;
     /** Validate a submission. Throw to reject it with HTTP 400. */
     readonly parseBody?: (input: unknown) => Body;
-    /** Handle a same-origin POST from the link page. */
+    /**
+     * Handle a same-origin POST from the link page, or a POST of another system to a feed. `ctx.body` is the parsed JSON, or
+     * the text of another body.
+     */
     submit?(ctx: LinkContext<U, S> & {
         readonly body: Body;
     }): Result;
@@ -13901,6 +13915,8 @@ export declare function variableProblems(outside: OutsideDeclarations | undefine
     readonly name: string;
     readonly message: string;
 }[];
+/** Refuse a missing or malformed operator variable. The message names each of them. */
+export declare function requireVariables(...given: Parameters<typeof variableProblems>): void;
 /** One address of a service, for a call with the checks of `ctx.outside.<id>.fetch()`. */
 export interface OutsideTarget {
     /** The whole address. It can hold a token, so do not store or log it. */
@@ -14508,7 +14524,7 @@ export {};
 
 ```ts
 import { type SqlDatabase, type SqlMigration, type SqlStatement } from "../stores/sql.js";
-import { type JsonValue } from "./common.js";
+import { type JsonOf, type JsonValue } from "./common.js";
 import { InstallationRemoved } from "./context.js";
 /** One stored value with the revision that a conditional write compares. */
 export interface DataItem<T = JsonValue> {
@@ -14530,7 +14546,7 @@ export type DataWrite = {
 export interface WorkspaceData {
     get<T = JsonValue>(collection: string, key: string): Promise<DataItem<T> | undefined>;
     /** Write a value. With `expectedRevision`, write only if the stored revision matches; 0 means the key must not exist. */
-    put(collection: string, key: string, value: JsonValue, options?: {
+    put<T>(collection: string, key: string, value: JsonValue | (T & JsonOf<T>), options?: {
         readonly expectedRevision?: number;
     }): Promise<DataWrite>;
     /** Delete a value, optionally only at `expectedRevision`. Returns whether a value was deleted. */
@@ -15094,6 +15110,7 @@ export type PageActions = Readonly<Record<string, readonly (readonly [label: str
 /**
  * The browser module for component, settings and link pages. Serve it as a module asset.
  * It sends forms with the page credential, shows field errors and results in live regions,
+ * saves the file of an action that answers with `content-disposition: attachment`,
  * empties secret fields after a save, pages tables and lists, copies read-only values,
  * loads link page content and adds the page actions. After an action succeeds, it asks the page
  * handler for the page again and shows the new content, so the handler alone draws the page.
@@ -15293,7 +15310,9 @@ export {};
 ```ts
 import { type ClockifyTokenCodec } from "../clockify/clockify-installation-store.js";
 import type { CompiledAddon, RuntimeEnv, Store } from "../define/index.js";
-export interface RuntimeOptions extends RuntimeEnv {
+export interface RuntimeOptions extends Omit<RuntimeEnv, "codec"> {
+    /** Encrypts the stored tokens. A function runs at the start, which then names a wrong key with everything else that is wrong. */
+    readonly codec?: ClockifyTokenCodec | (() => ClockifyTokenCodec);
     readonly publicBaseUrl?: string;
     readonly allowLocalRequestOrigin?: boolean;
     readonly allowEphemeralStorage?: boolean;
@@ -15301,15 +15320,22 @@ export interface RuntimeOptions extends RuntimeEnv {
 export type Bindings = Readonly<Record<string, unknown>>;
 export declare function variable(env: Bindings, name: string): string | undefined;
 export declare function enabled(env: Bindings, name: string): boolean;
-export declare function configuration(addon: CompiledAddon, options: RuntimeOptions, env: Bindings, requestUrl?: string): {
-    publicOrigin: string;
-    parentOrigin: string;
-    developer: boolean;
+/** Read every part of the configuration, so that one failed start names everything that is missing or wrong. */
+export declare function readAll<T extends object>(parts: {
+    readonly [K in keyof T]: () => T[K];
+}): T;
+/** The two origins of the add-on, each to read with `readAll`. */
+export declare function origins(addon: CompiledAddon, options: RuntimeOptions, env: Bindings, requestUrl?: string): {
+    publicOrigin: () => string;
+    parent: () => {
+        parentOrigin: string;
+        developer: boolean;
+    };
 };
-/**
- * The codec of the add-on. With `ADDON_KEY_NEW`, 32 random bytes in base64, it reads with either key and writes with
- * the new one, and the start saves everything that is stored with the new key.
- */
-export declare function configuredCodec(codec: ClockifyTokenCodec | undefined, env: Bindings): ClockifyTokenCodec | undefined;
+/** What both runtimes read beside the origins: the key of the stored tokens and the variables of the operator. */
+export declare function secrets({ definition }: CompiledAddon, options: RuntimeOptions, env: Bindings): {
+    codec: () => ClockifyTokenCodec | undefined;
+    variables: () => Readonly<Record<string, unknown>>;
+};
 export declare function configuredStore(addon: CompiledAddon, options: RuntimeOptions, runtime: "node" | "worker"): Store | undefined;
 ```

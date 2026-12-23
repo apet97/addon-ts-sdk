@@ -22,12 +22,18 @@ it("starts no project with a build that is not of the source beside it, and link
   // The creator asks for npm install where it finds no packages.
   write(
     "create-clockify-addon/bin/create-clockify-addon.mjs",
-    'import { existsSync } from "node:fs";\nconsole.log("created, packages:", existsSync("node_modules"));\n',
+    `import { existsSync, writeFileSync } from "node:fs";
+const [directory, option, file] = process.argv.slice(2);
+if (option === "--spec" && !existsSync(file)) throw new Error("no " + file);
+if (option === "--spec") writeFileSync(directory + "/wrangler.toml", "");
+console.log("created, packages:", existsSync(directory + "/node_modules"));
+`,
   );
   write("addon-sdk/src/index.ts", "export const every = 1;\n");
 
   const node = (...args: string[]) => {
-    const run = spawnSync(process.execPath, args, { cwd: checkout, encoding: "utf8" });
+    const env = { ...process.env, INIT_CWD: home };
+    const run = spawnSync(process.execPath, args, { cwd: checkout, env, encoding: "utf8" });
     return { status: run.status, output: run.stdout + run.stderr };
   };
   const project = join(home, "my-addon");
@@ -61,9 +67,16 @@ it("starts no project with a build that is not of the source beside it, and link
     status: 0,
     output: expect.stringContaining("created, packages: true"),
   });
-  expect(
-    node("scripts/local-new.mjs", join(home, "from-spec"), "--spec", "addon.spec.json"),
-  ).toEqual({ status: 0, output: expect.stringContaining("created, packages: true") });
+  // The file is where the command ran, not in the new directory.
+  writeFileSync(join(home, "addon.spec.json"), "{}");
+  const worker = node("scripts/local-new.mjs", "from-spec", "--spec", "addon.spec.json");
+  expect(worker).toEqual({
+    status: 0,
+    output: expect.stringContaining("created, packages: true"),
+  });
+  // npm start of a Worker project would end with "wrangler: not found".
+  expect(worker.output).toContain("npx wrangler@4 dev");
+  expect(start().output).not.toContain("wrangler");
   // What the editor or the system puts there is no source.
   write("addon-sdk/src/.DS_Store", "x");
   expect(start().status).toBe(0);

@@ -241,6 +241,19 @@ const kinds = ["save"] as const;`,
     expect(message).toMatch(/TS2345 /);
   });
 
+  it("refuses a rule that compares with a time as text, which never fails", async () => {
+    const message = await refused(
+      spec,
+      suite({
+        before: 'import { clockHourIn } from "@apet97/clockify-addon-sdk/define";',
+        step: 'if (world.now() < +clockHourIn("2026-12-04", 15, "UTC")) world.note("closed");',
+      }),
+    );
+    expect(message).toMatch(
+      /E_TIME_TEXT workflow\/invariants\.ts:\d+ .*\+clockHourIn\("2026-12-04", 15, "UTC"\)\. .*Date\.parse/,
+    );
+  });
+
   it("refuses invariants that the lint of the project refuses, before a person approves them", async () => {
     const message = await refused(
       spec,

@@ -1,4 +1,5 @@
 import { redactAddonRequest, type AddonErrorContext } from "../shared/addon";
+import { AddonStartError } from "../define/common";
 import { AddonStorageError } from "../shared/errors";
 import { readFirstOf } from "../shared/unnamed-record";
 import type { AddonMiddleware } from "../shared/handler";
@@ -174,7 +175,9 @@ export function redactClockifyError(error: unknown): RedactedClockifyError {
       ["rawResponse", "body", "headers", "token", "claims"].some((key) =>
         Object.hasOwn(value, key),
       );
-    const described = !provider && value instanceof AddonStorageError;
+    const described = provider
+      ? undefined
+      : [AddonStorageError, AddonStartError].find((kind) => value instanceof kind);
     const message = provider
       ? (typeof status === "number" && Number.isInteger(status) && status >= 100 && status < 600
           ? "Clockify request failed (HTTP " + status + ")"
@@ -183,7 +186,7 @@ export function redactClockifyError(error: unknown): RedactedClockifyError {
         missingScope(data(value, "body")) +
         readFirstOf(value, status)
       : described
-        ? value.message
+        ? (value as Error).message
         : safeText(data(value, "message"));
     const cause = data(value, "cause");
     const parent =
@@ -197,7 +200,7 @@ export function redactClockifyError(error: unknown): RedactedClockifyError {
       }
       return logError(message, parent, children, request);
     }
-    return logError(message, parent, undefined, request, described ? AddonStorageError : Error);
+    return logError(message, parent, undefined, request, described);
   }
 
   try {

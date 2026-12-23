@@ -1,14 +1,15 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { Server } from "node:http";
 import { connect } from "node:net";
 import { resolve } from "node:path";
+import { parseEnv } from "node:util";
 import { runMixedConsumer } from "../scripts/verify-package-consumer.mjs";
 import { build } from "esbuild";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { emulateAddon } from "@apet97/clockify115-testkit/addon";
 import { createClockifyStores } from "../src/stores/schema";
 import { createSqliteDatabase, sql } from "../src/stores/sqlite";
-import { component, defineAddon, job, type AddonJobs } from "../src/define";
+import { AddonDefinitionError, component, defineAddon, job, type AddonJobs } from "../src/define";
 import { serve } from "../src/runtime/node";
 import { worker } from "../src/runtime/worker";
 import { buildInstalledPayload } from "../src/testing";
@@ -636,6 +637,48 @@ describe("Node runtime", { timeout: 20000 }, () => {
     expect(pg).toHaveBeenCalledWith({ connectionString: url });
     await managed.close();
     expect(end).toHaveBeenCalledOnce();
+  });
+
+  it("names everything that is missing or wrong in one start", async () => {
+    const codec = () => {
+      throw new AddonDefinitionError("Set ADDON_KEY to 32 random bytes in base64.");
+    };
+    const compiled = defineAddon({
+      ...definition,
+      variables: { TEAM: { type: "text", description: "The team." } },
+    });
+    const vars = { CLOCKIFY_PARENT_ORIGIN: developerOrigin };
+    const start = serve(compiled, { env: { ...vars, PORT: "0" }, codec, listener: false });
+    const message = await start.then(
+      () => "",
+      (error: Error) => error.message,
+    );
+    const lines = (database: string) => [
+      "The add-on does not start:",
+      expect.stringContaining("PUBLIC_BASE_URL"),
+      expect.stringContaining("DEVELOPER_MODE=true"),
+      expect.stringContaining(database),
+      expect.stringContaining("ADDON_KEY"),
+      expect.stringContaining("TEAM"),
+    ];
+    expect(message.split("\n")).toEqual(lines("DATABASE_PATH"));
+
+    const seen: string[] = [];
+    const onError = (error: unknown) => seen.push(String((error as Error).message));
+    const runtime = worker(compiled, { codec, onError });
+    expect((await runtime.fetch(new Request(origin + "/healthz"), vars)).status).toBe(503);
+    expect(seen.join().split("\n")).toEqual(lines("Bind a D1 database"));
+  });
+
+  it("starts with the .env of the getting started page and a key", async () => {
+    const page = readFileSync(resolve(root, "../docs/getting-started.md"), "utf8");
+    const file = parseEnv(/```ini quick-start=node:\.env\n(.*?)```/s.exec(page)?.[1] ?? "");
+    expect(file).toHaveProperty("ADDON_KEY", "");
+    const app = await serve(defineAddon(definition), {
+      env: { ...file, PORT: "0", DATABASE_PATH: ":memory:", ALLOW_EPHEMERAL_STORAGE: "true" },
+      listener: false,
+    });
+    await app.close();
   });
 
   it.each([undefined, "", "  "])(

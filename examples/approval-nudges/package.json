@@ -14,7 +14,7 @@
         "CLAUDE.md": "336cc4fbf19beaad",
         "llms.txt": "ff84c92cdcfb4c49",
         "wrangler.toml": "24a2e2264b06eca5",
-        "src/index.ts": "97d6c7936127dcc1",
+        "src/index.ts": "093ee1f5e146fa98",
         "tests/addon.e2e.test.ts": "f9e5dbc14d5b7769",
         "tests/twin.ts": "81932d0713c0dc49",
         "tests/routes.test.ts": "45d8afc86e2c384d",

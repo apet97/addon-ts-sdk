@@ -21,6 +21,7 @@ import { refuse } from "./schema.mjs";
 import { settingFields } from "./setting-advice.mjs";
 import { wraps } from "./syntax.mjs";
 import { sameText } from "./text.mjs";
+import { timeText, timeTextAdvice } from "./time-text.mjs";
 
 /**
  * What the approved workflow/invariants.ts can show wrong before any code is generated: its types, the routes,
@@ -161,6 +162,22 @@ function typeErrors(ts, program, source) {
   });
   const rest = found.length - lines.length;
   return rest > 0 ? [...lines, `and ${rest} more`] : lines;
+}
+
+/** Each time as text that the invariants turn into a number. A rule that compares it never fails. */
+function timeTexts(ts, program, source) {
+  const asNumber = timeText(ts, program.getTypeChecker());
+  const found = [];
+  source.forEachChild(function visit(node) {
+    node.forEachChild(visit);
+    const what = asNumber(node);
+    if (!what) return;
+    const { line } = source.getLineAndCharacterOfPosition(node.getStart());
+    found.push(
+      `${file}:${line + 1} turns a time that is text into a number with ${what}. ${timeTextAdvice}`,
+    );
+  });
+  return found;
 }
 
 /** The files that the approval covers through the spec: the spec, and what generate writes from it. */
@@ -642,6 +659,10 @@ export async function invariantFindings(ts, directory, plan) {
     ...(errors.length ? [] : await lintErrors(directory, program, source)).map(
       (message) => ({ code: "E_INVARIANTS_LINT", message }),
     ),
+    ...timeTexts(ts, program, source).map((message) => ({
+      code: "E_TIME_TEXT",
+      message,
+    })),
     ...uncoveredImports(ts, source).map((message) => ({
       code: "E_INVARIANTS_IMPORT",
       message,

@@ -263,6 +263,13 @@ export function variableProblems(
   return problems;
 }
 
+/** Refuse a missing or malformed operator variable. The message names each of them. */
+export function requireVariables(...given: Parameters<typeof variableProblems>): void {
+  const problems = variableProblems(...given);
+  if (problems.length)
+    throw new AddonDefinitionError(problems.map(({ message }) => message).join(" "));
+}
+
 const isLocalOrigin = (value: unknown): value is string =>
   typeof value === "string" &&
   isCanonicalLoopbackUrlString(value) &&
@@ -338,11 +345,7 @@ export async function openOutside(
   { variables = {}, resolveHost }: OutsideEnv,
   own?: VariableDeclarations,
 ): Promise<OpenedOutside> {
-  const problems = variableProblems(outside, variables, own);
-  if (problems.length)
-    throw new AddonDefinitionError(
-      `The add-on does not start. ${problems.map(({ message }) => message).join(" ")}`,
-    );
+  requireVariables(outside, variables, own);
   const declared = new Map(Object.entries(outside));
   const undeclared = (service: string): never => {
     throw new AddonDefinitionError(

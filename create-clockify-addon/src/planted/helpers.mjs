@@ -159,11 +159,13 @@ export const helperBugTexts = {
     bug: "reads the period one day early",
     check:
       "Compare the result for a fixed period with entries that you save on its first and last day and on the days just outside it.",
+    needs: "a read of the period",
   },
   week: {
     bug: "reads the period one week early",
     check:
       "Compare the result for a fixed period with entries that you save in it and in the week before it.",
+    needs: "a read of the period",
   },
   utc: {
     bug: "reads the period in UTC instead of the right time zone",

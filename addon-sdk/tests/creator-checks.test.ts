@@ -732,3 +732,70 @@ export const unused = [csv, httpResponse];
     timeoutMs,
   );
 });
+
+describe("a time as text that becomes a number", () => {
+  const compared = (
+    body: string,
+  ) => `import { clockHourIn, dayWindow, json } from "@apet97/clockify-addon-sdk/define";
+import { dayIn, localPeriod, startOfDayIn } from "@apet97/clockify115-sdk/dates";
+import type { ViewHandler } from "../generated/handlers.js";
+
+const day = "2026-12-04";
+const zone = "America/New_York";
+const opening = (hour: number) => clockHourIn(day, hour, zone);
+
+const handler: ViewHandler<"${view}"> = async (ctx) => {
+${body}
+  return json({ open, all: [opening, dayWindow, dayIn, localPeriod, startOfDayIn] });
+};
+export default handler;
+`;
+  const report = async (body: string) =>
+    checkAddonScopes({ directory: await addon([], compared(body)) });
+
+  it(
+    "rejects each way, also through a name and a function of the project",
+    async () => {
+      const missed: string[] = [];
+      for (const body of [
+        "  const open = ctx.now() >= +clockHourIn(day, 15, zone);",
+        "  const open = ctx.now() >= Number(opening(15));",
+        "  const from = opening(15);\n  const open = ctx.now() >= +from;",
+        "  const open = ctx.now() >= +startOfDayIn(day, zone);",
+        "  const open = ctx.now() < +localPeriod(day, { timeZone: zone }).end;",
+        "  const { start } = dayWindow(day, day, zone);\n  const open = ctx.now() >= +start;",
+        "  const open = ctx.now() >= Number(ctx.days(day).start);",
+        "  const open = 0 < +dayIn(ctx.now(), zone);",
+        "  const open = 0 < +new Date(ctx.now()).toISOString();",
+      ]) {
+        const codes = (await report(body)).findings.map(({ code }) => code);
+        if (codes.join() !== "E_TIME_TEXT") missed.push(body);
+      }
+      expect(missed).toEqual([]);
+      const result = verify(
+        await addon([], compared("  const open = ctx.now() >= +clockHourIn(day, 15, zone);")),
+      );
+      expect(result.status).toBe(1);
+      expect(result.stderr).toMatch(
+        /E_TIME_TEXT .*\+clockHourIn\(day, 15, zone\) at src\/handlers\/.*Date\.parse\(text\)/,
+      );
+    },
+    timeoutMs,
+  );
+
+  it(
+    "accepts a parsed time, a part of a day and the number in another text",
+    async () => {
+      const { findings } = await report(`  const open = [
+    ctx.now() >= Date.parse(clockHourIn(day, 15, zone)),
+    +new Date(opening(15)),
+    Number(dayIn(ctx.now(), zone).slice(0, 4)),
+    +day.slice(8),
+    Number("12"),
+    clockHourIn(day, 9, zone) < clockHourIn(day, 15, zone),
+  ];`);
+      expect(findings).toEqual([]);
+    },
+    timeoutMs,
+  );
+});

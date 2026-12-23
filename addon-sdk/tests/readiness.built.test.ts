@@ -254,6 +254,11 @@ test("the rules hold", ${options}async () => {
       status: "fail",
       message: expect.stringContaining('"a planted rule" failed'),
     });
+    const nothing = suite("", true).replace("compared(1", "compared(0");
+    expect((await outcome(nothing))("invariants")).toMatchObject({
+      status: "fail",
+      message: expect.stringContaining('"a planted rule" proved nothing'),
+    });
 
     const held = await outcome(suite("", true));
     expect(held("invariants")).toMatchObject({ status: "pass" });

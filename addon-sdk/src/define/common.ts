@@ -9,6 +9,13 @@ export class AddonDefinitionError extends Error {
   override readonly name = "AddonDefinitionError";
 }
 
+/** What keeps the add-on from starting. The SDK writes the text, so a log shows it without redaction. */
+export class AddonStartError extends AddonDefinitionError {
+  static {
+    brandClass(this, "AddonStartError");
+  }
+}
+
 export type Collection<T> = readonly T[] | Readonly<Record<string, T>>;
 
 export function entries<T extends { readonly id?: string }>(
@@ -20,6 +27,20 @@ export function entries<T extends { readonly id?: string }>(
 
 export type JsonValue =
   string | number | boolean | null | readonly JsonValue[] | { readonly [name: string]: JsonValue };
+
+/**
+ * `T` where JSON keeps it, and `never` for each part that JSON loses, such as a function, a Date or undefined. A type of
+ * the project fits as `interface` too, which TypeScript never takes for a `JsonValue`.
+ */
+export type JsonOf<T> = T extends string | number | boolean | null
+  ? T
+  : T extends readonly (infer Item)[]
+    ? readonly JsonOf<Item>[]
+    : T extends (...given: never) => unknown
+      ? never
+      : T extends object
+        ? { readonly [K in keyof T]: JsonOf<T[K]> }
+        : never;
 
 function plainObject(value: object) {
   const prototype = Object.getPrototypeOf(value);
@@ -73,7 +94,7 @@ export function requireParentOrigin(value: unknown): string {
   }
   if (typeof origin === "string" && origin === value) return origin;
   throw new AddonDefinitionError(
-    "Set parentOrigin or CLOCKIFY_PARENT_ORIGIN to an exact Clockify parent origin such as https://app.clockify.me." +
+    "Set parentOrigin or CLOCKIFY_PARENT_ORIGIN to https://app.clockify.me, or in a developer workspace to https://developer.clockify.me with DEVELOPER_MODE=true." +
       reason +
       (origin ? ` Did you mean ${origin}?` : ""),
   );

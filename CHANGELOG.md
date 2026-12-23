@@ -755,6 +755,20 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - `E_FIRST_PAGE` gives the call that reads a whole list of invoices, expenses or time off. Their rows stand inside an
   object, so `listAll` alone does not take them, and the advice was to write a loop. `view-action.md` shows the call too.
 - `csv` takes a `filename` with letters such as `ć` or `Ж`. Before, the answer failed, because a header cannot hold them.
+- A start names everything that is missing or wrong. Before, it stopped at the first variable, so a new project needed a
+  start for each of them. The `.env` of "Getting started" missed `DEVELOPER_MODE=true`. `codec` of `serve` and `worker`
+  also takes a function, which runs with these checks. A project gets it with a new `src/index.ts`:
+  `codec: () => tokenCodec(process.env.ADDON_KEY)`.
+- `create-clockify-addon --check` refuses a time that is text and becomes a number with `+` or `Number`, such as
+  `ctx.now() < +clockHourIn(day, 15, zone)`, with `E_TIME_TEXT`. The type check accepts it, the result is `NaN`, and each
+  comparison with it is false. `propose` refuses it in `workflow/invariants.ts`, where such a rule never fails.
+  Migration: write `Date.parse(text)`.
+- `ctx.storage.put` takes a value whose type is an `interface`. Before, TypeScript refused it as
+  `JsonValue`, and its message did not name the way out. A Date, a function or `undefined` in the value is refused as before.
+- `--workflow propose` lists the open questions in two groups: those for the requester, and those with a usual value that
+  the author may take. Before, it told the author to ask all of them.
+- `npm run local:new` reads the file of `--spec` and of `--request @file` from the folder where you run it. Before, it
+  looked in the new project.
 - `jobs.people` of `--ready` starts the jobs at 09:00 UTC of each day first, and goes on with the next hour when a run sends
   more queries than ever before. Before, the 30 seconds could end before the busiest hour. The check warns when they end
   before the seventh day. That stood in a line with `pass`.

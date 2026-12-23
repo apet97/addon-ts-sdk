@@ -8,15 +8,19 @@ You also need npm, a Clockify developer workspace and a public HTTPS URL.
 
 ## Create a project
 
-> Until version 2 is on npm, these commands fetch 1.3.1, which has no `--shape` and no `--spec`. Set up a source
-> checkout as the [README](../README.md#build-your-first-add-on) shows. Then run
-> `npm run local:new -- ../my-addon --shape team-report --request "Show the hours of the team" --key team-time`
-> and skip `npm install` in the project.
+The command creates a working add-on: a page with the hours of a team. Set `--key` to the key of your add-on in the Developer Portal. The examples use `team-time`.
 
-This command creates a working add-on: a page with the hours of a team. Set `--key` to the key of your add-on in the Developer Portal. The examples use `team-time`:
+Version 2 is not on npm yet, so set up a source checkout as the [README](../README.md#build-your-first-add-on) shows, and run this in it:
+
+```bash
+npm run local:new -- ../my-addon --shape team-report --request "Show the hours of the team" --key team-time
+cd ../my-addon
+```
+
+Its `node_modules` links to the checkout, so skip `npm install`. From npm, when it has version 2:
 
 ```bash quick-start=node
-npx -p create-clockify-addon -p @apet97/clockify-addon-sdk -p @apet97/clockify115-sdk create-clockify-addon ./my-addon --shape team-report --request "Show the hours of the team" --key team-time
+npx -p create-clockify-addon@2 -p @apet97/clockify-addon-sdk -p @apet97/clockify115-sdk create-clockify-addon ./my-addon --shape team-report --request "Show the hours of the team" --key team-time
 cd my-addon
 npm install
 ```
@@ -25,7 +29,7 @@ npm install
 
 ### Cloudflare Workers
 
-The shapes run on Node. The runtime and the storage stand in `addon.spec.json`, so a Worker project starts from a spec. Save this as `addon.spec.json`:
+The shapes run on Node. The runtime and the storage stand in `addon.spec.json`, so a Worker project starts from a spec. Save this as `addon.spec.json` next to the checkout, and run `npm run local:new -- ../my-worker --spec ../addon.spec.json` in it:
 
 ```json quick-start=worker:addon.spec.json
 {
@@ -38,8 +42,10 @@ The shapes run on Node. The runtime and the storage stand in `addon.spec.json`, 
 }
 ```
 
+From npm, when it has version 2:
+
 ```bash quick-start=worker
-npx -p create-clockify-addon -p @apet97/clockify-addon-sdk -p @apet97/clockify115-sdk create-clockify-addon ./my-worker --spec ./addon.spec.json
+npx -p create-clockify-addon@2 -p @apet97/clockify-addon-sdk -p @apet97/clockify115-sdk create-clockify-addon ./my-worker --spec ./addon.spec.json
 ```
 
 The manifest schema (`schemaVersion`) and the minimum plan (`minimalSubscriptionPlan`) stand there too. The [spec reference](../create-clockify-addon/skill/references/spec.md) lists every field.
@@ -64,6 +70,7 @@ For local Node development, put these in `.env`. For local Worker development, p
 ```ini quick-start=node:.env
 PUBLIC_BASE_URL=https://your-addon.example
 CLOCKIFY_PARENT_ORIGIN=https://developer.clockify.me
+DEVELOPER_MODE=true
 DATABASE_PATH=team-time.sqlite
 ADDON_KEY=
 ```
@@ -72,6 +79,7 @@ ADDON_KEY=
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `PUBLIC_BASE_URL`            | The public HTTPS origin. The manifest and the browser security helpers use it.                                                                          |
 | `CLOCKIFY_PARENT_ORIGIN`     | The exact Clockify origin that embeds the component: `https://developer.clockify.me` in a developer workspace, `https://app.clockify.me` in production. |
+| `DEVELOPER_MODE`             | `true` in a developer workspace, and only there.                                                                                                        |
 | `ADDON_KEY`                  | 32 random bytes in base64, for example from `openssl rand -base64 32`. It encrypts the stored tokens, so keep it secret and keep the same one.          |
 | `DATABASE_PATH`              | The SQLite file. A Worker project has a D1 database instead, and `npm start` makes a local one.                                                         |
 | `ALLOW_LOCAL_REQUEST_ORIGIN` | Lets local Worker development take a canonical loopback origin from the request. Production still requires HTTPS.                                       |
@@ -93,7 +101,7 @@ In a second terminal, request `GET /manifest`:
 curl http://localhost:8080/manifest
 ```
 
-The response is the manifest with the schema version, the public base URL and the pages, webhooks and lifecycle routes of the spec. In a Worker project, `npm start` runs `wrangler dev`.
+The response is the manifest with the schema version, the public base URL and the pages, webhooks and lifecycle routes of the spec. In a Worker project, `npm start` runs `wrangler dev` on port 8787. The checkout has no wrangler: run `npx wrangler@4 dev` there.
 
 `npm run studio` shows the add-on without Clockify: it installs it in an emulated workspace and opens each page.
 

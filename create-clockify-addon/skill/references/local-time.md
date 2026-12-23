@@ -94,7 +94,7 @@ export default handler;
 | `parseTime(text, timeZone)` | The instant of a date and time such as `2026-12-05 09:00`, as `{ time, skipped }`. |
 | `timeEntriesIn(ctx.clockify, period, { userId, types })` | Each entry that starts in the period, of one user, or of every user without `userId`: 300 users take about 8 seconds. That is right for a job. For a page about everybody read one detailed report, as `node_modules/create-clockify-addon/shapes/team-report/src/lib/report.ts` does. `timeEntriesIn` needs `timeEntries.listForUser` in `uses`, and `users.list` for every user. It skips running timers unless you pass `running: true`. It does not give an entry that started earlier, also when it ended in the period or still runs. |
 | `listAll(ctx.clockify.timeEntries.listInProgress)` | Every timer that runs now, for all users, also one that started weeks ago. An add-on that counts timers needs it beside `running: true`: `npm run verify` rejects `running: true` alone (`E_OLDER_TIMERS`). |
-| `clockHourIn(day, hour, timeZone)` | The instant when a clock in the zone shows `hour` on `day`: 9 is 09:00 and 9.5 is 09:30. |
+| `clockHourIn(day, hour, timeZone)` | The instant, as ISO text, when a clock in the zone shows `hour` on `day`: 9 is 09:00 and 9.5 is 09:30. |
 | `viewerCalendar(ctx.clockify, ctx.claims)` | The `{ timeZone, weekStart }` of the viewer. It needs `users.getCurrentUser` in `uses`. |
 | `hoursToMilliseconds(hours)` | A limit in hours as whole milliseconds. |
 | `workedDays(entries, timeZone)` and `workShifts(entries, { longestPause })` | The time worked on each local day, and the shifts with the rest before each. See `work-shifts.md`. |

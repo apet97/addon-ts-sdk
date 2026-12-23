@@ -431,6 +431,10 @@ describe("the decisions of a request", { timeout: 300_000 }, () => {
     });
     expect(printed.stdout).toContain("Not asked, because the request has no word for them: ");
     expect(printed.stdout).toMatch(/Not asked.*money\.amount, money\.currency/);
+    // Only the requester knows who may see the hours. The author may take the usual value of a running timer.
+    expect(printed.stdout).toMatch(/for the requester: .*people\.viewers/);
+    expect(printed.stdout).toMatch(/that you may take: .*period\.runningTimers \(skipped\)/);
+    expect(printed.stdout).not.toMatch(/for the requester: .*period\.runningTimers/);
   });
 
   it("asks what each request leaves open, and little else", async () => {

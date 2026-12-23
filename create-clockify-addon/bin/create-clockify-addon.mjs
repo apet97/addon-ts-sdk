@@ -41,7 +41,8 @@ const {
 } = await import("../src/index.mjs");
 const { impactLines } = await import("../src/impact.mjs");
 const { nextSteps } = await import("../src/next-steps.mjs");
-const { openLine, openQuestions } = await import("../src/open-questions.mjs");
+const { openLine, openQuestions, whoAnswers } =
+  await import("../src/open-questions.mjs");
 const { shownFile, verifyProject } = await import("../src/last-verify.mjs");
 const { complete, plantedCheck, provesMiss } =
   await import("../src/planted/report.mjs");
@@ -132,8 +133,8 @@ ${shapes.map(({ name, take }) => `                               ${name}: ${take
                                run       run the steps in order and report where it stopped (never approves or deploys)
   --request <text|@file>       The feature request in plain language, or @ and a file. Alone it is --workflow start.
   --by <name>                  With --workflow approve: the person who reviewed the proposal.
-  --unattended                 With --workflow approve: record the approval without the terminal confirmation, for
-                               runs with no person present. The record says unattended; audit and preview report it.
+  --unattended                 With --workflow approve: record the approval without the terminal confirmation, only
+                               when the person says so or nobody can answer. The record says unattended; audit and preview report it.
   --dry-run                    With --workflow preview: check the bundle offline.
   --port <port>                Studio port on 127.0.0.1. Default: 4747. With --tunnel, the local port the
                                tunnel serves (default 8788); the add-on listens on the next one.
@@ -261,9 +262,10 @@ async function workflow(values, positionals) {
         : []),
       ...(open.length
         ? [
-            `${open.length} open: ${open.map(({ id }) => id).join(", ")}. The proposal is long. This command shows one question, with its example and the spec edit that answers it. Run it for each ID:`,
+            ...whoAnswers(open),
+            "The proposal is long. This command shows one question, with its example and the spec edit that answers it. Run it for each ID:",
             `  awk '/^##/ { p = /^### .${open[0].id}.:/ } p' '${result.proposal.replaceAll("'", `'\\''`)}'`,
-            "Ask the requester, write the answers in addon.spec.json, then propose again. The approval is refused until then.",
+            "Write the answers in addon.spec.json, then propose again. The approval is refused until then.",
           ]
         : [
             "Stop here: a person reviews the proposal and approves it with --workflow approve --by <name>.",
@@ -415,7 +417,7 @@ try {
     });
     console.log(
       [
-        `Created ${result.directory} from the shape ${result.shape}. After npm install, npm run verify passes. npm run ready and --deploy refuse until each question below has an answer.`,
+        `Created ${result.directory} from the shape ${result.shape}. It passes npm run verify as it is. npm run ready and --deploy refuse until each question below has an answer.`,
         openQuestions(
           JSON.parse(
             await readFile(join(result.directory, "addon.spec.json"), "utf8"),

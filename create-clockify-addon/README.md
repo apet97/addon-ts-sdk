@@ -29,7 +29,7 @@ command prints the ways to start.
 A shape is a small working add-on of one kind. Use it when a request asks for that kind:
 
 ```bash quick-start=shape
-npx -p create-clockify-addon -p @apet97/clockify-addon-sdk -p @apet97/clockify115-sdk create-clockify-addon ./team-hours --shape team-report --request "<what the add-on should do>"
+npx -p create-clockify-addon@2 -p @apet97/clockify-addon-sdk -p @apet97/clockify115-sdk create-clockify-addon ./team-hours --shape team-report --request "<what the add-on should do>"
 cd team-hours
 npm install
 npm run verify
@@ -139,7 +139,7 @@ Save this as `addon.spec.json`.
 ```
 
 ```bash quick-start=spec
-npx -p create-clockify-addon -p @apet97/clockify-addon-sdk -p @apet97/clockify115-sdk create-clockify-addon ./entry-audit --spec ./addon.spec.json
+npx -p create-clockify-addon@2 -p @apet97/clockify-addon-sdk -p @apet97/clockify115-sdk create-clockify-addon ./entry-audit --spec ./addon.spec.json
 cd entry-audit
 npm install
 npm run verify:fast
@@ -367,6 +367,7 @@ derive the exact sorted set from all handlers. If supplied, it must match.
 | `E_REPORT_ROW_ID`                                  | Read the ID of a report group from `_id`, and of a detailed or expense row with `detailedRowId`. Clockify sends no `id` there, although the type has one.                                                                                                                               |
 | `E_EXPENSE_UNITS`                                  | Send the `amount` of an expense in major units, `12.5` for 12.50. Clockify takes rates and invoice amounts in minor units, but not this one.                                                                                                                                            |
 | `E_RAW_DAY_HOUR`                                   | Find a clock hour with `clockHourIn(day, hour, timeZone)`. The start of a day plus or minus hours is wrong around a clock change.                                                                                                                                                       |
+| `E_TIME_TEXT`                                      | Write `Date.parse(text)`. `+text` and `Number(text)` of a time that is text, as `clockHourIn` and `localPeriod` give it, are `NaN`, and each comparison with it is false.                                                                                                               |
 | `E_RECORD_UNNAMED`                                 | Stop a timer with `stopTimer`. A direct call names a person and no entry, and Clockify stops whichever timer runs.                                                                                                                                                                      |
 | `E_OTHER_STOPPED`                                  | Look for the answer `other-stopped` of `stopTimer`, and tell the person that the timer that they had just started has ended. A `// other-stopped: <reason>` comment accepts a stop where that cannot matter.                                                                            |
 | `E_OLDER_TIMERS`                                   | Read `timeEntries.listInProgress` too, and take from it the timers that started before the period. `timeEntriesIn` with `running: true` does not give them. A `// older-timers: <reason>` comment accepts a read where only entries that start in the period matter.                    |
@@ -557,7 +558,9 @@ that a tool can read. The checks are:
   (`// expense-units: <reason>`), and time added
   to or taken off the start of a local day fails with `E_RAW_DAY_HOUR`
   (`// raw-day-hour: <reason>`). A CSV file that the code writes without `csv`
-  fails with `E_RAW_CSV` (`// raw-csv: <reason>`). A send with `ctx.outside` where nobody waits for
+  fails with `E_RAW_CSV` (`// raw-csv: <reason>`).
+  A time as text that becomes a number with `+` or `Number` is `NaN` and
+  fails with `E_TIME_TEXT`. A send with `ctx.outside` where nobody waits for
   the answer fails with `E_RAW_SEND` (`// raw-send: <reason>`), a program that the
   code starts with `E_OUTSIDE_UNDECLARED` (`// raw-program: <reason>`), and a `stopTimer`
   in a project that never looks for the answer that another timer ended fails with
@@ -942,6 +945,7 @@ The findings are:
 | `E_NOT_READY`               | An operation needs a higher plan than `minimalSubscriptionPlan`, also only for other people's records, the store is `memory`, or the key is the placeholder.         |
 | `E_INVARIANTS_TYPES`        | `workflow/invariants.ts` has a type error.                                                                                                                           |
 | `E_INVARIANTS_LINT`         | `npm run lint` of the project refuses `workflow/invariants.ts`.                                                                                                      |
+| `E_TIME_TEXT`               | `workflow/invariants.ts` compares with `+text` or `Number(text)` of a time, so the rule never fails.                                                                 |
 | `E_INVARIANTS_LOAD`         | `workflow/invariants.ts` does not load.                                                                                                                              |
 | `E_INVARIANTS_SETUP`        | `setup()` of the invariants throws before it needs the add-on, whose handlers do not exist yet.                                                                      |
 | `E_INVARIANTS_IMPORT`       | `workflow/invariants.ts` imports code of the project that the approval does not cover.                                                                               |
@@ -1051,9 +1055,9 @@ The project reads these variables from the host. For local development, put them
 | `ALLOW_LOCAL_REQUEST_ORIGIN` | `true` takes the origin from a local request. Local development only                |
 | `ALLOW_EPHEMERAL_STORAGE`    | `true` keeps the data in memory when no database is set. Local development only     |
 
-Use `https://developer.clockify.me` as the parent origin for a developer workspace and
-`https://app.clockify.me` for the production Clockify app. Without its origin or its database, a Node project does
-not start, and a Worker project answers 503.
+Use `https://developer.clockify.me` as the parent origin for a developer workspace, with `DEVELOPER_MODE=true`, and
+`https://app.clockify.me` for the production Clockify app. When something is missing, a Node project does not start, and
+a Worker project answers 503. The log names everything that is missing or wrong.
 
 ## Runtime commands
 

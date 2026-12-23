@@ -12,7 +12,7 @@ import { instantiate, type AddonInstance } from "./instance";
 import type { ManagedSettings } from "./settings";
 import type { Allowed, UnverifiedOperation } from "./policy";
 
-export { AddonDefinitionError, type JsonValue } from "./common";
+export { AddonDefinitionError, type JsonOf, type JsonValue } from "./common";
 export { json, httpResponse, HttpError, type JsonResult, type HttpResult } from "./responses";
 export {
   isDay,

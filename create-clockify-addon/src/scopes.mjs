@@ -35,6 +35,7 @@ import { storedTables } from "./stored-tables.mjs";
 import { handlerStubs, logicSlots } from "./stubs.mjs";
 import { bare, elementName, memberName, returned, wraps } from "./syntax.mjs";
 import { timeChecks } from "./time-checks.mjs";
+import { timeText, timeTextAdvice } from "./time-text.mjs";
 import { valueReader } from "./values.mjs";
 import { decisionAdvice, wideWindow, zoneSources } from "./viewer-zone.mjs";
 import { workerGlobals } from "./worker-globals.mjs";
@@ -91,6 +92,15 @@ const reportRows = {
   TimeEntryDto: "a detailed report row",
   ExpenseReportDtoV1: "an expense report row",
 };
+/** The finding for a time as text that the code turns into a number. No comment accepts it: it is never right. */
+const textAsNumber = (what) =>
+  what && {
+    code: "E_TIME_TEXT",
+    what,
+    advice: timeTextAdvice,
+    says: (id, at) =>
+      `${id} turns a time that is text into a number with ${what} at ${at}.`,
+  };
 /** The finding for an expression that does one of these. `what` is the part of the code that shows it. */
 function rawRead(code, what) {
   if (!what) return;
@@ -472,6 +482,7 @@ function analyse(ts, directory, catalog, library = false) {
     }
     return false;
   }
+  const timeAsNumber = timeText(ts, checker);
   const zones = zoneSources({ ts, checker, packageOf, bare });
   /** The keys that a spread adds: those of its type, or `undefined` when the type can hold any key. */
   function spreadKeys(expression) {
@@ -1147,6 +1158,7 @@ function analyse(ts, directory, catalog, library = false) {
         note(rawRead("E_REPORT_ROW_ID", rowId(node)), node);
         note(rawRead("E_RAW_DAY_HOUR", dayHour(node)), node);
         note(rawRead("E_RAW_CSV", csvType(node)), node);
+        note(textAsNumber(timeAsNumber(node)), node);
       }
       const key = memberName(ts, node);
       if (
