@@ -202,5 +202,11 @@
     "file": "src/lib/sync.ts",
     "from": "!before?.clientId || before",
     "to": "!before || before"
+  },
+  {
+    "bug": "a promise for a person who left",
+    "file": "src/handlers/components.rates.ts",
+    "from": "!works.has(userId)",
+    "to": "!userId"
   }
 ]

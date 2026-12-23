@@ -75,7 +75,7 @@ currency of the client, or that of the workspace when the client has none.
   below both lists allows all rows of both.
 - A permission is for these two amounts on this project of this client. When one of them changes, the project moves or
   somebody archives it, the permission ends. Until the rate is written, its row says "The client's rate comes within an
-  hour." A press on an old
+  hour." The own rate of a person who left waits until they are active again, and the row says that. A press on an old
   page answers "The rates have changed since this page was drawn. Refresh the page and look again."
 - **Rates that are missing on a project** names each project that Clockify refused or did not answer for, and each
   person who gets no own rate because they reach a private project only through a user group. One such project stops no

@@ -55,6 +55,10 @@ const handler: ComponentHandler<"components.rates"> = async (ctx) => {
   const person = (id: string) =>
     id === EVERYBODY ? "Everybody" : (names.get(id) ?? id);
   const day = (at: number) => dayIn(at, timeZone);
+  const works = new Set(active.map(({ id }) => id));
+  /** The add-on writes no own rate for a person who left. */
+  const waits = ({ userId, shared }: HandMade) =>
+    userId !== EVERYBODY && !shared && !works.has(userId);
 
   const saved = (await clientRates(db, workspaceId)).sort(
     (a, b) =>
@@ -100,7 +104,9 @@ const handler: ComponentHandler<"components.rates"> = async (ctx) => {
           label: "Decide",
           value: (row) =>
             row.allowed
-              ? "The client's rate comes within an hour."
+              ? waits(row)
+                ? "The client's rate waits until the person is active again."
+                : "The client's rate comes within an hour."
               : form({
                   id: `use-${row.projectId}-${row.userId || "everybody"}`,
                   action: "/actions/use",

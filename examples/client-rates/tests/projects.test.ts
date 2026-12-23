@@ -502,3 +502,24 @@ test("a project that gets its first client gives the typed day also to its earli
     [second]: "2026-12-16",
   });
 });
+
+test("an allowed rate of a person who left waits, and the page and the answer say so", async (t) => {
+  const lab = await startLab(t);
+  const acme = await lab.client("Acme");
+  const id = await lab.project(acme, { name: "Open", isPublic: true });
+  await lab.save(acme, 80, lab.other);
+  await lab.setRate(id, lab.other, 9000);
+  await lab.hour();
+  leaves(lab.state.users, lab.other);
+  const button = await lab.use(`use-${id}-${lab.other}`);
+  assert.equal(
+    (await button.press()).body.message,
+    "The client's rate replaces this rate. The add-on writes to the projects now. For a person who left, it waits until they are active again.",
+  );
+  await lab.hour();
+  assert.equal(lab.rate(id, lab.other), 9000);
+  assert.equal(
+    (await lab.rows(HAND))[0]?.[5],
+    "The client's rate waits until the person is active again.",
+  );
+});
