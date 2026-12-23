@@ -150,7 +150,9 @@ export function registerPages(router: Router, services: Services) {
           },
         });
       try {
-        return await response(checked(run, scripted), subroute ? "json" : "default");
+        return subroute
+          ? await response(checked(run, scripted), "json")
+          : await response(checked(run, scripted), "default", services.parentOrigin);
       } catch (error) {
         if (!scripted && error instanceof HttpError)
           return refuse(error.status, error.message, look);

@@ -112,9 +112,11 @@ function jsonBody(value: unknown, status = 200): AddonResponse {
     : { ...createClockifyJsonResponse(null, { status }), body: JSON.stringify(value) };
 }
 
+/** `parentOrigin` is the Clockify origin that may frame an `Html` result. Without it, no page may. */
 export async function response(
   result: Result,
   format: "default" | "json" = "default",
+  parentOrigin?: string,
 ): Promise<AddonResponse> {
   const value = await result;
   if (value === undefined) return { status: 204 };
@@ -140,7 +142,9 @@ export async function response(
         case "json":
           return jsonBody(tagged.value, tagged.status);
         case "html":
-          return createClockifyHtmlResponse(tagged.value);
+          return createClockifyHtmlResponse(tagged.value, {
+            ...(parentOrigin && { frameAncestors: [parentOrigin] }),
+          });
         default:
           return assertNever(tagged);
       }
