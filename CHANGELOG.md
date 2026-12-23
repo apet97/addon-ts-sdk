@@ -1266,6 +1266,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Maintainer tools
 
+- `scripts/live-smoke.mjs` knows all 17 example add-ons, and runs one against the twin with `--twin`. CI runs all of them
+  that way (`npm run live-smoke:test`). A stopped run deletes its records.
 - `npm run release:preflight` refuses a release when npm has no version of `@apet97/clockify115-sdk` or
   `@apet97/clockify115-testkit` in the range that the creator writes into each project. Before, it said nothing, and
   `npm install` in each new project would have failed.

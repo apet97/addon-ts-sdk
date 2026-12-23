@@ -104,6 +104,109 @@ test("long-entry-flag gets no event about an entry that is not of the run", (t) 
       ({ tagIds: tags } = await clockify("GET", `time-entries/${other.id}`));
     };
     await runScenario({ ...scenario, run: beside }, stage, options);
+    // Nor a delivery that does not name its event or its entry.
+    for (const body of ["{}", "null", "no JSON"]) {
+      const { status } = await stage.visit(
+        new Request(`${stage.url}/webhooks/new-time-entry`, {
+          method: "POST",
+          body,
+        }),
+      );
+      assert.equal(status, 205, body);
+    }
     assert.equal(sent, 0);
     assert.deepEqual(tags ?? [], []);
+  }));
+
+/** Let the twin answer a GET of a list with other people or more records. */
+const answers = (stage, path, change) => {
+  const { fetch } = stage;
+  stage.fetch = async (request) => {
+    const response = await fetch(request.clone());
+    return request.method === "GET" &&
+      new URL(request.url).pathname.endsWith(path)
+      ? Response.json(change(await response.json()))
+      : response;
+  };
+};
+const submissions = (stage) => {
+  const sent = [];
+  const { fetch } = stage;
+  stage.fetch = (request) => {
+    if (/approval-requests/.test(request.url) && request.method !== "GET")
+      sent.push(request.method);
+    return fetch(request);
+  };
+  return sent;
+};
+
+for (const notice of ["approval", "alerts", "reminders"])
+  test(`client-approval submits nothing while one person has the notice ${notice} on`, (t) =>
+    onTwin(t, "client-approval", async (stage, options) => {
+      const sent = submissions(stage);
+      answers(stage, "/users", ([person]) => [
+        person,
+        { ...person, settings: { ...person.settings, [notice]: true } },
+      ]);
+      const steps = await runScenario(
+        scenarios["client-approval"],
+        stage,
+        options,
+      );
+      assert.deepEqual(
+        steps.filter(({ skipped }) => skipped).map(({ skipped }) => skipped),
+        ["Email notices are on for 1 of 2 people, so Clockify could send one."],
+      );
+      assert.deepEqual(sent, []);
+    }));
+
+test("client-approval takes a week without other time, and submits nothing when time appears in it", (t) =>
+  onTwin(t, "client-approval", async (stage, options) => {
+    const { start, ...scenario } = scenarios["client-approval"];
+    const sent = submissions(stage);
+    const api = `${stage.api}/workspaces/${stage.workspaceId}`;
+    const busy = async (at) => {
+      const response = await stage.fetch(
+        new Request(`${api}/time-entries`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            start: new Date(at).toISOString().replace(".000", ""),
+            end: new Date(at + 3_600_000).toISOString().replace(".000", ""),
+            description: "Work of the person",
+          }),
+        }),
+      );
+      assert.ok(response.ok, await response.text());
+    };
+    const run = runScenario(
+      {
+        ...scenario,
+        async start(tools) {
+          const first = await start(tools);
+          await busy(first);
+          const second = await start(tools);
+          assert.equal(first - second, 7 * 86_400_000);
+          await busy(second + 86_400_000);
+          return second;
+        },
+      },
+      stage,
+      options,
+    );
+    await assert.rejects(run, /The week has 1 other records/);
+    assert.deepEqual(sent, []);
+  }));
+
+test("client-approval withdraws its request when the run fails after the submission", (t) =>
+  onTwin(t, "client-approval", async (stage, options) => {
+    const sent = submissions(stage);
+    const { visit } = stage;
+    stage.visit = (request) => {
+      if (request.headers.has("x-addon-link")) throw new Error("No link.");
+      return visit(request);
+    };
+    const run = runScenario(scenarios["client-approval"], stage, options);
+    await assert.rejects(run, /No link/);
+    assert.deepEqual(sent, ["POST", "PATCH"]);
   }));

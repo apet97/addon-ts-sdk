@@ -96,6 +96,15 @@ export async function runScenario(
     const { kind } = one;
     const record = one.record ?? (await one.find());
     if (!record) return void made.splice(made.indexOf(one), 1);
+    if (kind === "approval-requests") {
+      // Nothing deletes a request. Withdrawn, it lets go of its entries.
+      const approved = record.status.state === "APPROVED";
+      await inWorkspace("PATCH", `${kind}/${record.id}`, {
+        state: approved ? "WITHDRAWN_APPROVAL" : "WITHDRAWN_SUBMISSION",
+      });
+      await until(async () => !(await one.find()), MINUTE / 2);
+      return void made.splice(made.indexOf(one), 1);
+    }
     const { id, name: called } = record;
     if (kind === "projects")
       for (const entry of await entriesOn({ id }))
@@ -183,7 +192,9 @@ export async function runScenario(
       ...(client && { clientId: client.id }),
       ...scenario.project,
     });
-    const start = scenario.start?.() ?? Date.now() - 2 * HOUR;
+    const start =
+      (await scenario.start?.({ person, list: listed })) ??
+      Date.now() - 2 * HOUR;
     const span = (seconds, more) => ({
       start: new Date(start).toISOString().replace(/\.\d+Z$/, "Z"),
       end: new Date(start + seconds * 1000)
@@ -208,12 +219,18 @@ export async function runScenario(
       event,
       clockify: inWorkspace,
       entriesOn: () => entriesOn(project),
-      everybody: () => listed("users"),
-      /** Delete at the end what the add-on makes in the workspace. `find` looks for it then. */
-      deleteLater: (kind, find) => made.push({ kind, find }),
-      /** A part that a live run must not do. The receipt says that it was left out, and why. */
-      async twinOnly(what, why, work) {
-        if (stage.environment === "twin") return work();
+      list: listed,
+      /**
+       * Delete at the end, also after a failure, what the run or the add-on makes in the workspace. `find` looks for it
+       * then. The returned function does it at once.
+       */
+      deleteLater(kind, find) {
+        const one = { kind, find };
+        made.push(one);
+        return () => remove(one);
+      },
+      /** Leave a part out. The receipt says so, and why. */
+      skip(what, why) {
         steps.push({ step: what, skipped: why });
         log.log(`skipped ${what}: ${why}`);
       },
