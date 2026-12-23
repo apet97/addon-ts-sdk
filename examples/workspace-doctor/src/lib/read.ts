@@ -1,5 +1,9 @@
 import { isDay } from "@apet97/clockify-addon-sdk/define";
-import { entriesStartingIn, startOfDayIn } from "@apet97/clockify115-sdk/dates";
+import {
+  dayIn,
+  entriesStartingIn,
+  startOfDayIn,
+} from "@apet97/clockify115-sdk/dates";
 import { minorUnits } from "@apet97/clockify115-sdk/domain";
 import {
   RepeatedPageError,
@@ -25,12 +29,15 @@ const MAX_PAGES = 10;
 /** Projects read for one diagnosis; more are reported as a gap. */
 const MAX_PROJECTS = 25;
 const DAY_MS = 86_400_000;
+const DEFAULT_DAYS = 7;
 
 /** The question, checked. Dates are calendar days in the subject's time zone. */
 export interface Question {
   /** Email of the member; empty means the person asking. */
   readonly member: string;
+  /** Empty means the seven days up to the last day. */
   readonly from: string;
+  /** Empty means today, where the subject lives. */
   readonly to: string;
 }
 
@@ -129,6 +136,7 @@ function entry(value: unknown, source: string): Entry | undefined {
     end: text(interval.end) || undefined,
     billable: row.billable === true,
     projectId: text(row.projectId) || undefined,
+    taskId: text(row.taskId) || undefined,
     hourlyRate: setRate(row.hourlyRate),
     source,
   };
@@ -154,11 +162,8 @@ function project(value: unknown, source: string): Project | undefined {
   };
 }
 
-function nextDay(day: string): string {
-  return new Date(Date.parse(`${day}T00:00:00Z`) + DAY_MS)
-    .toISOString()
-    .slice(0, 10);
-}
+const addDays = (day: string, days: number) =>
+  new Date(Date.parse(day) + days * DAY_MS).toISOString().slice(0, 10);
 
 /** Check the dates: real days, from before to, at most MAX_DAYS days. */
 function checkDates(from: string, to: string): void {
@@ -195,8 +200,8 @@ export async function readSnapshot(
   clockify: Clockify,
   viewerId: string,
   question: Question,
+  now: number,
 ): Promise<Snapshot> {
-  checkDates(question.from, question.to);
   const reads: Read[] = [];
   const gaps: string[] = [];
   const log = (
@@ -305,12 +310,16 @@ export async function readSnapshot(
     gaps.push(
       `${subject.name}'s profile has no time zone, so dates are read in UTC.`,
     );
+  const to = question.to || dayIn(now, timeZone);
+  const from =
+    question.from || (isDay(to) ? addDays(to, 1 - DEFAULT_DAYS) : to);
+  checkDates(from, to);
   const window = {
-    from: question.from,
-    to: question.to,
+    from,
+    to,
     timeZone,
-    start: startOfDayIn(question.from, timeZone),
-    end: startOfDayIn(nextDay(question.to), timeZone),
+    start: startOfDayIn(from, timeZone),
+    end: startOfDayIn(addDays(to, 1), timeZone),
   };
   const listed: unknown[] = [];
   let entriesComplete = true;
@@ -336,6 +345,14 @@ export async function readSnapshot(
   );
   const entries = listed.flatMap((row) => entry(row, entriesSource) ?? []);
 
+  const taskRates = settings.taskRateEnabled === true;
+  const onTask = entries.filter(
+    ({ billable, taskId }) => taskRates && billable && taskId,
+  ).length;
+  if (onTask)
+    gaps.push(
+      `the current rate of ${onTask === 1 ? "1 entry" : `${onTask} entries`} on a task, because the workspace has task rates.`,
+    );
   const projectIds = [
     ...new Set(
       entries.flatMap((row) =>
@@ -367,6 +384,7 @@ export async function readSnapshot(
         typeof settings.timeRoundingInReports === "boolean"
           ? settings.timeRoundingInReports
           : undefined,
+      taskRates,
       source: settingsSource,
     },
     viewer,

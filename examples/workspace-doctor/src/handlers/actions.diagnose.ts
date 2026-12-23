@@ -12,10 +12,15 @@ import { DIAGNOSES } from "../lib/store.js";
 const READ_ONLY = readOnlyProof(operations["actions.diagnose"]);
 
 const handler: ActionHandler<"actions.diagnose"> = async (ctx) => {
-  const question = parseQuestion(ctx.body, ctx.now());
+  const question = parseQuestion(ctx.body);
   let snapshot;
   try {
-    snapshot = await readSnapshot(ctx.clockify, ctx.userId, question);
+    snapshot = await readSnapshot(
+      ctx.clockify,
+      ctx.userId,
+      question,
+      ctx.now(),
+    );
   } catch (error) {
     if (error instanceof QuestionError)
       throw new FormError({ [error.field]: error.message });

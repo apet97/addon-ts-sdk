@@ -116,19 +116,31 @@
   {
     "bug": "a doctor that reads the period's first day as a fixed date",
     "file": "src/lib/read.ts",
-    "from": "start: startOfDayIn(question.from, timeZone),",
+    "from": "start: startOfDayIn(from, timeZone),",
     "to": "start: startOfDayIn(\"2026-03-02\", timeZone),"
   },
   {
     "bug": "a doctor that reads the period's last day as a fixed date",
     "file": "src/lib/read.ts",
-    "from": "end: startOfDayIn(nextDay(question.to), timeZone),",
-    "to": "end: startOfDayIn(nextDay(\"2026-03-10\"), timeZone),"
+    "from": "end: startOfDayIn(addDays(to, 1), timeZone),",
+    "to": "end: startOfDayIn(addDays(\"2026-03-10\", 1), timeZone),"
   },
   {
     "bug": "a list of reads that shows the ID of a project instead of its name",
     "file": "src/lib/read.ts",
     "from": "`project ${name}`",
     "to": "`project ${projectId}`"
+  },
+  {
+    "bug": "a doctor that takes the rate of a task for a changed rate",
+    "file": "src/lib/diagnose.ts",
+    "from": "snapshot.settings.taskRates && entry.taskId",
+    "to": "snapshot.settings.taskRates && !entry.taskId"
+  },
+  {
+    "bug": "a doctor that takes today in UTC for the member's today",
+    "file": "src/lib/read.ts",
+    "from": "dayIn(now, timeZone)",
+    "to": "dayIn(now, \"UTC\")"
   }
 ]

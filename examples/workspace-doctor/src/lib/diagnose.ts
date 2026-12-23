@@ -165,12 +165,13 @@ const completed = (entries: readonly Entry[]) =>
   );
 
 /**
- * The rate Clockify applies to the subject's new time on a project now. An amount of 0 says that no rate is set;
- * undefined says that the doctor does not know the rate.
+ * The rate Clockify applies now to new time like this entry. An amount of 0 says that no rate is set; undefined says
+ * that the doctor does not know the rate, for example because the task can have its own.
  */
-function currentRate(snapshot: Snapshot, projectId: string): Money | undefined {
-  const project = snapshot.projects.find((row) => row.id === projectId);
-  if (!project) return undefined;
+function currentRate(snapshot: Snapshot, entry: Entry): Money | undefined {
+  const project = snapshot.projects.find((row) => row.id === entry.projectId);
+  if (!project || (snapshot.settings.taskRates && entry.taskId))
+    return undefined;
   return (
     project.memberRates[snapshot.subject.id] ??
     project.hourlyRate ??
@@ -203,9 +204,7 @@ function total(
 const CHECKS: Readonly<Record<Cause, Check>> = {
   "rate-change"(snapshot, cite) {
     const changed = completed(snapshot.entries).flatMap((entry) => {
-      const now = entry.projectId
-        ? currentRate(snapshot, entry.projectId)
-        : undefined;
+      const now = currentRate(snapshot, entry);
       if (!entry.billable || !entry.hourlyRate || !now || !entry.projectId)
         return [];
       if (
@@ -251,9 +250,7 @@ const CHECKS: Readonly<Record<Cause, Check>> = {
     if (!missing.length) return undefined;
     const rows = missing.map((entry) => ({
       entry,
-      rate: entry.projectId
-        ? currentRate(snapshot, entry.projectId)
-        : undefined,
+      rate: currentRate(snapshot, entry),
     }));
     const priced = rows.flatMap(({ entry, rate }) =>
       rate?.amount && entry.projectId
@@ -418,10 +415,10 @@ const CHECKS: Readonly<Record<Cause, Check>> = {
     return {
       title: `${subject.name} is deactivated in this workspace`,
       explanation:
-        `${subject.name}'s membership is deactivated. Reports and team lists show active members unless you include inactive ones, ` +
+        `${subject.name}'s membership is deactivated. A report whose team filter has only active members leaves them out, ` +
         (snapshot.entries.length
-          ? `so their ${plural(snapshot.entries.length, "entry", "entries")} in this period ${verb(snapshot.entries.length, "is", "are")} left out of a report filtered to active members, although ${verb(snapshot.entries.length, "it still exists", "they still exist")}.`
-          : "so they are left out of a report filtered to active members."),
+          ? `so it does not show their ${plural(snapshot.entries.length, "entry", "entries")} in this period, although ${verb(snapshot.entries.length, "it still exists", "they still exist")}.`
+          : "but they have no entries in this period."),
       next: "In the report's team filter, include inactive members, or reactivate the member.",
       evidence: [
         cite.membership(subject),
