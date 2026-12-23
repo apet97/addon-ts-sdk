@@ -271,6 +271,50 @@ describe("signed links", () => {
     expect((await open(renewed)).status).toBe(200);
   });
 
+  it("stops the links of one subject when somebody revokes them, and opens the ones made later", async () => {
+    const { addon } = reviewAddon();
+    // The clock stands still: a link made at the time of the revocation is a new one.
+    const { app, emulator, ids, credential, open, post } = await installed(addon, {
+      now: () => start,
+    });
+    const links = app.links(ids);
+    const make = async (subject: string, id = "review") =>
+      credential(await links.url(id, { subject, expiresIn: MAX_LINK_EXPIRY_SECONDS }));
+    const old = [await make("client-1"), await make("client-1")];
+    const others = [await make("client-2"), await make("client-1", "other")];
+    for (const token of old) expect((await open(token)).status).toBe(200);
+    for (let round = 0; round < 2; round++) {
+      expect(await links.revoke("review", { subject: "client-1" })).toBe(true);
+      for (const token of old) {
+        expect((await open(token)).status).toBe(401);
+        expect((await post(token, { decision: "approve" })).status).toBe(401);
+      }
+      expect((await open(others[0]!)).status).toBe(200);
+      expect((await open(others[1]!, "/links/other")).status).toBe(200);
+      const next = await make("client-1");
+      expect((await open(next)).status).toBe(200);
+      old.push(next);
+    }
+    await expect(links.revoke("absent", { subject: "client-1" })).rejects.toThrow(
+      "Unknown link absent.",
+    );
+    expect((await emulator.sendLifecycle("DELETED")).status).toBe(204);
+    expect(await app.residualData(ids)).toEqual({});
+  });
+
+  it("makes a page link for a quarter of a year", async () => {
+    const { addon } = reviewAddon();
+    let clock = start;
+    const { app, ids, credential, open } = await installed(addon, { now: () => clock });
+    const token = credential(
+      await app.links(ids).url("review", { subject: "client-1", expiresIn: 60 * 86_400 }),
+    );
+    clock += 60 * 86_400_000 - 1;
+    expect((await open(token)).status).toBe(200);
+    clock += 1;
+    expect((await open(token)).status).toBe(401);
+  });
+
   it("reads the clock at each check, so fake timers expire a link without a now option", async () => {
     const { addon } = reviewAddon();
     const { app, ids, credential, open } = await installed(addon);
@@ -453,7 +497,6 @@ describe("feed links", () => {
     await expect(links.url("hours", { subject: "feed-1", expiresIn: 3600 })).rejects.toThrow(
       "omit expiresIn",
     );
-    await expect(links.revoke("review", { subject: "feed-1" })).rejects.toThrow("not a feed");
     expect((await emulator.sendLifecycle("DELETED")).status).toBe(204);
     expect(await app.residualData(ids)).toEqual({});
     expect((await emulator.sendLifecycle("INSTALLED")).status).toBe(204);

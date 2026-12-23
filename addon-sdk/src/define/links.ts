@@ -19,8 +19,8 @@ import type { Values } from "./settings";
 export const LINK_HEADER = "x-addon-link";
 /** A link that omits expiresIn stays valid for seven days. */
 export const DEFAULT_LINK_EXPIRY_SECONDS = 604_800;
-/** No link stays valid for longer than 30 days. */
-export const MAX_LINK_EXPIRY_SECONDS = 2_592_000;
+/** No page link stays valid for longer than 92 days, which is a quarter of a year. */
+export const MAX_LINK_EXPIRY_SECONDS = 7_948_800;
 const MIN_LINK_EXPIRY_SECONDS = 60;
 const MAX_SUBJECT_LENGTH = 256;
 const MAX_CREDENTIAL_LENGTH = 4096;
@@ -42,7 +42,10 @@ export interface AddonLinks {
     id: string,
     options: { readonly subject: string; readonly expiresIn?: number },
   ): Promise<string>;
-  /** Revoke the current URL of a feed link's subject. Returns whether one was active. Page links expire instead. */
+  /**
+   * Stop every link that exists for the subject. A link that `url` makes later works. For a feed link, returns whether one
+   * was active. The add-on does not keep its page links, so for these it always returns true.
+   */
   revoke(id: string, options: { readonly subject: string }): Promise<boolean>;
 }
 
@@ -107,6 +110,8 @@ type Claims = {
   readonly expiresAt: number;
   /** The feed credential's nonce. Only the subject's current nonce is accepted. */
   readonly nonce?: string;
+  /** Which revocation of the subject a page link came after. The next one stops the link. Absent before the first one. */
+  readonly revocation?: string;
 };
 
 function text(value: unknown): value is string {
@@ -116,10 +121,11 @@ function text(value: unknown): value is string {
 function parseClaims(plain: string): Claims | undefined {
   const value: unknown = JSON.parse(plain);
   if (typeof value !== "object" || value === null) return;
-  const { v, l, w, a, g, s, e, n } = value as Record<string, unknown>;
+  const { v, l, w, a, g, s, e, n, r } = value as Record<string, unknown>;
   if (v !== 1 || !text(l) || !text(w) || !text(a) || !text(g) || !text(s)) return;
   if (typeof e !== "number" || !Number.isSafeInteger(e)) return;
   if (n !== undefined && !text(n)) return;
+  if (r !== undefined && !text(r)) return;
   return {
     id: l,
     workspaceId: w,
@@ -128,6 +134,7 @@ function parseClaims(plain: string): Claims | undefined {
     subject: s,
     expiresAt: e,
     ...(n !== undefined && { nonce: n }),
+    ...(r !== undefined && { revocation: r }),
   };
 }
 
@@ -201,7 +208,7 @@ export function linkCredentials(
         throw new RangeError(
           `Use whole seconds from ${MIN_LINK_EXPIRY_SECONDS} to ${MAX_LINK_EXPIRY_SECONDS} for expiresIn.`,
         );
-      const { id, workspaceId, addonId, generation, subject } = input;
+      const { id, workspaceId, addonId, generation, subject, revocation } = input;
       const sealed = await (
         await sealer()
       ).encode(
@@ -213,6 +220,7 @@ export function linkCredentials(
           g: generation,
           s: subject,
           e: now() + seconds * 1000,
+          r: revocation,
         }),
         LINK_CONTEXT,
       );

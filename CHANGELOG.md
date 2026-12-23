@@ -1500,6 +1500,9 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 
 ### Added
 
+- `ctx.links.revoke(id, { subject })` also stops the page links of a subject, at once. A link that is made later works. A
+  page link can last up to 92 days (`MAX_LINK_EXPIRY_SECONDS`), where 30 was the most. A client link for 60 days that an
+  admin can withdraw had to be a feed link before, whose credential lands in the logs of a server.
 - Another system can call an add-on. A link with `feed: true` and `submit` takes a POST with the credential of its URL: the
   webhook of a CRM, a shop or GitHub, or a Slack command. It answers 401 without the current credential, and
   `ctx.links.revoke` or a new URL stops the old one. Before, `submit` took only the form of the add-on's own page, and an
