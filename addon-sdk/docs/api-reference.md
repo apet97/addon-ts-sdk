@@ -312,7 +312,8 @@ response and throw on a failed HTTP status.
   sends the text of a UTF-8 file, such as a CSV file, and `accept` says which files to offer. `hidden` sends
   a value that the form does not show, such as the ID of the record that a button in a table row
   changes. A dropdown takes `labels`, from value to shown text, and shows as a select list when it
-  has more than 7 options. `values` holds the present values of the record or setting; a form with
+  has more than 7 options. Unless it is `required`, a person can also choose nothing, and the value
+  is empty. `values` holds the present values of the record or setting; a form with
   fields to fill in does not type-check without it, because a field without a value shows its
   default. Labels are bound to inputs. Hints and errors use `aria-describedby`, and
   each error starts with "Error:". Each form has an `aria-live` output for the result. It refuses

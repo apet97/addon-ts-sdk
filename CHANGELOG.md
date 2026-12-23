@@ -735,6 +735,13 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- The page script gives typed text back only to the form of the same record. After an action or a new choice, a form with
+  the same ID could be for another record: it showed the text of the first one, and Save wrote it there. The script
+  compares the action and the hidden fields of the form.
+- A person can choose nothing in an optional dropdown with up to 7 options. It shows radio buttons, and now has one for
+  "None", as the select list of a longer one has. Set `required: true` when the field always needs a value.
+- A choice that still loads is no longer lost when a person makes the next one or presses a page button.
+- An error that the page draws beside a field with `errors` of `form()` stays after the form was sent.
 - A Worker answers again after a client left during its start-up. The start-up belonged to that request and ended with it,
   so each later request of the isolate, webhooks included, got 503. It now goes on after the client left, and one that
   failed is started again.
