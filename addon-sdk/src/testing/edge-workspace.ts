@@ -2,6 +2,8 @@
  * A workspace in which a wrong period, zone, person or type of entry changes the answer of an add-on. The generated
  * `tests/answers.test.ts` starts the add-on in it. Plain data, so this module needs no testkit.
  */
+import { absences, type Absence } from "./absences";
+
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
@@ -74,6 +76,7 @@ export interface EdgeWorkspace {
   readonly seed: {
     readonly users: readonly (Record<string, unknown> & { readonly id: string })[];
     readonly entries: readonly EdgeEntry[];
+    readonly timeOffRequests: readonly Absence[];
   };
 }
 
@@ -86,7 +89,8 @@ const iso = (at: number) => new Date(at).toISOString().replace(".000Z", "Z");
  * A person without entries, and entries of two people around `day` (YYYY-MM-DD), in a time zone 14 hours ahead of UTC. An entry starts at the first
  * instant of every day, in that zone and in UTC, so also at both ends of each day, week and month. All have different
  * lengths, and some lack a description, a project and a tag and are not billable. On `day` there are also a running
- * timer, a break, a holiday and time off. In both zones it is `day` now.
+ * timer, a break, a holiday and time off. In both zones it is `day` now. From `day` on the owner has time off for two
+ * halves of a day, twice for hours of one day, and for hours of three days.
  */
 export function edgeWorkspace(day: string): EdgeWorkspace {
   const midnight = Date.parse(`${day}T00:00:00Z`) - AHEAD;
@@ -140,5 +144,9 @@ export function edgeWorkspace(day: string): EdgeWorkspace {
   add(at(16.25), 17, { type: "HOLIDAY", billable: false });
   add(at(16.75), 19, { type: "TIME_OFF", billable: false });
   add(at(17.5), null);
-  return { now: iso(at(18.5)), timeZone: TIME_ZONE, seed: { users: [idle], entries } };
+  return {
+    now: iso(at(18.5)),
+    timeZone: TIME_ZONE,
+    seed: { users: [idle], entries, timeOffRequests: absences(records.user, midnight) },
+  };
 }

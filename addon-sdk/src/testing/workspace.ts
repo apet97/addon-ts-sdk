@@ -3,6 +3,7 @@
  * the generated end-to-end test start the add-on with. Plain data, so this module needs no testkit.
  */
 import { reportsNewRecord } from "../define/deliveries";
+import { absences } from "./absences";
 
 type Row = Record<string, unknown>;
 
@@ -330,6 +331,12 @@ export function fillWorkspace(clock: FillableWorkspace, uses: readonly string[])
         const timeOffPeriod = { ...(request.timeOffPeriod as Row), period };
         return { ...request, id: id("c9", i), timeOffPeriod };
       }),
+      // An add-on that reads time off must not take each request for whole days.
+      ...absences(owner, (Math.floor(now / (24 * HOUR)) + 2) * 24 * HOUR).map((absence) => ({
+        ...request,
+        ...absence,
+        status: { ...(request.status as Row), ...absence.status },
+      })),
     );
   // The other half keeps its empty fields, for an add-on that looks for what a record lacks.
   const half = (name: string) => table(state, name).filter((_, i) => i % 2 === 0);

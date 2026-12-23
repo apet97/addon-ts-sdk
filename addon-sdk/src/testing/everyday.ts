@@ -3,6 +3,7 @@
  * people at Clockify take. They follow from the operations, events and jobs of the add-on. The faults are in
  * `everyday-faults.ts`.
  */
+import { absences } from "./absences";
 import type { CompiledAddon } from "../define";
 import type { DefaultName, InvariantRandom, InvariantWorld } from "./invariants";
 import type { InvariantEntry } from "./records";
@@ -195,6 +196,9 @@ const hears = ({ messages, events }: Declared, event: string) => messages && eve
 export const hearsOfTimeOff = (facts: Declared) => hears(facts, "TIME_OFF_REQUEST_APPROVED");
 export const hearsOfTimesheets = (facts: Declared) =>
   hears(facts, "APPROVAL_REQUEST_STATUS_UPDATED");
+/** The emulator takes no approval request of a person whose week starts on Sunday, or who moved after an earlier one. */
+export const usesApprovals = ({ operations }: Declared) =>
+  operations.some((name) => name.startsWith("approvals."));
 const readsAttendance = ({ operations }: Declared) => operations.includes("reports.attendance");
 /** The ordinary records that this add-on does without. */
 export const missingRecords = (facts: Declared) => [
@@ -242,19 +246,24 @@ export function ordinaryRecords(
         memberProfiles: [{ id: OTHER_NAMESAKE, workingDays: ["MONDAY", "TUESDAY", "WEDNESDAY"] }],
       }),
     // Somebody waits for an answer about this week and the next one.
-    ...(hearsOfTimeOff(facts) && {
+    ...((hearsOfTimeOff(facts) || facts.operations.includes("timeOff.list")) && {
       timeOffRequests: [
-        {
-          id: REQUEST,
-          policyId: POLICY,
-          userId: NAMESAKE,
-          timeUnit: "DAYS",
-          status: { statusType: "PENDING" },
-          timeOffPeriod: {
-            period: { start: iso(monday), end: iso(monday + 12 * DAY - 1_000) },
-            halfDay: false,
-          },
-        },
+        ...(hearsOfTimeOff(facts)
+          ? [
+              {
+                id: REQUEST,
+                policyId: POLICY,
+                userId: NAMESAKE,
+                timeUnit: "DAYS",
+                status: { statusType: "PENDING" },
+                timeOffPeriod: {
+                  period: { start: iso(monday), end: iso(monday + 12 * DAY - 1_000) },
+                  halfDay: false,
+                },
+              },
+            ]
+          : []),
+        ...(facts.operations.includes("timeOff.list") ? absences(TIMEKEEPER, monday) : []),
       ],
     }),
     // The emulator lists a timesheet when each entry of its week has a project, so it is one of a week without entries.
@@ -616,6 +625,9 @@ export class People {
       description: held.description ?? "",
       projectId: held.projectId ?? null,
       tagIds: held.tagIds ?? [],
+      // A task belongs to its project.
+      ...((!("projectId" in change) || change.projectId === held.projectId) &&
+        held.taskId && { taskId: held.taskId }),
       ...change,
     };
     this.saved.set(entryId, body.description);
@@ -780,9 +792,13 @@ export const EVERYDAY_STEPS: readonly EverydayStep[] = [
     applies: onEntries,
     entry: true,
     async run(people) {
-      const { id: entryId, timeInterval } = await people.recent();
-      const start = Date.parse(timeInterval.start);
-      const half = Math.floor((Date.parse(timeInterval.end!) - start) / 2_000) * 1_000;
+      const { id: entryId } = await people.recent();
+      // The add-on has had its delivery, and it can shorten or delete a new entry.
+      const now = people.entry(entryId)?.timeInterval;
+      if (!now?.end) throw new NotPossible("the entry has no end now, or it is gone");
+      const start = Date.parse(now.start);
+      const half = Math.floor((Date.parse(now.end) - start) / 2_000) * 1_000;
+      if (half < 1_000) throw new NotPossible("the entry is too short now to split it");
       await people.act("timeEntries.split", { timeEntryId: entryId, at: iso(start + half) });
     },
   },
@@ -801,8 +817,22 @@ export const EVERYDAY_STEPS: readonly EverydayStep[] = [
     name: "the installing user changes the time zone and the week start",
     applies: () => true,
     async run(people) {
+      const { state, userId } = people.world.clock;
+      const approvals = usesApprovals(people.facts);
+      if (
+        approvals &&
+        (state.approvals as { owner?: { userId?: string } }[]).some(
+          ({ owner }) => owner?.userId === userId,
+        )
+      )
+        throw new NotPossible(
+          "the installing user has submitted a week, and the emulator has no recording of a person who moves after that",
+        );
       const zone = people.random.pick(["America/New_York", "Asia/Kolkata", "Europe/Belgrade"])!;
-      people.live(zone, people.random.pick(["MONDAY", "SUNDAY", "SATURDAY"] as const)!);
+      const days = (["MONDAY", "SUNDAY", "SATURDAY"] as const).filter(
+        (day) => day !== "SUNDAY" || !approvals,
+      );
+      people.live(zone, people.random.pick(days)!);
       people.world.note(`the installing user lives in ${zone}`);
     },
   },

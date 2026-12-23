@@ -732,6 +732,40 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- `checkInvariants` tried a refused message in one world only. A job that stops at a refusal on some days, or in some
+  time zones, passed with 20 runs and failed when its seed ran alone. Each seed now tries it.
+- `checkInvariants` passed when the emulator refused each request of an operation, so no rule had seen what the add-on
+  does with an answer. It now fails, and `report.unanswered` names the operations. An operation with one answer stays
+  a warning, and a reason in `untriedWrites` is enough for a write.
+- The rule of `checkInvariants` that a page shows names and no IDs also holds for a record that somebody deleted. The
+  page of an add-on that keeps only the ID of a client showed that ID, and the suite passed. Store the name beside the
+  ID, or give the reason in `showsIds`.
+- The default fault "the requests of one record fail" also takes a read with POST whose body names one record, such as
+  `reports.summary` for one project. A job that stopped there at the first error passed.
+- `world.action` of an invariant step with `{ user: undefined }` ran as the installing user, with the rights of an
+  admin. It now throws. `world.random.pick(world.people())` gives nobody when everybody has a running timer: return
+  from the step.
+- The worlds of `npm run ready`, of `npm run answers` and of `checkInvariants` have time off for half days, for hours,
+  twice on one day, and for the same hours on three days. An add-on that takes each request for whole days shows it
+  there.
+- A step can add a complete person with `world.addPerson({ name })`.
+- `checkInvariants` keeps `settings.weekStart` and the week start of the installing user that the option `emulator`
+  gives. It put the drawn ones there without a word.
+- `checkInvariants` starts near the clock changes of the time zone that the suite holds, and no longer near those of
+  the zone that the seed would have drawn.
+- `checkInvariants` calls the `onError` of its option `env`, as `openTwin` does.
+- The report of `checkInvariants` about `jobs.progress` names the simplest world that still fails and the parts that
+  it needs. It named the world of the run and said that it needs no part.
+- A right add-on that uses `approvals` failed in `checkInvariants` when the seed drew a week that starts on Sunday, or
+  when the installing user moved after an approval request, because the emulator has no recording of either. No run
+  draws them for such an add-on now.
+- A right add-on that deletes or shortens a new entry failed in the default step "a person splits an entry", and a
+  default step that edits an entry removed its task. The first is left out for such an entry, and the second keeps the
+  task.
+- `timeEntrySteps` let a person who has left change an entry, which ended the run.
+- `checkInvariants` and `openTwin` ended with a `TypeError` for an error whose `cause` is `null`.
+- The lists `projects`, `clients`, `tasks` and `tags` of `world.clock.state` have types: `InvariantProject`,
+  `InvariantClient`, `InvariantTask` and `InvariantTag`. `InvariantExpense` has `fileId`.
 - `outsideReceiver` of `/testing` takes one `Response` as the answer to several calls. An answer that it cannot send,
   such as one with the status 99, is now in `errors`; the test only saw a lost connection.
 - `twin.addPerson` gave the ID of a removed person to the next one.

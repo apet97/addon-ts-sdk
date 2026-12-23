@@ -34,7 +34,16 @@ export {
   type InvariantUpgrade,
   type InvariantWorld,
 } from "./invariants";
-export type { InvariantEntry, InvariantExpense, InvariantRecords, InvariantUser } from "./records";
+export type {
+  InvariantClient,
+  InvariantEntry,
+  InvariantExpense,
+  InvariantProject,
+  InvariantRecords,
+  InvariantTag,
+  InvariantTask,
+  InvariantUser,
+} from "./records";
 export { INVARIANT_PROJECTION } from "./projections";
 export {
   watchMessages,

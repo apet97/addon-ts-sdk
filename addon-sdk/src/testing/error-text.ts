@@ -18,9 +18,23 @@ export function reportedText(error: unknown): string {
   let own = error;
   for (let copy: unknown = redactClockifyError(error); copy instanceof Error; copy = copy.cause) {
     texts.push(copy.message === "[redacted]" ? text(own) : copy.message);
-    own = (own as Error).cause;
+    own = (own as { readonly cause?: unknown } | null | undefined)?.cause;
+    // A library writes `cause: null` for no cause.
+    if (own === null) break;
   }
   return texts.join(" Caused by: ");
+}
+
+/** Give the reporter of a test's `env` what one of an add-on that runs gets. `explain` adds why the emulator refused. */
+export function passError(
+  report: AddonErrorReporter | undefined,
+  error: unknown,
+  context: AddonErrorContext,
+  explain: (message: string) => string,
+): void {
+  const copy = redactClockifyError(error);
+  const explained = explain(copy.message);
+  report?.(explained === copy.message ? copy : new Error(explained, { cause: copy }), context);
 }
 
 /** The reporter of a local host: it gets the redacted error of a log, and the text that tells its author why. */

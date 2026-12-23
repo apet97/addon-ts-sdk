@@ -14,11 +14,13 @@ import {
   answeredOnly,
   emulatorRefusals,
   explainTimeouts,
+  FAULT_HEADER,
   holdFaults,
   letPeopleWait,
   reasonOf,
 } from "./emulator";
-import { reportedText, text } from "./error-text";
+import { localWallClock, wallClockFormatter } from "../define/days";
+import { passError, reportedText, text } from "./error-text";
 import {
   bigRecords,
   declared,
@@ -33,12 +35,15 @@ import {
   ordinaryRecords,
   People,
   type Everyday,
+  usesApprovals,
 } from "./everyday";
 import { EVERYDAY_FAULTS, type Trouble } from "./everyday-faults";
 import { finishedJob } from "./finished-job";
 import { onlyDeclaredRoutes } from "./declared-routes";
 import { checkSuite, EMULATOR_OPTIONS, knownOptions } from "./known-options";
 import { progressReads } from "./job-progress";
+import { addPerson, type NewPerson } from "./new-person";
+import { operationAt } from "./operations";
 import {
   failingServices,
   FIRST_REFUSED,
@@ -52,7 +57,7 @@ import { INVARIANT_PROJECTION, projectionDifference, reconcileProjections } from
 import { openLink } from "./open-link";
 import type { InvariantRecords } from "./records";
 import { outsideReceiver, type OutsideReceiver } from "./outside";
-import { checkShowsIds, INVARIANT_NAMES, pageWithIds } from "./shown-ids";
+import { checkShowsIds, INVARIANT_NAMES, knownNames, pageWithIds } from "./shown-ids";
 import {
   formatRefusal,
   isRefusal,
@@ -97,19 +102,41 @@ const NEAR_MINUTES = 180;
 /** The Monday of a week in which none of the zones below changes its clocks. */
 const PLAIN_MONDAY = Date.parse("2026-12-14T00:00:00Z");
 /**
- * Where the user who installs the add-on may live, with the instants at which that zone's clocks change in 2026.
- * Clockify reads the `start` and `end` of a time-entry list as wall-clock time in the caller's zone, and an add-on's
+ * Where the user who installs the add-on may live. Clockify reads the `start` and `end` of a time-entry list as wall-clock time in the caller's zone, and an add-on's
  * installation token calls as the installing user (measured 2026-12-21 for callers in Europe/Belgrade and UTC, and
  * for one add-on, which the workspace owner installed). Other users' zones change no answer.
  */
-const ZONES: readonly { readonly timeZone: string; readonly changes: readonly string[] }[] = [
-  { timeZone: "UTC", changes: [] },
-  { timeZone: "America/New_York", changes: ["2026-03-08T07:00:00Z", "2026-11-01T06:00:00Z"] },
-  { timeZone: "America/Los_Angeles", changes: ["2026-03-08T10:00:00Z", "2026-11-01T09:00:00Z"] },
-  { timeZone: "Europe/Belgrade", changes: ["2026-03-29T01:00:00Z", "2026-10-25T01:00:00Z"] },
-  { timeZone: "Asia/Kolkata", changes: [] },
-  { timeZone: "Pacific/Chatham", changes: ["2026-04-04T14:00:00Z", "2026-09-26T14:00:00Z"] },
+const ZONES = [
+  "UTC",
+  "America/New_York",
+  "America/Los_Angeles",
+  "Europe/Belgrade",
+  "Asia/Kolkata",
+  "Pacific/Chatham",
 ];
+/** The year in which the runs start. */
+const YEAR = [Date.parse("2026-01-01T00:00:00Z"), Date.parse("2027-01-01T00:00:00Z")] as const;
+const changesOf = new Map<string, readonly number[]>();
+/** The instants at which the clocks of a zone change in that year. Throws for an unknown zone. */
+function clockChanges(timeZone: string): readonly number[] {
+  const known = changesOf.get(timeZone);
+  if (known) return known;
+  const format = wallClockFormatter(timeZone);
+  const offset = (at: number) => localWallClock(format, at) - at;
+  const changes: number[] = [];
+  for (let day = YEAR[0]; day < YEAR[1]; day += DAY_MS) {
+    let [before, after] = [day, day + DAY_MS];
+    if (offset(before) === offset(after)) continue;
+    while (after - before > MINUTE_MS) {
+      const middle = before + Math.floor((after - before) / (2 * MINUTE_MS)) * MINUTE_MS;
+      if (offset(middle) === offset(before)) before = middle;
+      else after = middle;
+    }
+    changes.push(after);
+  }
+  changesOf.set(timeZone, changes);
+  return changes;
+}
 /** The plan tiers in rising order. A trial has the features of PRO. */
 const PLANS = ["FREE", "BASIC", "STANDARD", "PRO", "ENTERPRISE"];
 const ROLES = ["owner", "admin"] as const;
@@ -282,6 +309,11 @@ export interface InvariantWorld {
    */
   people(): readonly string[];
   /**
+   * Add a person to the workspace and return their ID, as `twin.addPerson` does. No webhook comes. The change
+   * `workspaces.joinUser` of the testkit's `act` sends `USER_JOINED_WORKSPACE` for this ID.
+   */
+  addPerson(person?: NewPerson): string;
+  /**
    * Whether the harness made the record, for its default steps or as an ordinary record of a workspace. A rule about
    * the records that the add-on or the suite made leaves these out.
    */
@@ -294,7 +326,7 @@ export interface InvariantWorld {
   repeatWebhooks(count?: number): void;
   /**
    * Send a page action as the installing user, or as another person of the workspace, and return its response. It throws
-   * when the add-on declares no action with this path, so a wrong path fails the run.
+   * when the add-on declares no action with this path, so a wrong path fails the run, and when `as` names nobody.
    */
   action(path: string, body?: unknown, as?: InvariantActor): Promise<Response>;
   /** Open a link of `ctx.links.url` as a person without an account does. With `form`, send the form of the page. */
@@ -495,7 +527,8 @@ export interface CheckInvariantsOptions {
   /**
    * Options for the testkit's emulateAddon, such as `seed` or `settings`, or a function of the run's seed and of the
    * run's world (see `setting`) that returns them, for example records dated around `drawn.now`. They are given to
-   * the twin after the world, so `role`, `plan`, `currency`, `timeZone` or `now` here replaces the world's.
+   * the twin after the world, so `role`, `plan`, `currency`, `timeZone` or `now` here replaces the world's, and so do
+   * `settings.weekStart` and the week start of the installing user in `seed.users`. A value in `setting` goes before both.
    * `decisions` defaults to `"model"`: a request no recording covers is answered from the behaviour model's observed
    * outcomes instead of a local 501. Set `decisions: "recorded"` to allow only recorded answers.
    */
@@ -526,7 +559,8 @@ export interface InvariantSetting {
   readonly timeZone: string;
   /**
    * Where the twin's clock starts, as an ISO instant: within three hours of a Monday 00:00 UTC or of a
-   * daylight-saving change of `timeZone`.
+   * daylight-saving change of `timeZone`, also when `setting` or an `emulator` object holds that zone. A function in
+   * `emulator` gets this instant, so a zone that it returns changes nothing here.
    */
   readonly now: string;
   /** The role of the installing user, who is the workspace owner or an admin. Only they can install an add-on. */
@@ -591,7 +625,8 @@ export interface InvariantReport {
   readonly failures: readonly InvariantFailure[];
   /**
    * Each distinct request of the add-on that the twin refused with HTTP 501, across all runs. `ok` can be true with
-   * refusals: the rules then held, but they prove nothing about these operations.
+   * refusals of an operation that got an answer another time: the rules then held, but they prove nothing about these
+   * requests.
    */
   readonly refusals: readonly TwinRefusal[];
   /** How often each step ran, the author's and the default ones, across all runs. */
@@ -604,6 +639,11 @@ export interface InvariantReport {
   readonly compared: Readonly<Record<string, number>>;
   /** The rules that compared nothing, with the record that was missing. With one, `ok` is false. */
   readonly unproved: readonly { readonly invariant: string; readonly missing: string }[];
+  /**
+   * The operations of the add-on that the twin refused each time and never answered, so no rule saw what the add-on does
+   * with an answer. A write with a reason in `untriedWrites` is not here. With one, `ok` is false.
+   */
+  readonly unanswered: readonly TwinRefusal[];
   /**
    * How often Clockify took each write that a handler declares, such as `jobs.close timeEntries.update`, and how many
    * requests each outside service got to which the add-on sends data, such as `outside.mail request`.
@@ -744,14 +784,19 @@ const faultName = ({ kind, operation, resource }: InvariantFault) =>
 /**
  * The world a seed chooses. Consecutive seeds take the installing user's zones in turn. The clock starts near the
  * Monday 00:00 UTC of a plain week, near a change of the zone's clocks, or near the Monday 00:00 UTC that ends the
- * week of such a change. The plans are those at or above `minimalPlan`.
+ * week of such a change. The plans are those at or above `minimalPlan`. With `held`, the suite holds the zone.
  */
-function setting(seed: number, minimalPlan: string): InvariantSetting {
+function setting(
+  seed: number,
+  minimalPlan: string,
+  weekStarts: readonly InvariantSetting["weekStart"][],
+  held?: string,
+): InvariantSetting {
   // Its own random source, so the steps a seed chooses do not depend on the setting.
   const random = seededRandom(seed ^ 0x7a6f6e65);
-  const { timeZone, changes } = ZONES[(seed >>> 0) % ZONES.length]!;
+  const timeZone = held ?? ZONES[(seed >>> 0) % ZONES.length]!;
   const anchors = [PLAIN_MONDAY];
-  for (const change of changes.map((instant) => Date.parse(instant))) {
+  for (const change of clockChanges(timeZone)) {
     const day = Math.floor(change / DAY_MS);
     // 1970-01-01 was a Thursday: day 0 is three days after a Monday.
     anchors.push(change, (day - ((day + 3) % 7) + 7) * DAY_MS);
@@ -766,7 +811,7 @@ function setting(seed: number, minimalPlan: string): InvariantSetting {
     role: inTurn(ROLES, seed, 1),
     plan: inTurn(plans, seed, 2),
     currency: inTurn(CURRENCIES, seed, 3),
-    weekStart: inTurn(WEEK_STARTS, seed, 4),
+    weekStart: inTurn(weekStarts, seed, 4),
     processTimeZone: inTurn(PROCESS_ZONES, seed, 5),
     workspaceWeekStart: inTurn(WEEK_STARTS, seed, 6),
   };
@@ -901,7 +946,18 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
   if (!(totalWeight > 0)) throw new TypeError("Give at least one step a positive weight.");
   let checks = 0;
   const log = refusalLog();
-  const progress = progressReads<Omit<InvariantFailure, "message">>();
+  /** A run whose handler asked for a job that does not exist, and how to play it again. */
+  interface Asked {
+    readonly found: Omit<InvariantFailure, "message">;
+    readonly drawn: InvariantSetting;
+    readonly upgrade: InvariantUpgrade | undefined;
+    readonly big: boolean;
+  }
+  let progress = progressReads<Asked>();
+  /** The operations of the add-on that got an answer. */
+  const answeredOperations = new Set<string>();
+  /** The kinds of requests that have been looked up for it. */
+  const answeredKinds = new Set<string>();
   const pages = [
     ...(manifest.components ?? []).map(({ path }) => path),
     ...(typeof manifest.settings === "string" ? [manifest.settings] : []),
@@ -915,6 +971,16 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
   for (const [path, reason] of Object.entries(showsIds)) leaveOut(`names on ${path}`, reason);
   /** A suite without steps only builds the emulator, as the check of a proposal does. */
   const plays = length > 0;
+  const heldZone =
+    options.setting?.timeZone ??
+    (typeof options.emulator === "object" && typeof options.emulator.timeZone === "string"
+      ? options.emulator.timeZone
+      : undefined);
+  const weekStarts = WEEK_STARTS.filter((day) => day !== "SUNDAY" || !usesApprovals(facts));
+  const worldOf = (seed: number): InvariantSetting => ({
+    ...setting(seed, minimalPlan, weekStarts, heldZone),
+    ...options.setting,
+  });
   const plans = plays ? await watchPlans(facts.operations, minimalPlan) : undefined;
   /** Whether a group of records is there. The reason of an author who leaves it out is in the report. */
   const has = (name: (typeof EVERYDAY_RECORDS)[number]) => {
@@ -1008,7 +1074,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     const events: AddonEvent[] = [];
     let app: AddonInstance | undefined;
     const inbound = { lose: 0, repeat: 0 };
-    const { weekStart, workspaceWeekStart, processTimeZone, ...twin } = drawn;
+    const { weekStart: _, workspaceWeekStart: __, processTimeZone, ...twin } = drawn;
     const chosen =
       typeof options.emulator === "function" ? options.emulator(seed, drawn) : options.emulator;
     knownOptions("emulator", chosen, EMULATOR_OPTIONS);
@@ -1089,6 +1155,13 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     });
     const taken = refusedEvents(clock);
     aimFaults(clock);
+    /** What each record is called or was called. Clockify's delete takes the record out of the state, and its name too. */
+    const named = knownNames(clock.state);
+    const { asUser } = clock;
+    clock.asUser = (...given) => {
+      const person = asUser(...given);
+      return { ...person, fetch: named.watch(person.fetch) };
+    };
     // Before the lines that count a dropped fault: one that waits for the end of a rule is not dropped.
     const withoutFaults = holdFaults(clock);
     const follow = explainTimeouts(clock);
@@ -1129,13 +1202,22 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     const installer = (clock.state.users as { id: string; settings: { weekStart: string } }[]).find(
       (user) => user.id === clock.userId,
     )!;
+    const { settings: ownSettings, seed: ownSeed } = (chosen ?? {}) as {
+      readonly settings?: { readonly weekStart?: InvariantSetting["weekStart"] };
+      readonly seed?: { readonly users?: readonly { id: string; settings?: typeof ownSettings }[] };
+    };
+    const seededStart = ownSeed?.users?.find(({ id }) => id === clock.userId)?.settings?.weekStart;
+    const weekStart = options.setting?.weekStart ?? seededStart ?? drawn.weekStart;
+    const workspaceWeekStart =
+      options.setting?.workspaceWeekStart ?? ownSettings?.weekStart ?? drawn.workspaceWeekStart;
     installer.settings = { ...installer.settings, weekStart };
     (clock.settings as { weekStart: string }).weekStart = workspaceWeekStart;
     // What the twin and the process hold, which is the world above unless the caller's emulator options replaced it.
     const environment = clock.environment();
     const zone = enterZone(processTimeZone);
     const heldBySuite = (part: "timeZone" | "weekStart") =>
-      options.setting?.[part] !== undefined || Object.hasOwn(chosen ?? {}, part);
+      options.setting?.[part] !== undefined ||
+      (part === "weekStart" ? seededStart !== undefined : Object.hasOwn(chosen ?? {}, part));
     const held: { -readonly [Part in keyof InvariantSetting]: InvariantSetting[Part] } = {
       timeZone: environment.timeZone ?? drawn.timeZone,
       now: new Date(clock.now()).toISOString(),
@@ -1201,17 +1283,31 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     let direct = false;
     const now = options.env?.now ?? (() => time.addonNow() + later);
     const transport = options.transport && (into?.standIns(options.transport) ?? options.transport);
-    const answered = (request: Request) =>
-      transport && !direct ? transport(request, reach, world) : reach(request);
+    const answered = async (request: Request) => {
+      const { method, url } = request;
+      const response = await (transport && !direct
+        ? transport(request, reach, world)
+        : reach(request));
+      const { pathname } = new URL(url);
+      const kind = `${method} ${pathname.replace(/[0-9a-f]{24}/g, "{id}")}`;
+      if (!isRefusal(response) && !response.headers.has(FAULT_HEADER) && !answeredKinds.has(kind)) {
+        answeredKinds.add(kind);
+        const operation = await operationAt(method, pathname);
+        if (operation) answeredOperations.add(operation.name);
+      }
+      return response;
+    };
     const outbound: typeof globalThis.fetch = async (input, init) => {
       const request = new Request(input, init);
       await takesTime();
       const scheduled = onSchedule ? ofSchedule?.scheduled : undefined;
+      const read = scheduled && cloneOf(request);
       const sent = plans && cloneOf(request);
+      if (request.method === "DELETE") named.note();
       const response = await follow(request, () =>
         trouble?.request ? trouble.request(request, answered) : answered(request),
       );
-      scheduled?.(request, scheduledRuns);
+      if (read) await scheduled?.(read, scheduledRuns);
       if (sent) await plans.see(sent, response, { plan, state: clock.state });
       const reason = await reasons.read(response);
       if (reason) trace.push(reason);
@@ -1241,6 +1337,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
         onError: withOwnErrors((error, context) => {
           taken.reported(error);
           errors.push(reasons.explain(`${context.source}: ${reportedText(error)}`));
+          passError(options.env?.onError, error, context, reasons.explain);
         }),
       });
     const identity = { workspaceId: clock.workspaceId, addonId: clock.addonId };
@@ -1288,6 +1385,10 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
           .filter((user) => isPresent(user) && !timers.has(String(user.id)))
           .map(({ id }) => String(id));
       },
+      addPerson(person) {
+        knownOptions("world.addPerson", person, ["name", "role", "manages", "left"]);
+        return addPerson(clock, person);
+      },
       everyday: (recordId) => people.owns(recordId),
       async runSchedules() {
         await clock.advance(HOUR_MS);
@@ -1315,6 +1416,13 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       },
       async action(path, body, as) {
         knownOptions("world.action", as, ["user", "role"]);
+        // Without this, the action of nobody would run as the installing user, with the rights of an admin.
+        for (const [key, value] of Object.entries(as ?? {}))
+          if (value === undefined)
+            throw new TypeError(
+              `world.action got no ${key} to act as. world.random.pick(world.people()) gives nobody when everybody ` +
+                "has a running timer. Then return from the step.",
+            );
         return clock.sendFromComponent(path, {
           method: "POST",
           body: body ?? {},
@@ -1497,6 +1605,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
      * and a row of changes without end come before the other rules, because one of them can fail for it.
      */
     const settled = async (rules: readonly AddonInvariant[], phase: InvariantPhase) => {
+      named.note();
       await verify(immediate, phase);
       await redeliver();
       if (updates.lost.length) fail(INVARIANT_KEPT_FIELDS, phase, updates.lost.join("\n"));
@@ -1785,15 +1894,22 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       }
       if (plays) {
         await builtIn(INVARIANT_PAGES, "settled", openPages);
-        await builtIn(INVARIANT_NAMES, "settled", async () => pageWithIds(opened, clock.state));
+        await builtIn(INVARIANT_NAMES, "settled", async () =>
+          pageWithIds(opened, clock.state, named.gone()),
+        );
       }
       progress.add(events, {
-        invariant: INVARIANT_JOB_PROGRESS,
-        phase: "settled",
-        seed,
-        setting: startSetting,
-        needs: [],
-        trace: failureTrace(),
+        found: {
+          invariant: INVARIANT_JOB_PROGRESS,
+          phase: "settled",
+          seed,
+          setting: startSetting,
+          needs: [],
+          trace: failureTrace(),
+        },
+        drawn,
+        upgrade,
+        big,
       });
       doing = { phase: "uninstall", what: "the uninstall" };
       trace.push("uninstall");
@@ -1896,10 +2012,11 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
   };
 
   /** Each job and service that had a message, and whether the job was seen to go on after a refused one. */
-  const senders = new Map<string, { several: boolean; wentOn: boolean; alone: boolean }>();
+  const senders = new Map<string, { several: boolean; wentOn: boolean }>();
   /**
    * One seed in one world. When a job had several messages for a service, the seed comes once more with the first one
-   * refused. Returns the first violation.
+   * refused. Each seed does: a job can go on in one world and stop in another, such as on another day of the week.
+   * Returns the first violation.
    */
   const violation = async (
     ...given: Parameters<typeof once>
@@ -1908,16 +2025,10 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     if (failure) return failure;
     const [seed, drawn, upgrade, , big] = given;
     for (const { job, service, several, first } of jobs.senders()) {
-      const sender = senders.get(`${job} ${service}`) ?? {
-        several,
-        wentOn: false,
-        alone: false,
-      };
+      const sender = senders.get(`${job} ${service}`) ?? { several, wentOn: false };
       senders.set(`${job} ${service}`, sender);
       sender.several ||= several;
       if (!first || !refusesFirst.length) continue;
-      // A run that shared its messages shows less than one that had them alone, so that one is still tried.
-      if (sender.wentOn && (first.shared || sender.alone)) continue;
       const before = counting;
       counting = false;
       let again = await attempt(seed, drawn, upgrade, undefined, big, first);
@@ -1931,12 +2042,20 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       if (again.failure) return again.failure;
       if (!again.jobs.judged) continue;
       sender.wentOn = true;
-      sender.alone ||= !first.shared;
       checks++;
       count(faultCounts, FIRST_REFUSED.name);
     }
     return undefined;
   };
+
+  /** The first handler that asked for a job that does not exist, in the runs so far. */
+  const lostProgress = () =>
+    progress
+      .results()
+      .flatMap(({ run, message }) =>
+        message ? [{ ...run, found: { ...run.found, message } }] : [],
+      )
+      .at(0);
 
   /** The same seed in simpler worlds: all parts plain at once, then each part by itself. */
   const simplest = async (
@@ -1951,7 +2070,9 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     );
     const passes = checks;
     const again = async (world: InvariantSetting) => {
-      const failure = await violation(found.seed, world, upgrade, undefined, big);
+      progress = progressReads();
+      const failure =
+        (await violation(found.seed, world, upgrade, undefined, big)) ?? lostProgress()?.found;
       return failure?.invariant === found.invariant &&
         // Another error in a simpler world is another failure.
         (found.invariant !== RUN_COMPLETES || endedWith(failure) === endedWith(found))
@@ -2001,8 +2122,14 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       : writes.filter(
           (write) => Boolean(writeCounts[write]) === Object.hasOwn(untriedWrites, write),
         );
+    // Whoever says why no run makes a write has seen that the twin has no answer to it.
+    const excused = new Set(Object.keys(untriedWrites).map((write) => write.split(" ")[1]));
+    const unanswered = log.refusals.filter(
+      ({ operation }) =>
+        operation !== null && !answeredOperations.has(operation) && !excused.has(operation),
+    );
     return {
-      ok: !failures.length && !unproved.length && !untried.length,
+      ok: !failures.length && !unproved.length && !untried.length && !unanswered.length,
       seed: first,
       runs,
       checks,
@@ -2013,6 +2140,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       leftOut: [...leftOut].map(([name, reason]) => ({ name, reason })),
       compared,
       unproved,
+      unanswered,
       writes: writeCounts,
       untried,
       refusedWrites: Object.fromEntries(
@@ -2023,7 +2151,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
   };
   for (let run = 0; run < runs; run++) {
     const seed = first + run;
-    const drawn = { ...setting(seed, minimalPlan), ...options.setting };
+    const drawn = worldOf(seed);
     // The upgrade is a second run of the first seed, so a replay of a later seed finds its failure before it upgrades.
     for (const upgrade of run === 0 && options.upgrade
       ? [undefined, options.upgrade]
@@ -2035,14 +2163,13 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
   if (bigToo) {
     // The last seed again, so a replay of it with one run comes here too.
     const seed = first + runs - 1;
-    const drawn = { ...setting(seed, minimalPlan), ...options.setting };
+    const drawn = worldOf(seed);
     const found = await violation(seed, drawn, undefined, log, true);
     if (found) return report([await simplest(found, drawn, undefined, true)]);
   }
-  for (const { run, message } of progress.results()) {
-    checks++;
-    if (message) return report([{ ...run, message }]);
-  }
+  checks += progress.results().length;
+  const lost = lostProgress();
+  if (lost) return report([await simplest(lost.found, lost.drawn, lost.upgrade, lost.big)]);
   const result = report([]);
   if (!result.ok || !runs) return result;
   const held = rules.length + projections.length;
@@ -2159,6 +2286,12 @@ export function formatInvariantReport(report: InvariantReport): string {
         : `${handler} never made its write ${operation} in ${report.runs} runs, so no rule saw what it does. Add a step or a ` +
             `record after which it makes it, or say why no run does: untriedWrites: { ${JSON.stringify(write)}: "<reason>" }.`;
     }),
+    // A failure of a rule can be the result of such a refusal, and the last lines name each one.
+    ...(report.failures.length ? [] : report.unanswered).map(
+      ({ operation, reason }) =>
+        `The twin refused every ${String(operation)} of the add-on in ${report.runs} runs and answered none, so the rules prove ` +
+        `nothing about what the add-on does with the answer. ${reason}`,
+    ),
     ...(report.failures.length ? [] : whatRan(report)),
     ...report.refusals.map(formatRefusal),
   ].join("\n");

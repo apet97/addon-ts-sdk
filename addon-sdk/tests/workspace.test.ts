@@ -121,6 +121,26 @@ it("gives expenses.list a second page, with expenses of three people, with and w
   expect((await get(`/expenses/${listed[0]!.id}`)).status).toBe(200);
 });
 
+it("holds time off in halves of a day and in hours, beside the long list of requests that wait", async () => {
+  const { clock } = workspace(["timeOff.list"]);
+  const rows = clock.state.timeOffRequests as unknown as {
+    status: { statusType: string };
+    timeOffPeriod: { halfDayPeriod: string; period: { start: string } };
+    timeUnit: string;
+  }[];
+  const by = (statusType: string) => rows.filter(({ status }) => status.statusType === statusType);
+  expect(by("PENDING").length).toBeGreaterThan(50);
+  expect(
+    by("APPROVED").map(({ timeUnit, timeOffPeriod }) => [timeUnit, timeOffPeriod.halfDayPeriod]),
+  ).toEqual([
+    ["DAYS", "FIRST_HALF"],
+    ["DAYS", "SECOND_HALF"],
+    ["HOURS", "NOT_DEFINED"],
+    ["HOURS", "NOT_DEFINED"],
+    ["HOURS", "NOT_DEFINED"],
+  ]);
+});
+
 it("holds invoices that can be opened, each one of the list", async () => {
   const { get } = workspace(["invoices.list", "invoices.get"]);
   const { body } = await get("/invoices?page=1&page-size=50");

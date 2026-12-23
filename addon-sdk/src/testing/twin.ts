@@ -1,6 +1,5 @@
 import type { CompiledAddon, RuntimeEnv } from "../define";
 import type { AddonInstance } from "../define/instance";
-import { redactClockifyError } from "../clockify/clockify-observability";
 import { withOwnErrors } from "../shared/own-errors";
 import type { SqlDatabase } from "../stores/sql";
 import {
@@ -10,7 +9,7 @@ import {
   letPeopleWait,
   type TwinEmulator,
 } from "./emulator";
-import { reportedText, text } from "./error-text";
+import { passError, reportedText, text } from "./error-text";
 import { finishedJob } from "./finished-job";
 import { EMULATOR_OPTIONS, ENV_OPTIONS, knownOptions } from "./known-options";
 import { addPerson, type NewPerson } from "./new-person";
@@ -238,12 +237,7 @@ export async function openTwin<E extends TwinEmulator>(
             return console.error(
               `[clockify-addon] ${source}${request ? ` ${request.method} ${request.path}` : ""}: ${message}`,
             );
-          const copy = redactClockifyError(error);
-          const explained = refusals.explain(copy.message);
-          env.onError(
-            explained === copy.message ? copy : new Error(explained, { cause: copy }),
-            context,
-          );
+          passError(env.onError, error, context, refusals.explain);
         }),
       }),
     );

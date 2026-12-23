@@ -10,6 +10,43 @@ const DAY = "2026-06-01";
 const HOUR = 3_600_000;
 
 describe("edgeWorkspace", () => {
+  it("has time off for half days and for hours, twice on one day", async () => {
+    const clock = emulateAddon({
+      manifest: { key: "off", baseUrl: "https://off.example", scopes: ["TIME_OFF_READ"] },
+      ...edgeWorkspace(DAY),
+      handler: () => new Response(),
+    });
+    onTestFinished(() => clock.close());
+    const response = await clock.fetch(
+      `${clock.url}/workspaces/${clock.workspaceId}/time-off/requests`,
+      {
+        method: "POST",
+        headers: { "x-api-key": "local", "content-type": "application/json" },
+        body: JSON.stringify({ statuses: ["APPROVED"], page: 1, pageSize: 50 }),
+      },
+    );
+    const { requests } = (await response.json()) as {
+      requests: {
+        timeUnit: string;
+        timeOffPeriod: { period: { start: string }; halfDayPeriod: string };
+      }[];
+    };
+    expect(requests.map((row) => row.timeOffPeriod.halfDayPeriod).sort()).toEqual([
+      "FIRST_HALF",
+      "NOT_DEFINED",
+      "NOT_DEFINED",
+      "NOT_DEFINED",
+      "SECOND_HALF",
+    ]);
+    const days = requests
+      .filter(({ timeUnit }) => timeUnit === "HOURS")
+      .map(({ timeOffPeriod: { period } }) =>
+        // The day of a person 14 hours ahead.
+        new Date(Date.parse(period.start) + 14 * HOUR).toISOString().slice(0, 10),
+      );
+    expect([days.length, new Set(days).size]).toEqual([3, 2]);
+  });
+
   const { now, timeZone, seed } = edgeWorkspace(DAY);
   const starts = seed.entries.map(({ timeInterval }) => (timeInterval as { start: string }).start);
   const dayIn = (zone: string) =>

@@ -4,6 +4,7 @@ import type {
   InvariantStep,
   InvariantWorld,
 } from "./invariants";
+import { isPresent } from "./everyday";
 import type { InvariantEntry } from "./records";
 
 const SECOND = 1_000;
@@ -22,6 +23,11 @@ const deleted = new WeakMap<InvariantEmulator, string[]>();
 const entriesOf = (world: InvariantWorld) =>
   world.clock.state.entries.filter(({ id }) => !world.everyday(id));
 const recent = (world: InvariantWorld) => entriesOf(world).slice(-RECENT);
+/** The ones whose person can still change them: a step of the suite may let somebody leave. */
+const present = (world: InvariantWorld, entries: readonly InvariantEntry[]) => {
+  const here = new Set(world.clock.state.users.filter(isPresent).map(({ id }) => id));
+  return entries.filter(({ userId }) => here.has(userId));
+};
 /** Clockify keeps the start and the end of an entry in whole seconds. */
 const iso = (ms: number) => new Date(Math.floor(ms / SECOND) * SECOND).toISOString();
 /** Clockify refuses a billable entry on the plan FREE. */
@@ -91,7 +97,7 @@ export const timeEntrySteps: readonly InvariantStep[] = [
     name: "a user stops the timer",
     weight: 2,
     async run(world) {
-      const timer = entriesOf(world).find((entry) => !entry.timeInterval.end);
+      const timer = present(world, entriesOf(world)).find((entry) => !entry.timeInterval.end);
       if (!timer) return;
       await send(world, timer.userId, "PATCH", `/user/${timer.userId}/time-entries`, {
         end: iso(world.clock.now()),
@@ -103,7 +109,9 @@ export const timeEntrySteps: readonly InvariantStep[] = [
     name: "a user changes an entry",
     weight: 2,
     async run(world) {
-      const entry = world.random.pick(recent(world).filter((item) => item.timeInterval.end));
+      const entry = world.random.pick(
+        present(world, recent(world)).filter((item) => item.timeInterval.end),
+      );
       if (!entry) return;
       const { start } = entry.timeInterval;
       await send(world, entry.userId, "PUT", `/time-entries/${entry.id}`, {
@@ -119,7 +127,7 @@ export const timeEntrySteps: readonly InvariantStep[] = [
     name: "a user deletes an entry",
     weight: 2,
     async run(world) {
-      const entry = world.random.pick(recent(world));
+      const entry = world.random.pick(present(world, recent(world)));
       if (!entry) return;
       await send(world, entry.userId, "DELETE", `/time-entries/${entry.id}`);
       deleted.set(world.clock, [...(deleted.get(world.clock) ?? []), entry.id]);
