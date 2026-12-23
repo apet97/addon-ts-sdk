@@ -1,4 +1,4 @@
-import { clockHourIn, dayOf, startOfDayIn } from "./days";
+import { clockHourIn, dayOf, localWallClock, wallClockFormatter } from "./days";
 import { isDay } from "./inputs";
 
 const NOON = 12;
@@ -71,7 +71,7 @@ function milliseconds(duration: string): number {
   return ((Number(hours) * 60 + Number(minutes)) * 60 + Number(seconds)) * 1000;
 }
 
-/** The hours that a request takes on a day, in milliseconds since midnight on the person's clock. */
+/** The hours that a request takes on a day, as the person's clock shows them, in milliseconds from 0:00. */
 function hoursOn(
   day: string,
   timeZone: string,
@@ -88,8 +88,9 @@ function hoursOn(
     // Over several days these are the same hours on each of them.
     const first = dayOf(start, timeZone);
     const last = dayOf(end, timeZone);
-    const clock = (at: number, on: string) => at - Date.parse(startOfDayIn(on, timeZone));
-    return first <= day && day <= last ? [[clock(start, first), clock(end, last)]] : [];
+    // On the day of a clock change, the clock does not show the time that has passed since midnight.
+    const clock = (at: number) => localWallClock(wallClockFormatter(timeZone), at) % WHOLE_DAY;
+    return first <= day && day <= last ? [[clock(start), clock(end)]] : [];
   }
   // Whole days run from midnight to 23:59:59 in the zone that the person had then. After a move to another zone, noon
   // still lies in the right day.
@@ -98,18 +99,14 @@ function hoursOn(
 }
 
 const dayAfter = (day: string) => new Date(Date.parse(day) + WHOLE_DAY).toISOString().slice(0, 10);
-/** How long a day is on the clock of a time zone. */
-const lengthOf = (day: string, timeZone: string) =>
-  Date.parse(startOfDayIn(dayAfter(day), timeZone)) - Date.parse(startOfDayIn(day, timeZone));
 
 /** The hours that the requests take on a day, in order. The same hours in two requests count once. */
 function blocksOn(day: string, timeZone: string, requests: readonly TimeOffRow[]) {
   const blocks: { from: number; to: number }[] = [];
-  const midnight = lengthOf(day, timeZone);
   const hours = requests.flatMap((request) => hoursOn(day, timeZone, request));
   for (const [from, end] of hours.sort(([a], [b]) => a - b)) {
     // Clockify takes no end at midnight, so a request until then ends at 23:59 or so.
-    const to = end >= midnight - MINUTE ? Math.max(end, midnight) : end;
+    const to = end >= WHOLE_DAY - MINUTE ? WHOLE_DAY : end;
     const last = blocks.at(-1);
     if (last && from <= last.to) last.to = Math.max(last.to, to);
     else blocks.push({ from, to });
@@ -130,8 +127,7 @@ function takesAll(requests: readonly TimeOffRow[], day: string, person: WorkingP
   );
   const evening = blocksOn(day, timeZone, nights).at(-1);
   const morning = blocksOn(dayAfter(day), timeZone, nights).at(0);
-  if (!evening || evening.to < lengthOf(day, timeZone) || !morning || morning.from > 0)
-    return false;
+  if (!evening || evening.to < WHOLE_DAY || !morning || morning.from > 0) return false;
   // A morning that fills a working day by itself is the next day off, and no part of a night.
   return morning.to < capacity && evening.to - evening.from + morning.to >= capacity;
 }

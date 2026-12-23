@@ -86,6 +86,32 @@ describe("dayOff", () => {
     expect(why([both], "2026-12-23")).toBeUndefined();
   });
 
+  it("counts leave in hours by the clock when it starts or ends on the day of a clock change", () => {
+    const days = (first: string, count: number) =>
+      Array.from({ length: count }, (_, index) =>
+        new Date(Date.parse(first) + index * 86_400_000).toISOString().slice(0, 10),
+      );
+    const offOn = (zone: string, start: string, end: string, list: readonly string[]) =>
+      list.map(
+        (day) =>
+          why([request(start, end, { timeUnit: "HOURS" })], day, { ...ana, timeZone: zone })?.kind,
+      );
+    // 09:00 to 17:00 in Jerusalem from Monday to Friday, when the clocks go forward.
+    const jerusalem = ["Asia/Jerusalem", "2027-03-22T07:00:00Z", "2027-03-26T14:00:00Z"] as const;
+    expect(offOn(...jerusalem, days("2027-03-22", 5))).toEqual(Array(5).fill("timeOff"));
+    // 09:00 to 16:00 in Belgrade from Thursday to Sunday, when they go back. Seven hours are no working day.
+    const belgrade = ["Europe/Belgrade", "2026-10-22T07:00:00Z", "2026-10-25T15:00:00Z"] as const;
+    expect(offOn(...belgrade, days("2026-10-22", 2))).toEqual([undefined, undefined]);
+    // The night before the clocks go forward, in two requests: 22:00 to 23:59 and 0:00 to 6:00.
+    const night = [
+      request("2027-03-27T21:00:00Z", "2027-03-27T22:59:00Z", { timeUnit: "HOURS" }),
+      request("2027-03-27T23:00:00Z", "2027-03-28T04:00:00Z", { timeUnit: "HOURS" }),
+    ];
+    const always = { ...ana, workingDays: [...ana.workingDays, "SATURDAY", "SUNDAY"] };
+    expect(why(night, "2027-03-27", always)).toEqual(OFF);
+    expect(why(night, "2027-03-28", always)).toBeUndefined();
+  });
+
   it("counts a night for the day on which it begins", () => {
     // Belgrade is one hour ahead of UTC. Clockify refuses a request that ends earlier in the day than it starts.
     const evening = (day: string, from = "21:00") =>

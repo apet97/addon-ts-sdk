@@ -732,6 +732,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- `dayOff` counts approved leave in hours that starts or ends on the day of a clock change by the hours on the clock. It
+  counted an hour too little or too much on each day of that leave, so somebody on leave could count as at work.
 - `replayWebhooks` answers `failed` and keeps the delivery when the handler refuses it with a 4xx, such as 429. Before, the
   outcome was `done` and the event was lost. A repeat from Clockify that gets a 4xx keeps it listed too.
 - The reason of `ctx.deliver`, the error of `ctx.outside.<id>.fetch` and `problem` no longer repeat a typed address that is
