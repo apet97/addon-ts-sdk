@@ -646,6 +646,9 @@ that a tool can read. The checks are:
   action. When the spec does not declare them, it sends the forms that the owner
   sees on the pages. An action is a warning when no page has a form for it, or
   when it refuses every value that the check enters.
+- `components.managers`: each page and view for everyone opens for the owner, a
+  member and a team manager. One that answers an error only to the team manager
+  fails: such a person reads other records than a plain member.
 - `links.open`: the check opens the links that the add-on made during the run as a
   person who has only the link, without a login, and fills in and sends the form of
   the page. A link page or a form that answers HTTP 500 fails. A link page to which
@@ -689,13 +692,13 @@ that a tool can read. The checks are:
   take at 50 requests a second, the limit of Clockify. One report holds the time
   of everybody, and a job can store the numbers that a page shows. A page that
   opens with a few people and breaks with 300 fails.
-- `jobs.people`, for a Worker only: the check runs the jobs once more in that
-  workspace with 300 people. Then it runs the schedules at the hours of a week,
-  first at 09:00 UTC on each day from Monday on, because a job can have more to do
 - `jobs.requests`, for an add-on with a job that starts every 15 minutes or more
   often: such a job runs in that workspace too. One that sends more than two
   requests for each person in a run is a warning, because the pages wait for the
   same 50 requests a second.
+- `jobs.people`, for a Worker only: the check runs the jobs once more in that
+  workspace with 300 people. Then it runs the schedules at the hours of a week,
+  first at 09:00 UTC on each day from Monday on, because a job can have more to do
   on one weekday. After a run that sends clearly more queries than ever before,
   it also starts the next one of that hour. After 30 seconds it starts no other
   hour, and it says how many of the 168 it saw. A job with much to do in each run
@@ -742,7 +745,9 @@ that a tool can read. The checks are:
   without them, and a person believes that there are none. So does a view that
   answers so. A time or a number that changes on each request does not count. A
   page that says that Clockify did not answer passes, and so does one that shows
-  what it stored before.
+  what it stored before. The check opens the links and feeds that the add-on made
+  too, and a feed may break off. A page or a view with `uses` that called Clockify
+  in no such visit is a warning, because nothing shows what it says then.
 - `settings.limited`: an admin saves other values of the managed settings while
   Clockify refuses the first write of each kind for its rate limit, and each
   refused write comes again. The generated end-to-end test checks it too, unless

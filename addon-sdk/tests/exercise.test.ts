@@ -14,6 +14,9 @@ interface Sent {
   readonly path: string;
   readonly body?: unknown;
   readonly raw?: string;
+  /** The person who opens a page or calls a view, and the time of the add-on. */
+  readonly role?: string;
+  readonly now?: number;
 }
 type Fetch = typeof fetch;
 type Answer = (sent: Sent, clockify: Fetch) => Response | Promise<Response>;
@@ -31,7 +34,7 @@ const project = "00000000000000000000aa01";
 /**
  * Exercise an add-on that is only a few functions. `answer` is its view or action, `page` its page, `buttons` the
  * paths of the actions that the page has a button for, and `webhook` its handler of `event`. `addPeople` fills the
- * workspace.
+ * workspace. `feed` answers a link that the add-on made.
  */
 async function exercise({
   slots = [],
@@ -43,8 +46,10 @@ async function exercise({
   files = {},
   addPeople,
   rows = [],
+  feed,
 }: {
   slots?: { id: string }[];
+  feed?: Answer;
   answer?: Answer;
   page?: Answer;
   buttons?: string[];
@@ -66,6 +71,8 @@ async function exercise({
     await writeFile(join(directory, name), text);
   }
   const visited: string[] = [];
+  /** The links that a person without a login opened. */
+  const opened: string[] = [];
   let now = Date.parse("2026-12-22T00:00:00Z");
   const clock = {
     workspaceId: "00000000000000000000aa00",
@@ -79,9 +86,9 @@ async function exercise({
       entries: [],
       approvals: [],
     },
-    sendComponent: async (path: string) => {
+    sendComponent: async (path: string, person?: { role: string }) => {
       visited.push(path);
-      return page!({ path }, clockify);
+      return page!({ path, now, ...person }, clockify);
     },
     sendWebhook: (_event: string, payload: { id: string }) => Promise.resolve(webhook!(payload)),
   };
@@ -113,9 +120,25 @@ async function exercise({
     exampleDeliveries,
     addPeople,
     isWrite: () => false,
-    sendRoute: async (path: string, { body, raw }: { body?: unknown; raw?: string }) =>
-      answer({ path, body, raw }, clockify),
+    sendRoute: async (path: string, { body, raw, role }: Omit<Sent, "path">) =>
+      answer({ path, body, raw, role }, clockify),
+    ...(feed && {
+      links: {
+        // The newest link is one of the second workspace that the check installs the add-on in.
+        made: new Map(
+          [
+            { workspaceId: clock.workspaceId, credential: "sealed" },
+            { workspaceId: "another", credential: "theirs" },
+          ].map((link) => [link.credential, { id: "feed", ...link }]),
+        ),
+      },
+      sendStranger: async (path: string) => {
+        opened.push(path);
+        return feed({ path }, clockify);
+      },
+    }),
   }).run();
+  expect(opened.join()).not.toContain("theirs");
   return { visited, found: (id: string) => checks.find((check) => check.id === id)! };
 }
 
@@ -160,15 +183,6 @@ it("fails a route that answers HTTP 500 to a correct request", async () => {
   expect(found("input.wrong").status).toBe("pass");
 });
 
-it("does not take a start that the job refused for a success", async () => {
-  const slots = [action("/actions/start", {}, { job: "sync", succeeded: "SUCCEEDED" })];
-  const answer = () => Response.json({ status: "refused", reason: "open-subject-exists" });
-  expect((await exercise({ slots, answer })).found("routes.success")).toMatchObject({
-    status: "warn",
-    message: expect.stringContaining("POST /actions/start (200 open-subject-exists)."),
-  });
-});
-
 it("tells the route of an ID from one with a name of its own, in each order of the spec", async () => {
   const slots = [action("/api/notes/:id"), action("/api/notes/new")];
   // The emulator holds no notes, so the first route gets an ID that names nothing, and fails.
@@ -183,6 +197,15 @@ it("tells the route of an ID from one with a name of its own, in each order of t
     expect(message).toContain("POST /api/notes/:id (500 Internal Server Error).");
     expect(message).not.toContain("POST /api/notes/new");
   }
+});
+
+it("does not take a start that the job refused for a success", async () => {
+  const slots = [action("/actions/start", {}, { job: "sync", succeeded: "SUCCEEDED" })];
+  const answer = () => Response.json({ status: "refused", reason: "open-subject-exists" });
+  expect((await exercise({ slots, answer })).found("routes.success")).toMatchObject({
+    status: "warn",
+    message: expect.stringContaining("POST /actions/start (200 open-subject-exists)."),
+  });
 });
 
 const correct = (sent: Sent) =>
@@ -325,6 +348,94 @@ it("fails a page that shows no records while Clockify does not answer, unless it
   });
   const said = await loaded((tags) => (tags ? { tags } : { tags: [], unread: true }));
   expect(said.status).toBe("pass");
+});
+
+/** The page of `exercise` in the plan, with an operation that it may call. */
+const panel = { id: "components.panel", type: "Component", page: "/components/panel", uses: ["x"] };
+const tagsPage = async (clockify: Fetch) => {
+  const answer = await clockify("https://api.example/v1/tags");
+  const tags = answer.ok ? ((await answer.json()) as { name: string }[]) : [];
+  return new Response(tags.length ? tags.map(({ name }) => name).join(", ") : "Nothing to report");
+};
+
+it("names a page that never asked Clockify, and tries one that asks only later", async () => {
+  const outage = async (page: Answer) =>
+    (await exercise({ slots: [panel], page, rows: [{ name: "Late" }] })).found("pages.outage");
+  expect(await outage(() => new Response("Nothing to report"))).toMatchObject({
+    status: "warn",
+    message: expect.stringMatching(
+      /did not call Clockify when this check made it fail.*: GET \/components\/panel\./,
+    ),
+  });
+  // After some days a job has stored a timer that is too old, and the page reads it.
+  const later = Date.parse("2026-12-24T00:00:00Z");
+  expect(
+    await outage(({ now }, clockify) =>
+      now! > later ? tagsPage(clockify) : new Response("Nothing to report"),
+    ),
+  ).toMatchObject({
+    status: "fail",
+    message: expect.stringContaining("GET /components/panel shows no rows of unknown"),
+  });
+});
+
+it("fails a feed that turns empty while Clockify does not answer, and accepts an error of the feed", async () => {
+  const slot = {
+    id: "links.feed",
+    type: "Link",
+    uses: ["x"],
+    link: { path: "/links/feed", method: "GET" },
+    descriptor: { feed: true },
+  };
+  const outage = async (feed: Answer) =>
+    (await exercise({ slots: [slot], feed, rows: [{ name: "Day off" }] })).found("pages.outage");
+  expect(await outage((_, clockify) => tagsPage(clockify))).toMatchObject({
+    status: "fail",
+    message: expect.stringContaining(
+      "GET /links/feed shows no rows of unknown, though Clockify answered 500 and 429",
+    ),
+  });
+  for (const status of [500, 503]) {
+    const says: Answer = async (_, clockify) => {
+      const answer = await clockify("https://api.example/v1/tags");
+      return answer.ok ? new Response("Day off") : new Response("Try again.", { status });
+    };
+    expect((await outage(says)).status).toBe("pass");
+  }
+});
+
+it("fails a page and a view that a team manager cannot open and a plain member can", async () => {
+  const view = { ...action("/views/team"), id: "views.team", type: "View" };
+  view.route.method = "GET";
+  const open =
+    (refused: string[]): Answer =>
+    ({ role = "owner" }) =>
+      refused.includes(role)
+        ? new Response("Ask a workspace admin.", { status: 403 })
+        : new Response("{}");
+  const managers = async (refused: string[]) => {
+    const answer = open(refused);
+    const { found } = await exercise({ slots: [view], answer, page: answer });
+    return found("components.managers");
+  };
+  const wrong = await managers(["team_manager"]);
+  expect(wrong.status).toBe("fail");
+  expect(wrong.message).toContain("GET /components/panel (403 Ask a workspace admin.)");
+  expect(wrong.message).toContain("GET /views/team (403 Ask a workspace admin.)");
+  expect((await managers([])).status).toBe("pass");
+  // Another check names a page that no member can open.
+  expect((await managers(["member", "team_manager"])).status).toBe("pass");
+});
+
+it("tries what only a team manager makes a page read while Clockify fails", async () => {
+  const page: Answer = async ({ role }, clockify) =>
+    role === "team_manager" ? tagsPage(clockify) : new Response("Hello");
+  expect(
+    (await exercise({ page, rows: [{ name: "Urgent" }] })).found("pages.outage"),
+  ).toMatchObject({
+    status: "fail",
+    message: expect.stringContaining("GET /components/panel as a team manager shows no rows"),
+  });
 });
 
 it("fails a page that hides the failure below a text that changes on each request", async () => {

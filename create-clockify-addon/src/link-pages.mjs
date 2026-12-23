@@ -21,7 +21,7 @@ export async function memoryCodec(load) {
 
 /**
  * See each link that the add-on makes, wherever it goes: the SDK seals it with the codec of the store. `codec` is the one
- * to give to the add-on, and `made` holds the links by their page and subject.
+ * to give to the add-on, and `made` holds the links by their page, workspace and subject.
  */
 export function watchLinks(codec) {
   const made = new Map();
@@ -32,11 +32,11 @@ export function watchLinks(codec) {
       async encode(plain, context) {
         const credential = await codec.encode(plain, context);
         if (context === linkContext) {
-          const { l: id, s: subject } = JSON.parse(plain);
-          const key = JSON.stringify([id, subject]);
+          const { l: id, w: workspaceId, s: subject } = JSON.parse(plain);
+          const key = JSON.stringify([id, workspaceId, subject]);
           // The newest link comes last.
           made.delete(key);
-          made.set(key, { id, credential });
+          made.set(key, { id, workspaceId, credential });
         }
         return credential;
       },
@@ -44,11 +44,23 @@ export function watchLinks(codec) {
   };
 }
 
+/** The links that the add-on made to a page in this workspace: the newest ones, as many as a run opens. */
+export const newestLinks = (made, id, workspaceId) =>
+  [...made.values()]
+    .filter((one) => one.id === id && one.workspaceId === workspaceId)
+    .reverse()
+    .slice(0, maxOpened);
+
+/** The request that opens a link. A feed has its key in the address, and the script of a page sends it in a header. */
+export const linkRequest = ({ path, feed, credential }, header) =>
+  feed
+    ? { url: `${path}?key=${encodeURIComponent(credential)}`, headers: {} }
+    : { url: path, headers: { [header]: credential } };
+
 /** Open one link: read the page, and fill in and send its form. */
-async function openLink(
-  { path, feed, credential },
-  { header, world, origin, ask },
-) {
+async function openLink(link, { header, world, origin, ask }) {
+  const { path, feed } = link;
+  const { url: address, headers } = linkRequest(link, header);
   /** What the last answers without success said, for the page and for its form. */
   const refused = {};
   let broken;
@@ -64,10 +76,8 @@ async function openLink(
     return response;
   }
   if (feed) {
-    const url = `${path}?key=${encodeURIComponent(credential)}`;
-    opened = (await answer("GET", url)).ok;
+    opened = (await answer("GET", address)).ok;
   } else {
-    const headers = { [header]: credential };
     const visitor = pageUse({
       pages: [{ path }],
       world,
@@ -108,7 +118,7 @@ async function openLink(
  * form that a link page shows.
  *
  * `links` holds the link slots of the plan, each with its `path` and whether it is a `feed`, and `made` the links of this
- * run. `visitor` has the name of the `header` that carries a link, the `origin` of the add-on, what the person knows
+ * run. `visitor` has the `workspaceId` of the links to open, the name of the `header` that carries a link, the `origin` of the add-on, what the person knows
  * (`world`), and `ask(label, path, init)`, which sends a request of a stranger and returns the `response`, a `text` about
  * it, and whether the add-on `broke`.
  */
@@ -118,10 +128,10 @@ export async function openLinks(links, made, visitor) {
   const unseen = [];
   const forms = [];
   for (const { id, path, feed } of links) {
-    const newest = [...made.values()].filter((one) => one.id === id).reverse();
+    const newest = newestLinks(made, id, visitor.workspaceId);
     if (!newest.length) unseen.push(id);
     let last;
-    for (const { credential } of newest.slice(0, maxOpened)) {
+    for (const { credential } of newest) {
       last = await openLink({ path, feed, credential }, visitor);
       if (last.broken || last.opened) break;
     }

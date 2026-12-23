@@ -817,6 +817,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   each of 300 people (`jobs.requests`).
 - The proposal names `projections.<name>` when the installation starts the job of a projection. Before, it named
   `jobs.projection.<name>`, which no spec has.
+- `pages.outage` of `npm run ready` opens the links and feeds that the add-on made too, and warns about a page or view
+  with `uses` that did not call Clockify while it failed. `components.managers` is new: a page for everyone that
+  answers an error only to a team manager fails.
 - `checkInvariants` no longer blames a job that makes one total of all people and stops when the requests of one of them
   fail. A total without this person would be wrong.
 - `ctx.deliver` reads the messages that wait with one query for many. Before, 850 messages to addresses that fail used up
