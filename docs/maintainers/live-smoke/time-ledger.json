@@ -1,0 +1,46 @@
+{
+  "example": "time-ledger",
+  "startedAt": "2026-12-23T01:45:58.677Z",
+  "finishedAt": "2026-12-23T01:46:30.654Z",
+  "environment": "developer.clockify.me",
+  "workspaceSha256": "5c6c23d8e43014286aa8df936a528671be1a5be92e5315a51a752bf432f7a4a1",
+  "steps": [
+    {
+      "step": "Clockify installs the add-on",
+      "ms": 13554
+    },
+    {
+      "step": "Clockify signs a token for the person who opens the page",
+      "ms": 466
+    },
+    {
+      "step": "NEW_TIME_ENTRY arrives and the add-on takes it",
+      "ms": 1501
+    },
+    {
+      "step": "The page shows one entry of 1.50 hours",
+      "ms": 160
+    },
+    {
+      "step": "POST /actions/backfill is accepted",
+      "ms": 71
+    },
+    {
+      "step": "The page shows the older entries that the job read",
+      "ms": 2192
+    },
+    {
+      "step": "TIME_ENTRY_DELETED arrives and the add-on takes it",
+      "ms": 989
+    },
+    {
+      "step": "Clockify uninstalls the add-on",
+      "ms": 6533
+    },
+    {
+      "step": "The add-on's database holds no row of the workspace",
+      "ms": 4
+    }
+  ],
+  "refusedDeliveries": 0
+}

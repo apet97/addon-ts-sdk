@@ -162,6 +162,11 @@ const spec = JSON.parse(
 );
 const data = join(homedir(), ".clockify-addon-tunnel", spec.key);
 const store = join(data, "addon.sqlite");
+/** Which migrations ran. They describe the database, not a workspace, and stay after the removal. */
+const schemaRecords = new Set([
+  "clockify_migrations",
+  "clockify_migration_digests",
+]);
 const rows = () => {
   const db = new DatabaseSync(store, { readOnly: true });
   try {
@@ -174,7 +179,7 @@ const rows = () => {
         table.name,
         db.prepare(`SELECT count(*) AS n FROM "${table.name}"`).get().n,
       ])
-      .filter(([table, n]) => n > 0 && table !== "clockify_migrations");
+      .filter(([table, n]) => n > 0 && !schemaRecords.has(table));
   } finally {
     db.close();
   }

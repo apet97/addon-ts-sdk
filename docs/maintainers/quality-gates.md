@@ -190,6 +190,8 @@ Run it for all three before a release, and for one of them after a change to lif
 
 After a failure the add-on stays installed. The next run asks you to uninstall it and starts again with the installation. `--receipt <file>` writes the steps of a complete run and their times.
 
+The receipts of the last complete runs: [short-entries](live-smoke/short-entries.json), [time-ledger](live-smoke/time-ledger.json), [approval-payroll](live-smoke/approval-payroll.json). Write a new one with `--receipt docs/maintainers/live-smoke/<example>.json`.
+
 ## Development add-on
 
 Run `npm run harness:test` after you build the SDK. The manifest in `scripts/harness/manifest.ts` uses every schema 1.6 scope and component, all four lifecycle hooks, a checkbox and 20 webhook events.
