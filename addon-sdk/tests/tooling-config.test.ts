@@ -149,12 +149,12 @@ describe("tooling configuration", () => {
       "@arethetypeswrong/cli": "^0.18.5",
       "@types/node": "^22.20.1",
       "@vitest/coverage-v8": "^4.1.11",
-      eslint: "^10.8.1",
-      prettier: "^3.9.6",
-      tsx: "^4.23.12",
+      eslint: "^10.17.0",
+      prettier: "^3.10.3",
+      tsx: "^4.23.16",
       typescript: "^6.0.3",
-      "typescript-eslint": "^8.67.0",
-      vite: "^8.2.2",
+      "typescript-eslint": "^8.76.0",
+      vite: "^8.4.4",
       vitest: "^4.1.10",
     });
     const minimum = rootPackageJson.engines.node.replace(">=", "").replaceAll(".", "\\.");

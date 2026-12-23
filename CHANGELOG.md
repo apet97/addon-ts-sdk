@@ -280,6 +280,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Changed
 
+- `create-clockify-addon` formats with Prettier 3.10.3 (before: 3.10.1), and a new project pins the same version. Both
+  versions format the files of the examples the same way.
 - The SDK needs `jose` 6.3.1 or later (before: 6.2.12). It copies the header and the payload that it gives to a key
   resolver, so a resolver cannot change what is verified. What the SDK accepts and refuses stays the same.
 - `projectNames` adds the client to a name that two projects share, such as `Site (Acme)` and `Site (no client)`. Before,
