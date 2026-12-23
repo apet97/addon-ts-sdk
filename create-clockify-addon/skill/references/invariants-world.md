@@ -9,7 +9,7 @@ Each seed also chooses the world:
 - the role of the installing user (owner or admin), the plan (at or above `minimalSubscriptionPlan`) and the currency (USD, EUR or JPY)
 - the first day of the week of the user and of the workspace, and the time zone of the process
 
-A rule reads these from `world.setting`. On a plan that refuses a value, the add-on must say so and must not show a wrong number. A failure names the simplest world that still fails and the parts it needs.
+A rule reads these from `world.setting`. On a plan that refuses a value, the add-on must say so and must not show a wrong number. The report ends with the plan limits that no run reached, also in `report.unreachedPlanLimits`: when the add-on can send such a request, write a step that sends it on the lower plan. A failure names the simplest world that still fails and the parts it needs.
 
 To hold a part at one value, set `setting: { plan: "PRO" }`. To pin the zone or the clock, set `emulator: { timeZone, now }` in `defineInvariants`, or give a function `(seed, drawn) => options` that dates the seeded records around `drawn.now`. A pause of the add-on moves the twin clock and takes no real time.
 

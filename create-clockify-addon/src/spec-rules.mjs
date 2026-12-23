@@ -1,6 +1,5 @@
-import { join } from "node:path";
-import { createRequire } from "node:module";
 import { operationsOf } from "./compile.mjs";
+import { load } from "./project-tools.mjs";
 
 /**
  * The rules of the readiness audit that read only the spec and its manifest. `--workflow propose` checks them
@@ -10,72 +9,9 @@ import { operationsOf } from "./compile.mjs";
 /** The manifest key that a project made without --key has until the developer sets the key from the Developer Portal. */
 export const placeholderKey = "replace-with-your-unique-addon-key";
 
-/**
- * Each fact of a request that can need a higher plan than its operation: what the author writes, and the entity
- * fact that the SDK's plan table reads. The table says which operation needs which plan for it.
- */
-export const planFacts = Object.freeze([
-  ["`billable: true`", { billable: true }],
-  ["a change of `billable`", { changesBillable: true }],
-  ["`hourlyRate`", { hourlyRate: true }],
-  ["`costRate`", { costRate: true }],
-  ["`isPublic: false`", { visibility: "private" }],
-  ["`isPublic: false`", { requestedVisibility: "private" }],
-  ['`type: "BREAK"`', { entryType: "BREAK" }],
-  ["the record of another user", { subject: "other" }],
-  ["custom fields", { customFieldSupplied: true }],
-  ["custom fields of users", { fieldTarget: "USER" }],
-  ["custom fields of time entries", { fieldTarget: "TIMEENTRY" }],
-  ["user groups", { userGroups: true }],
-  ["project members", { projectAccess: true }],
-  ["rates of tasks", { taskRate: true }],
-  ["a time estimate", { timeEstimate: true }],
-  ["a budget", { budget: true }],
-  ["a client currency", { clientCurrency: true }],
-  ["earned amounts", { measure: "EARNED" }],
-  ["cost amounts", { measure: "COST" }],
-  ["profit", { measure: "PROFIT" }],
-  ["an approval filter", { filterByApproval: true }],
-  ["an invoice filter", { filterByInvoice: true }],
-  ["rounding", { rounding: true }],
-  ["a time audit", { timeAudit: true }],
-  ["more than 31 days", { over31Days: true }],
-  ["a CSV export", { exportType: "CSV" }],
-  ["an XLSX export", { exportType: "XLSX" }],
-  ["expenses", { importExpenses: true }],
-  ["expense approvals", { approvalType: "EXPENSE" }],
-  ["combined approvals", { approvalType: "TIMESHEET_AND_EXPENSE" }],
-  ["the project manager role", { assignedRole: "PROJECT_MANAGER" }],
-  ["the team manager role", { assignedRole: "TEAM_MANAGER" }],
-  ...[
-    "INVOICE_TIME",
-    "INVOICE_AMOUNT_LIST",
-    "INVOICE_DETAILED",
-    "BALANCE_LIST",
-    "TIMEOFF_DETAILED",
-    "TIMEOFF_HOLIDAY",
-    "TIMEOFF_BALANCE",
-    "APPROVAL_DETAILED",
-    "APPROVAL_SUMMARY",
-    "ATTENDANCE_DETAILED",
-    "ATTENDANCE_SUMMARY",
-    "EXPENSE_DETAILED",
-    "EXPENSE_SUMMARY",
-    "ASSIGNMENT_LIST",
-    "ASSIGNMENT_SCHEDULE",
-  ].map((reportType) => [`the report type \`${reportType}\``, { reportType }]),
-]);
-
 /** The SDK's plan table, from the project or beside the creator, or undefined before npm install. */
-function capabilities(directory) {
-  for (const base of [join(directory, "package.json"), import.meta.url]) {
-    try {
-      return createRequire(base)("@apet97/clockify115-sdk/capabilities");
-    } catch (error) {
-      if (error.code !== "MODULE_NOT_FOUND") throw error;
-    }
-  }
-}
+const capabilities = (directory) =>
+  load("@apet97/clockify115-sdk/capabilities", directory);
 
 /** The plan that an operation needs with these facts, when `plan` does not include it. */
 function missingPlan(sdk, operation, plan, entity) {
@@ -155,23 +91,6 @@ export function planRule(directory, manifest, spec, chosen) {
     status: "pass",
     message: `Every operation is available on the ${target} plan.`,
   };
-}
-
-/** Per operation that the lowest plan includes: the requests of it that need a higher plan, by that plan. */
-export function planLimits(directory, manifest, operations) {
-  const sdk = capabilities(directory);
-  const plan = manifest.minimalSubscriptionPlan;
-  if (!sdk) return [];
-  return operations.flatMap((operation) => {
-    if (missingPlan(sdk, operation, plan)) return [];
-    const needs = new Map();
-    for (const [label, entity] of planFacts) {
-      const higher = missingPlan(sdk, operation, plan, entity)?.requiredPlan;
-      if (higher)
-        needs.set(higher, [...new Set([...(needs.get(higher) ?? []), label])]);
-    }
-    return needs.size ? [{ operation, needs: Object.fromEntries(needs) }] : [];
-  });
 }
 
 export function storageRule(store) {

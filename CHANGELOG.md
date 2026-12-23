@@ -1345,6 +1345,8 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 
 ### Added
 
+- The report of `checkInvariants` names each plan limit that no run reached, also in `unreachedPlanLimits`. An example is
+  `billable: true` in `timeEntries.create`, which needs BASIC. `planLimits` in `/testing` lists the limits of operations.
 - The generated test of a Worker with D1 runs the scheduled jobs every three hours for a week. It ran them once, at the
   time of the machine, so a job that works on Mondays ended well on a Tuesday without having done anything. The test
   prints what each job returned, and says when no run sent anything to an outside service. `clockedWorker` and

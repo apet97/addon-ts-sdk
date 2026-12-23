@@ -8388,6 +8388,7 @@ export { updateBody, watchUpdates, type UpdateLog } from "./updates.js";
 export { openTwin, type OpenTwinOptions, type Twin, type TwinReply, type TwinRun } from "./twin.js";
 export type { TwinEmulator } from "./emulator.js";
 export type { NewPerson } from "./new-person.js";
+export { planLimits, type PlanLimit } from "./plan-limits.js";
 export { timeEntryFaults, timeEntrySteps } from "./entry-steps.js";
 export { localD1, localD1Options, type LocalD1Runtime } from "./local-d1.js";
 export { clockedWorker, scheduledWeek, type ScheduledWeek, type ScheduledWeekOptions, } from "./worker-week.js";
@@ -8429,6 +8430,7 @@ import type { SqlDatabase, SqlMigration } from "../stores/sql.js";
 import type { InvariantRecords } from "./records.js";
 import { type OutsideReceiver } from "./outside.js";
 import { type TwinRefusal } from "./refusals.js";
+import { type PlanLimit } from "./plan-limits.js";
 /**
  * A fault the Clockify twin applies to the next matching request. See EmulatorFault in @apet97/clockify115-testkit.
  * Two kinds act on Clockify's deliveries to the add-on instead: `webhook-lost` drops a delivery and `webhook-repeat` sends it twice.
@@ -8858,6 +8860,12 @@ export interface InvariantReport {
     readonly untried: readonly string[];
     /** Why the emulator refused a write that a handler tried and that no run made, for lack of a measured answer. */
     readonly refusedWrites: Readonly<Record<string, string>>;
+    /**
+     * What the plans from `minimalSubscriptionPlan` on do not all have, by operation of the add-on, and what no request of
+     * a run was refused for. No rule saw what the add-on does there. An add-on that never sends such a request does not
+     * meet the limit, so `ok` can be true.
+     */
+    readonly unreachedPlanLimits: readonly PlanLimit[];
 }
 /** Built-in rules, also reported by name. */
 export declare const INVARIANT_UNINSTALL_INSTALLATION = "uninstall removes the installation";
@@ -9574,6 +9582,41 @@ interface Workspace {
 }
 /** Add a person to the emulator's workspace, like its second person but with a role of their own. Returns the ID. */
 export declare function addPerson({ workspaceId, userId, state }: Workspace, { name, role, manages, left }?: NewPerson): string;
+export {};
+```
+
+### testing/plan-limits.d.ts
+
+```ts
+import type { CapabilityEntity } from "@apet97/clockify115-sdk/capabilities";
+/** What a request can hold that needs a higher plan than the operation itself, in words. */
+export declare const planFacts: readonly (readonly [string, CapabilityEntity])[];
+/** A part of an operation that Clockify refuses on the lower plans. */
+export interface PlanLimit {
+    readonly operation: string;
+    /** The lowest plan on which Clockify accepts it. */
+    readonly requiredPlan: string;
+    /** What a request holds that needs this plan, in words. */
+    readonly needs: readonly string[];
+}
+type CanPerform = typeof import("@apet97/clockify115-sdk/capabilities").canPerform;
+/**
+ * The parts of these operations that a workspace on `plan` does not have, although it has the operation. `canPerform`
+ * is the function of `@apet97/clockify115-sdk/capabilities`, which knows the plan of each feature.
+ */
+export declare const planLimits: (canPerform: CanPerform, operations: readonly string[], plan: string) => PlanLimit[];
+/** Which plan limits of an add-on the runs reached. */
+export interface PlanWatch {
+    /** Look at a request of the add-on and at the answer. `request` still has its body. */
+    see(request: Request, response: Response, world: {
+        readonly plan: string;
+        readonly state: Readonly<Record<string, unknown>>;
+    }): Promise<void>;
+    /** The limits for which no run had a request of the add-on that Clockify refused. */
+    unreached(): PlanLimit[];
+}
+/** Watch the plan limits of these operations. `lowest` is the lowest plan that the add-on supports. */
+export declare function watchPlans(operations: readonly string[], lowest: string): Promise<PlanWatch | undefined>;
 export {};
 ```
 

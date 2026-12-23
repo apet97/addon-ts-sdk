@@ -1,5 +1,5 @@
 import { settingFields } from "./setting-advice.mjs";
-import { planLimits } from "./spec-rules.mjs";
+import { load } from "./project-tools.mjs";
 
 /** The parts of the proposal that say what the spec makes: the add-on, its settings, its tables and its plan. */
 
@@ -84,16 +84,24 @@ export function overwriteRisks(spec, { slots }, effects) {
 /** Each request that needs a higher plan than the lowest plan of the add-on, per operation. */
 export function planRisks(directory, plan, effects) {
   const lowest = plan.manifest.minimalSubscriptionPlan;
-  return planLimits(
-    directory,
-    plan.manifest,
-    effects.map(({ operation }) => operation),
-  ).map(
-    ({ operation, needs }) =>
-      `${code(operation)} works on ${lowest}, the lowest plan, but not with every field. ${Object.entries(
-        needs,
-      )
-        .map(([higher, labels]) => `${higher} is needed for ${list(labels)}.`)
+  const sdk = load("@apet97/clockify115-sdk/capabilities", directory);
+  const kit = load("@apet97/clockify-addon-sdk/testing", directory);
+  if (!sdk || !kit) return [];
+  const byOperation = Map.groupBy(
+    kit.planLimits(
+      sdk.canPerform,
+      effects.map(({ operation }) => operation),
+      lowest,
+    ),
+    ({ operation }) => operation,
+  );
+  return [...byOperation].map(
+    ([operation, limits]) =>
+      `${code(operation)} works on ${lowest}, the lowest plan, but not with every field. ${limits
+        .map(
+          ({ requiredPlan, needs }) =>
+            `${requiredPlan} is needed for ${list(needs)}.`,
+        )
         .join(
           " ",
         )} If the add-on sends one of these, set ${code("minimalSubscriptionPlan")} to that plan.`,

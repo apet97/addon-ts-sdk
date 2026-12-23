@@ -11,7 +11,8 @@ import {
   runWorkflow,
   startAddonRequest,
 } from "create-clockify-addon";
-import { planFacts, planRule } from "../../create-clockify-addon/src/spec-rules.mjs";
+import { planFacts } from "../src/testing/plan-limits";
+import { planRule } from "../../create-clockify-addon/src/spec-rules.mjs";
 import { storedTables } from "../../create-clockify-addon/src/stored-tables.mjs";
 
 /** A spec that every later step accepts. Each test plants one mistake in it or in the invariants. */
@@ -223,9 +224,7 @@ const kinds = ["save"] as const;`,
     const { actions } = JSON.parse(
       await readFile(join(client, "../spec/model/plans.json"), "utf8"),
     ) as { actions: Record<string, { when?: { field: string; value: unknown }[] }> };
-    const known = new Set(
-      (planFacts as [string, object][]).map(([, entity]) => JSON.stringify(entity)),
-    );
+    const known = new Set(planFacts.map(([, entity]) => JSON.stringify(entity)));
     const conditions = Object.values(actions).flatMap(({ when }) => when ?? []);
     expect(conditions.length).toBeGreaterThan(0);
     expect(

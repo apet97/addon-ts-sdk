@@ -55,6 +55,7 @@ import {
   type RefusalLog,
   type TwinRefusal,
 } from "./refusals";
+import { watchPlans, type PlanLimit } from "./plan-limits";
 import { INVARIANT_EVENTS_TAKEN, refusedEvents } from "./refused-events";
 import { watchUpdates } from "./updates";
 import { databaseOn, followed, virtualTime } from "./virtual-time";
@@ -601,6 +602,12 @@ export interface InvariantReport {
   readonly untried: readonly string[];
   /** Why the emulator refused a write that a handler tried and that no run made, for lack of a measured answer. */
   readonly refusedWrites: Readonly<Record<string, string>>;
+  /**
+   * What the plans from `minimalSubscriptionPlan` on do not all have, by operation of the add-on, and what no request of
+   * a run was refused for. No rule saw what the add-on does there. An add-on that never sends such a request does not
+   * meet the limit, so `ok` can be true.
+   */
+  readonly unreachedPlanLimits: readonly PlanLimit[];
 }
 
 /** Built-in rules, also reported by name. */
@@ -894,6 +901,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
   for (const [path, reason] of Object.entries(showsIds)) leaveOut(`names on ${path}`, reason);
   /** A suite without steps only builds the emulator, as the check of a proposal does. */
   const plays = length > 0;
+  const plans = plays ? await watchPlans(facts.operations, minimalPlan) : undefined;
   /** Whether a group of records is there. The reason of an author who leaves it out is in the report. */
   const has = (name: (typeof EVERYDAY_RECORDS)[number]) => {
     const choice = options.defaults?.[name];
@@ -1169,10 +1177,12 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       const request = new Request(input, init);
       await takesTime();
       const scheduled = onSchedule ? ofSchedule : undefined;
+      const sent = plans && cloneOf(request);
       const response = await follow(request, () =>
         trouble?.request ? trouble.request(request, answered) : answered(request),
       );
       scheduled?.(request, scheduledRuns);
+      if (sent) await plans.see(sent, response, { plan, state: clock.state });
       const reason = await reasons.read(response);
       if (reason) trace.push(reason);
       if (isRefusal(response)) {
@@ -1966,6 +1976,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       refusedWrites: Object.fromEntries(
         [...refusedWrites].filter(([write]) => !writeCounts[write]),
       ),
+      unreachedPlanLimits: plans?.unreached() ?? [],
     };
   };
   for (let run = 0; run < runs; run++) {
@@ -2036,7 +2047,13 @@ function worldInWords(world: InvariantSetting): string {
 }
 
 /** What a complete check did, in a few lines. The report has each number and each reason. */
-function whatRan({ compared, steps, faults, leftOut }: InvariantReport): string[] {
+function whatRan({
+  compared,
+  steps,
+  faults,
+  leftOut,
+  unreachedPlanLimits,
+}: InvariantReport): string[] {
   const fewest = Object.entries(compared)
     .sort(([, a], [, b]) => a - b)
     .at(0);
@@ -2053,6 +2070,18 @@ function whatRan({ compared, steps, faults, leftOut }: InvariantReport): string[
     `${ran(steps)} kinds of steps ran, and ${ran(faults)} kinds of faults met the add-on.`,
     ...(never.length ? [`Never came: ${never.join("; ")}.`] : []),
     ...(out.length ? [`Left out, with the reasons in report.leftOut: ${out.join("; ")}.`] : []),
+    ...(unreachedPlanLimits.length
+      ? [
+          `No run reached these plan limits: ${unreachedPlanLimits
+            .map(
+              ({ operation, requiredPlan, needs }) =>
+                `${operation} needs ${requiredPlan} for ${needs.join(", ")}`,
+            )
+            .join(
+              "; ",
+            )}. If the add-on can send one of these, let a step do it, with setting: { plan: "<a lower plan>" }, or raise minimalSubscriptionPlan.`,
+        ]
+      : []),
   ];
 }
 
