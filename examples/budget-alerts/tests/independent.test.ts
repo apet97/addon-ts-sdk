@@ -1042,6 +1042,32 @@ test("Work that is planned for later today counts in no budget before it starts"
   assert.equal((await o.settled()).length, 3);
 });
 
+test("The tab says when the last recompute was, and that none succeeds", async (t) => {
+  let down = false;
+  const o = await office(
+    t,
+    [{ project: SITE, start: at(4, "14:00"), end: at(4, "15:00") }],
+    {},
+    (request, next) =>
+      down && request.url.includes("/reports/")
+        ? Promise.resolve(Response.json({ message: "down" }, { status: 500 }))
+        : next(request),
+  );
+  assert.match(await o.page(), /Last recompute: 2026-11-04T17:00 UTC\./);
+  down = true;
+  await o.until(4, "18:00");
+  assert.doesNotMatch(await o.page(), /No recompute succeeded/);
+  await o.until(11, "17:00");
+  const page = await o.page();
+  assert.match(page, /Last recompute: 2026-11-04T17:00 UTC\./);
+  assert.match(page, /No recompute succeeded in the last two hours/);
+  assert.doesNotMatch(page, /Budgets in their current period/);
+  down = false;
+  await o.pass(HOUR);
+  assert.doesNotMatch(await o.page(), /No recompute succeeded/);
+  assert.equal(await o.used("Site"), "0.0 h (0 %)");
+});
+
 test("A timer that runs over the end of its week counts in it at each recompute", async (t) => {
   const { track, until, budgets, settled } = await office(t);
   await until(9, "04:01");

@@ -94,6 +94,8 @@ export type Tracked = Budget & {
   /** The time zone of its periods. Null until a recompute has evaluated the budget. */
   readonly timeZone: string | null;
   readonly periodStart: number | null;
+  /** When a recompute last evaluated it. */
+  readonly recomputedAt: number | null;
   readonly used: number | null;
   readonly spent: Spent | undefined;
   readonly overAtSetup: OverAtSetup;
@@ -380,6 +382,10 @@ function trackedOf(row: SqlRow): Tracked {
     resetMonth: sqlInt(row.reset_month, "reset_month"),
     resetDay: sqlInt(row.reset_day, "reset_day"),
     resetHour: sqlInt(row.reset_hour, "reset_hour"),
+    recomputedAt:
+      row.recomputed_at === null
+        ? null
+        : sqlInt(row.recomputed_at, "recomputed_at"),
     timeZone:
       sqlOptionalText(row.schedule, "schedule")?.split("|").at(0) ?? null,
     periodStart:

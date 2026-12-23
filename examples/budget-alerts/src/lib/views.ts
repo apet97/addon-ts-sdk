@@ -78,7 +78,7 @@ const amountOf = (
           minorToMajor(minorUnits(value)),
         )
       : minorToMajor(minorUnits(value)).toFixed(2);
-const at = (instant: number) =>
+export const at = (instant: number) =>
   new Date(instant).toISOString().slice(0, 16) + " UTC";
 
 function usedText(budget: Tracked): string {
