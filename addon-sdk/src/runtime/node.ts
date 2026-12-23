@@ -14,9 +14,11 @@ import { addStrictTransportSecurity, withResponseHeaders } from "../shared/respo
 import { createPostgresDatabase, type PgPoolLike } from "../stores/postgres";
 import type { SqlDatabase } from "../stores/sql";
 import {
-  configuration,
   configuredStore,
   enabled,
+  origins,
+  readAll,
+  secrets,
   variable,
   type Bindings,
   type RuntimeOptions,
@@ -48,22 +50,26 @@ function listenPort(value: number | string) {
   return Number(value);
 }
 
-async function database(
+/** Read which database the add-on uses. The returned function opens it. */
+function database(
   addon: CompiledAddon,
   options: ServeOptions,
   env: Bindings,
-): Promise<SqlDatabase | undefined> {
+): (() => Promise<SqlDatabase>) | undefined {
   const configured = configuredStore(addon, options, "node");
   if (options.db || options.stores) return;
   const url = options.databaseUrl ?? variable(env, "DATABASE_URL");
   const store = configured ?? (options.pool || url ? "postgres" : "sqlite");
   if (store === "memory") return;
   if (store === "postgres") {
-    if (options.pool) return createPostgresDatabase(options.pool);
+    const { pool: given } = options;
+    if (given) return async () => createPostgresDatabase(given);
     if (!url) throw new AddonDefinitionError("PostgreSQL requires a pool or DATABASE_URL.");
-    const { Pool } = await import("pg");
-    const pool = new Pool({ connectionString: url });
-    return { ...createPostgresDatabase(pool), close: () => pool.end() };
+    return async () => {
+      const { Pool } = await import("pg");
+      const pool = new Pool({ connectionString: url });
+      return { ...createPostgresDatabase(pool), close: () => pool.end() };
+    };
   }
   const filename = options.databasePath ?? variable(env, "DATABASE_PATH") ?? ":memory:";
   if (
@@ -74,8 +80,10 @@ async function database(
     throw new AddonDefinitionError(
       "Set DATABASE_PATH to a SQLite file, or set ALLOW_EPHEMERAL_STORAGE=true to keep data in memory until the process stops.",
     );
-  const { createSqliteDatabase } = await import("../stores/sqlite.js");
-  return createSqliteDatabase(filename);
+  return async () => {
+    const { createSqliteDatabase } = await import("../stores/sqlite.js");
+    return createSqliteDatabase(filename);
+  };
 }
 
 async function closeServer(server: Server) {
@@ -150,15 +158,21 @@ export async function serve(
     const address = server.address();
     const port = address && typeof address === "object" ? address.port : requested;
     const url = "http://" + (host.includes(":") ? "[" + host + "]" : host) + ":" + port;
-    const config = configuration(compiled, options, env, url);
-    addStrictTransportSecurity(router, config.publicOrigin);
-    owned = await database(compiled, options, env);
+    const { publicOrigin, parent, open, codec, variables } = readAll({
+      ...origins(compiled, options, env, url),
+      open: () => database(compiled, options, env),
+      ...secrets(compiled, options, env),
+    });
+    addStrictTransportSecurity(router, publicOrigin);
+    owned = await open?.();
     instance = await compiled.instantiate({
-      variables: env,
       resolveHost: async (hostname) =>
         (await lookup(hostname, { all: true })).map(({ address }) => address),
       ...options,
-      ...config,
+      ...parent,
+      publicOrigin,
+      codec,
+      variables,
       db: owned ?? options.db,
     });
     if (listener) {

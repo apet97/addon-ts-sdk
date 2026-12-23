@@ -64,6 +64,7 @@ For local Node development, put these in `.env`. For local Worker development, p
 ```ini quick-start=node:.env
 PUBLIC_BASE_URL=https://your-addon.example
 CLOCKIFY_PARENT_ORIGIN=https://developer.clockify.me
+DEVELOPER_MODE=true
 DATABASE_PATH=team-time.sqlite
 ADDON_KEY=
 ```
@@ -72,6 +73,7 @@ ADDON_KEY=
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `PUBLIC_BASE_URL`            | The public HTTPS origin. The manifest and the browser security helpers use it.                                                                          |
 | `CLOCKIFY_PARENT_ORIGIN`     | The exact Clockify origin that embeds the component: `https://developer.clockify.me` in a developer workspace, `https://app.clockify.me` in production. |
+| `DEVELOPER_MODE`             | `true` in a developer workspace, and only there.                                                                                                        |
 | `ADDON_KEY`                  | 32 random bytes in base64, for example from `openssl rand -base64 32`. It encrypts the stored tokens, so keep it secret and keep the same one.          |
 | `DATABASE_PATH`              | The SQLite file. A Worker project has a D1 database instead, and `npm start` makes a local one.                                                         |
 | `ALLOW_LOCAL_REQUEST_ORIGIN` | Lets local Worker development take a canonical loopback origin from the request. Production still requires HTTPS.                                       |

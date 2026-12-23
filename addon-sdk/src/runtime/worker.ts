@@ -14,9 +14,11 @@ import {
 } from "../shared/response-headers";
 import { createD1Database, type D1DatabaseLike } from "../stores/d1";
 import {
-  configuration,
   configuredStore,
   enabled,
+  origins,
+  readAll,
+  secrets,
   type Bindings,
   type RuntimeOptions,
 } from "./shared";
@@ -50,28 +52,41 @@ export function worker(compiled: CompiledAddon, options: WorkerOptions = {}) {
   const cache = new WeakMap<object, Map<string, Promise<AddonInstance>>>();
   const memory = {};
 
-  function start(requestUrl: string | undefined, env: Bindings, early: object = {}) {
-    const config = configuration(compiled, options, env, requestUrl);
-    addStrictTransportSecurity(early, config.publicOrigin);
-    const injected = options.db ?? options.stores?.db;
-    const binding = injected || store === "memory" ? undefined : env[d1Binding];
+  /** The D1 database, or undefined for a store in memory. */
+  function database(env: Bindings) {
+    const binding = env[d1Binding];
     const bind = `Bind a D1 database to ${d1Binding} in wrangler.toml`;
-    if (binding !== undefined && !isD1(binding))
+    if (isD1(binding)) return binding;
+    if (binding !== undefined)
       throw new AddonDefinitionError(`The ${d1Binding} binding is not a D1 database. ${bind}.`);
-    if (
-      !injected &&
-      !binding &&
-      store !== "memory" &&
-      (store === "d1" ||
-        !(options.allowEphemeralStorage ?? enabled(env, "ALLOW_EPHEMERAL_STORAGE")))
-    )
+    if (store === "d1") throw new AddonDefinitionError(`${bind}.`);
+    if (!(options.allowEphemeralStorage ?? enabled(env, "ALLOW_EPHEMERAL_STORAGE")))
       throw new AddonDefinitionError(
-        store === "d1"
-          ? `${bind}.`
-          : `${bind}, or set ALLOW_EPHEMERAL_STORAGE=true to keep data in memory.`,
+        `${bind}, or set ALLOW_EPHEMERAL_STORAGE=true to keep data in memory.`,
       );
+    return;
+  }
+
+  function start(requestUrl: string | undefined, env: Bindings, early: object = {}) {
+    const injected = options.db ?? options.stores?.db;
+    const { publicOrigin: readOrigin, parent: readParent } = origins(
+      compiled,
+      options,
+      env,
+      requestUrl,
+    );
+    const { publicOrigin, parent, binding, codec, variables } = readAll({
+      publicOrigin: () => {
+        const origin = readOrigin();
+        addStrictTransportSecurity(early, origin);
+        return origin;
+      },
+      parent: readParent,
+      binding: () => (injected || store === "memory" ? undefined : database(env)),
+      ...secrets(compiled, options, env),
+    });
+    const config = { publicOrigin, ...parent };
     const owner = injected ?? binding ?? memory;
-    const variables = options.variables ?? env;
     // Another value of an operator variable needs another instance. The key stays in this isolate's memory.
     const used = [
       OUTSIDE_LOCAL_ORIGIN,
@@ -88,6 +103,7 @@ export function worker(compiled: CompiledAddon, options: WorkerOptions = {}) {
         .instantiate({
           ...options,
           ...config,
+          codec,
           variables,
           db: injected ?? (binding && createD1Database(binding)),
         })

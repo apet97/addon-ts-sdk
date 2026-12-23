@@ -1,11 +1,16 @@
 import { resolveClockifyPublicOrigin } from "../clockify/clockify-public-origin";
+import { redactClockifyError } from "../clockify/clockify-observability";
 import { DEVELOPER } from "../clockify115/origins";
+import type { ClockifyTokenCodec } from "../clockify/clockify-installation-store";
 import type { CompiledAddon, RuntimeEnv, Store } from "../define";
 import { AddonDefinitionError } from "../define";
 import { checkTarget } from "../define/definition";
-import { requireParentOrigin } from "../define/common";
+import { AddonStartError, requireParentOrigin } from "../define/common";
+import { requireVariables } from "../define/outside";
 
-export interface RuntimeOptions extends RuntimeEnv {
+export interface RuntimeOptions extends Omit<RuntimeEnv, "codec"> {
+  /** Encrypts the stored tokens. A function runs at the start, which then names a wrong key with everything else that is wrong. */
+  readonly codec?: ClockifyTokenCodec | (() => ClockifyTokenCodec);
   readonly publicBaseUrl?: string;
   readonly allowLocalRequestOrigin?: boolean;
   readonly allowEphemeralStorage?: boolean;
@@ -27,36 +32,78 @@ export function enabled(env: Bindings, name: string): boolean {
   throw new TypeError(`Use true or false for ${name}.`);
 }
 
-export function configuration(
+/** Read every part of the configuration, so that one failed start names everything that is missing or wrong. */
+export function readAll<T extends object>(parts: { readonly [K in keyof T]: () => T[K] }): T {
+  const read: Partial<T> = {};
+  const problems: string[] = [];
+  for (const name in parts)
+    try {
+      read[name] = parts[name]();
+    } catch (error) {
+      problems.push(error instanceof Error ? error.message : String(error));
+    }
+  if (problems.length)
+    throw new AddonStartError(
+      problems.length > 1 ? ["The add-on does not start:", ...problems].join("\n- ") : problems[0],
+    );
+  return read as T;
+}
+
+/** The two origins of the add-on, each to read with `readAll`. */
+export function origins(
   addon: CompiledAddon,
   options: RuntimeOptions,
   env: Bindings,
   requestUrl?: string,
 ) {
-  const publicBaseUrl =
-    options.publicOrigin ??
-    options.publicBaseUrl ??
-    options.baseUrl ??
-    variable(env, "PUBLIC_BASE_URL") ??
-    addon.definition.baseUrl;
-  const publicOrigin = resolveClockifyPublicOrigin({
-    publicBaseUrl,
-    requestUrl,
-    allowLocalRequestOrigin:
-      options.allowLocalRequestOrigin ?? enabled(env, "ALLOW_LOCAL_REQUEST_ORIGIN"),
-  });
-  const parentOrigin = requireParentOrigin(
-    options.parentOrigin ?? variable(env, "CLOCKIFY_PARENT_ORIGIN"),
-  );
-  const developer = options.developer ?? enabled(env, "DEVELOPER_MODE");
-  const developerParent = options.localEmulatorOrigin ?? DEVELOPER;
-  if (developer !== (parentOrigin === developerParent))
-    throw new AddonDefinitionError(
-      developer
-        ? `Use developer mode only with the parent origin ${developerParent}.`
-        : `Set DEVELOPER_MODE=true for the parent origin ${developerParent}.`,
-    );
-  return { publicOrigin, parentOrigin, developer };
+  return {
+    publicOrigin: () =>
+      resolveClockifyPublicOrigin({
+        publicBaseUrl:
+          options.publicOrigin ??
+          options.publicBaseUrl ??
+          options.baseUrl ??
+          variable(env, "PUBLIC_BASE_URL") ??
+          addon.definition.baseUrl,
+        requestUrl,
+        allowLocalRequestOrigin:
+          options.allowLocalRequestOrigin ?? enabled(env, "ALLOW_LOCAL_REQUEST_ORIGIN"),
+      }),
+    parent: () => {
+      const parentOrigin = requireParentOrigin(
+        options.parentOrigin ?? variable(env, "CLOCKIFY_PARENT_ORIGIN"),
+      );
+      const developer = options.developer ?? enabled(env, "DEVELOPER_MODE");
+      const developerParent = options.localEmulatorOrigin ?? DEVELOPER;
+      if (developer !== (parentOrigin === developerParent))
+        throw new AddonDefinitionError(
+          developer
+            ? `Use developer mode only with the parent origin ${developerParent}.`
+            : `Set DEVELOPER_MODE=true for the parent origin ${developerParent}.`,
+        );
+      return { parentOrigin, developer };
+    },
+  };
+}
+
+/** What both runtimes read beside the origins: the key of the stored tokens and the variables of the operator. */
+export function secrets({ definition }: CompiledAddon, options: RuntimeOptions, env: Bindings) {
+  const { codec, variables = env } = options;
+  return {
+    codec: () => {
+      if (typeof codec !== "function") return codec;
+      try {
+        return codec();
+      } catch (error) {
+        // The code of the add-on reads the key here, so its error can hold a part of it.
+        throw error instanceof AddonDefinitionError ? error : redactClockifyError(error);
+      }
+    },
+    variables: () => {
+      requireVariables(definition.outside, variables, definition.variables);
+      return variables;
+    },
+  };
 }
 
 export function configuredStore(

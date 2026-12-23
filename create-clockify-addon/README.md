@@ -1041,9 +1041,9 @@ The project reads these variables from the host. For local development, put them
 | `ALLOW_LOCAL_REQUEST_ORIGIN` | `true` takes the origin from a local request. Local development only                |
 | `ALLOW_EPHEMERAL_STORAGE`    | `true` keeps the data in memory when no database is set. Local development only     |
 
-Use `https://developer.clockify.me` as the parent origin for a developer workspace and
-`https://app.clockify.me` for the production Clockify app. Without its origin or its database, a Node project does
-not start, and a Worker project answers 503.
+Use `https://developer.clockify.me` as the parent origin for a developer workspace, with `DEVELOPER_MODE=true`, and
+`https://app.clockify.me` for the production Clockify app. When something is missing, a Node project does not start, and
+a Worker project answers 503. The log names everything that is missing or wrong.
 
 ## Runtime commands
 

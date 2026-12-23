@@ -94,8 +94,8 @@ policy, lifecycle cleanup and response time. Fix each `fail` line and run it aga
 
 ## 6. Install it in the developer workspace
 
-Start the add-on with `PUBLIC_BASE_URL` set to its public HTTPS origin and
-`CLOCKIFY_PARENT_ORIGIN=https://developer.clockify.me`, then confirm the manifest answers:
+Put [these variables](getting-started.md#configure-it) in `.env`, with the public HTTPS origin as `PUBLIC_BASE_URL`.
+Then confirm that the manifest answers:
 
 ```sh
 npm start

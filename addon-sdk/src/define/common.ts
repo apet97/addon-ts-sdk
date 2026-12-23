@@ -9,6 +9,13 @@ export class AddonDefinitionError extends Error {
   override readonly name = "AddonDefinitionError";
 }
 
+/** What keeps the add-on from starting. The SDK writes the text, so a log shows it without redaction. */
+export class AddonStartError extends AddonDefinitionError {
+  static {
+    brandClass(this, "AddonStartError");
+  }
+}
+
 export type Collection<T> = readonly T[] | Readonly<Record<string, T>>;
 
 export function entries<T extends { readonly id?: string }>(
