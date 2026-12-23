@@ -258,6 +258,18 @@ describe("openTwin", { timeout: 300_000 }, () => {
     );
   });
 
+  it("gives nobody the ID of a person who was removed", async () => {
+    const twin = await twinOf();
+    twin.addPerson({ name: "Ana" });
+    const ben = twin.addPerson({ name: "Ben" });
+    const { users } = twin.clock.state;
+    users.splice(
+      users.findIndex(({ id }) => id === ben),
+      1,
+    );
+    expect(twin.addPerson({ name: "Cleo" })).not.toBe(ben);
+  });
+
   it("puts transport between the add-on and Clockify, and lets the add-on wait out a 429", async () => {
     const sent: string[] = [];
     const twin = await twinOf({

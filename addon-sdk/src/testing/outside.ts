@@ -1,4 +1,5 @@
 import type { ServerResponse } from "node:http";
+import { cloneOf } from "../shared/clone";
 import {
   OUTSIDE_LOCAL_ORIGIN,
   OUTSIDE_SERVICE_HEADER,
@@ -48,8 +49,9 @@ export interface OutsideReceiver extends AsyncDisposable {
    */
   answer: (call: OutsideCall) => OutsideAnswer | Promise<OutsideAnswer>;
   /**
-   * What `answer` threw, such as an assertion of the test. The add-on only sees a lost answer. `close` throws the first
-   * one, and `checkInvariants` fails with it. Empty the list when a test wants the error.
+   * What `answer` threw, such as an assertion of the test, and why an answer could not be sent. The add-on only sees a
+   * lost answer. `close` throws the first one, and `checkInvariants` fails with it. Empty the list when a test wants the
+   * error.
    */
   readonly errors: unknown[];
   /** Close the server and every connection that still waits. */
@@ -79,8 +81,9 @@ async function respond(response: ServerResponse, answer: OutsideAnswer) {
       else if ("retryAfter" in answer)
         response.writeHead(answer.status, { "retry-after": String(answer.retryAfter) }).end();
       else {
-        response.writeHead(answer.status, Object.fromEntries(answer.headers));
-        response.end(Buffer.from(await answer.arrayBuffer()));
+        // A clone, because a test can give one Response to several calls.
+        const body = Buffer.from(await cloneOf(answer).arrayBuffer());
+        response.writeHead(answer.status, Object.fromEntries(answer.headers)).end(body);
       }
   }
 }
@@ -110,14 +113,6 @@ export async function outsideReceiver(
   const calls: OutsideCall[] = [];
   const next: OutsideAnswer[] = [];
   const errors: unknown[] = [];
-  const answerTo = async (call: OutsideCall) => {
-    try {
-      return await receiver.answer(call);
-    } catch (error) {
-      errors.push(error);
-      throw error;
-    }
-  };
   const server = createServer((request, response) => {
     void (async () => {
       const chunks: Buffer[] = [];
@@ -138,7 +133,12 @@ export async function outsideReceiver(
         body: Buffer.concat(chunks).toString("utf8"),
       };
       calls.push(call);
-      await respond(response, next.shift() ?? (await answerTo(call)));
+      try {
+        await respond(response, next.shift() ?? (await receiver.answer(call)));
+      } catch (error) {
+        errors.push(error);
+        response.destroy();
+      }
     })().catch(() => response.destroy());
   });
   await new Promise<void>((resolve, reject) =>

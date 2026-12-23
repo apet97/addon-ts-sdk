@@ -732,6 +732,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- `outsideReceiver` of `/testing` takes one `Response` as the answer to several calls. An answer that it cannot send,
+  such as one with the status 99, is now in `errors`; the test only saw a lost connection.
+- `twin.addPerson` gave the ID of a removed person to the next one.
 - `everyAnswer` of `/testing` ended with a `SyntaxError` for a text that has the time of the run between two commas,
   such as a CSV line.
 - `everyAnswer` of `/testing` broke a sentence of a page where its source had a line break, so a formatter changed the
