@@ -290,8 +290,9 @@ export function fillWorkspace(clock: FillableWorkspace, uses: readonly string[])
   if (lists("expenses.list")) {
     const categories = table(state, "expenseCategories");
     // The first category gets a price for each unit below. This one takes an amount of money.
-    const meals = { ...categories[0], id: id("cb", 0), name: "Meals" };
-    const [perUnit] = categories.splice(0, 1, categories[0] ?? meals, meals);
+    const perUnit = categories.at(0);
+    const meals = { ...perUnit, id: id("cb", 0), name: "Meals" };
+    categories.splice(1, 0, meals);
     table(state, "expenses").push(
       ...rows(LONG_LIST, (i) => {
         const bare = i % 2 === 1;

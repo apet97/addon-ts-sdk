@@ -1307,7 +1307,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       const response = await follow(request, () =>
         trouble?.request ? trouble.request(request, answered) : answered(request),
       );
-      if (read) await scheduled?.(read, scheduledRuns);
+      if (read) await scheduled(read, scheduledRuns);
       if (sent) await plans.see(sent, response, { plan, state: clock.state });
       const reason = await reasons.read(response);
       if (reason) trace.push(reason);

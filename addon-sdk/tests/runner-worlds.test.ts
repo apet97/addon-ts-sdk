@@ -1,5 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
-import { defineAddon, job, json, type CompiledAddon } from "../src/define";
+import {
+  defineAddon,
+  job,
+  json,
+  type AddonJobContext,
+  type CompiledAddon,
+  type WithOutside,
+} from "../src/define";
 import {
   checkInvariants,
   formatInvariantReport,
@@ -19,6 +26,8 @@ const base = {
   name: "Runner worlds",
   baseUrl: "https://runner.example",
 } as const;
+/** The testkit's emulator, whose changes the harness does not declare. */
+type Acting = { act(change: string, input: object): Promise<unknown> };
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 const idle: InvariantStep = { name: "nothing happens", run() {} };
@@ -48,7 +57,7 @@ describe("a mistake that shows in some worlds only", { timeout: 120_000 }, () =>
     jobs: {
       remind: job({
         every: "hour",
-        async run(ctx) {
+        async run(ctx: WithOutside<AddonJobContext, { chat: typeof chat }>) {
           const hour = Math.floor(ctx.now() / HOUR);
           for (const person of ["ana", "ben", "cleo"]) {
             const { status } = await ctx.deliver("chat", {
@@ -217,7 +226,6 @@ describe("what a suite gives its worlds", { timeout: 120_000 }, () => {
           name: "a press",
           async run(world) {
             await world.action("/actions/fail");
-            world.errors.length = 0;
           },
         },
       ],
@@ -295,7 +303,6 @@ describe("the people of a run", { timeout: 120_000 }, () => {
           name: "Half",
         });
         await world.action("/actions/people");
-        world.errors.length = 0;
       },
     });
     vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -324,7 +331,7 @@ describe("the people of a run", { timeout: 120_000 }, () => {
           async run(world) {
             const member = world.people().find((id) => id !== world.clock.userId);
             if (member)
-              await world.clock.act("workspaces.updateUserStatus", {
+              await (world.clock as unknown as Acting).act("workspaces.updateUserStatus", {
                 userId: member,
                 status: "INACTIVE",
               });
