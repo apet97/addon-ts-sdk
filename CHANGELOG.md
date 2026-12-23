@@ -735,6 +735,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- A Worker answers again after a client left during its start-up. The start-up belonged to that request and ended with it,
+  so each later request of the isolate, webhooks included, got 503. It now goes on after the client left, and one that
+  failed is started again.
 - A PostgreSQL connection that drops no longer ends the Node process. A restart of the database, or a proxy that cut the
   connection, stopped the add-on with "Unhandled 'error' event", with all requests and jobs in it. A statement that runs
   now fails and the next one gets a new connection. `serve()` with `DATABASE_URL` reports a lost idle connection to

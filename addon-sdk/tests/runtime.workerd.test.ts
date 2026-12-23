@@ -278,6 +278,54 @@ describe("Worker runtime", { timeout: 20000 }, () => {
     expect((await localWorker.fetch(health())).status).toBe(503);
   });
 
+  it("goes on after the client of the first request left during the start-up", async () => {
+    const bundle = await build({
+      stdin: {
+        contents: `import { defineAddon } from "./src/define/index.ts";
+          import { worker } from "./src/runtime/worker.ts";
+          const app = defineAddon({ key: "demo", name: "Demo", store: "memory" });
+          const instantiate = async (options) => {
+            await new Promise((resolve) => setTimeout(resolve, 300));
+            return app.instantiate(options);
+          };
+          export default worker({ ...app, instantiate });`,
+        resolveDir: root,
+      },
+      format: "esm",
+      platform: "browser",
+      bundle: true,
+      write: false,
+    });
+    const common = { modules: true, compatibilityDate: "2026-08-01" };
+    const mf = new Miniflare(
+      convertV4MiniflareOptions({
+        workers: [
+          {
+            ...common,
+            name: "front",
+            serviceBindings: { APP: "app" },
+            // Cloudflare ends a request whose client left, as this abort does.
+            script: `export default { async fetch(request, env) {
+              const leave = new URL(request.url).searchParams.has("leave");
+              const signal = leave ? AbortSignal.timeout(100) : undefined;
+              return env.APP.fetch("${origin}/healthz", { signal }).catch(() => new Response("left"));
+            } }`,
+          },
+          {
+            ...common,
+            name: "app",
+            script: bundle.outputFiles[0].text,
+            bindings: { ...env, ALLOW_EPHEMERAL_STORAGE: "true" },
+          },
+        ],
+      }),
+    );
+    onTestFinished(() => mf.dispose());
+    expect(await (await mf.dispatchFetch(`${origin}/?leave`)).text()).toBe("left");
+    for (let request = 0; request < 2; request++)
+      expect((await mf.dispatchFetch(origin)).status).toBe(200);
+  });
+
   it("bundles the full add-on without Node imports and serves a signed lifecycle and page inside workerd", async () => {
     const app = defineAddon({
       ...definition,

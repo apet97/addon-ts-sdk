@@ -67,7 +67,12 @@ export function worker(compiled: CompiledAddon, options: WorkerOptions = {}) {
     return;
   }
 
-  function start(requestUrl: string | undefined, env: Bindings, early: object = {}) {
+  async function start(
+    requestUrl: string | undefined,
+    env: Bindings,
+    ctx: WorkerContext | undefined,
+    early: object = {},
+  ) {
     const injected = options.db ?? options.stores?.db;
     const { publicOrigin: readOrigin, parent: readParent } = origins(
       compiled,
@@ -99,28 +104,30 @@ export function worker(compiled: CompiledAddon, options: WorkerOptions = {}) {
     cache.set(owner, instances);
     let pending = instances.get(key);
     if (!pending) {
-      pending = compiled
-        .instantiate({
-          ...options,
-          ...config,
-          codec,
-          variables,
-          db: injected ?? (binding && createD1Database(binding)),
-        })
-        .catch((error: unknown) => {
-          instances.delete(key);
-          throw error;
-        });
+      pending = compiled.instantiate({
+        ...options,
+        ...config,
+        codec,
+        variables,
+        db: injected ?? (binding && createD1Database(binding)),
+      });
       instances.set(key, pending);
+      // Later requests wait for this start-up too. It has to go on when the client of this request leaves.
+      ctx?.waitUntil(pending.catch(() => {}));
     }
-    return pending;
+    try {
+      return await pending;
+    } catch (error) {
+      if (instances.get(key) === pending) instances.delete(key);
+      throw error;
+    }
   }
 
   return {
     async fetch(request: Request, env: object = {}, ctx?: WorkerContext): Promise<Response> {
       const early = {};
       try {
-        const instance = await start(request.url, env as Bindings, early);
+        const instance = await start(request.url, env as Bindings, ctx, early);
         return await instance.fetchHandler(request, ctx && ((task) => ctx.waitUntil(task)));
       } catch (error) {
         reportAddonError(onError, error, { source: "fetch-adapter" });
@@ -134,7 +141,7 @@ export function worker(compiled: CompiledAddon, options: WorkerOptions = {}) {
       ctx?: WorkerContext,
     ): Promise<void> {
       try {
-        const instance = await start(undefined, env as Bindings);
+        const instance = await start(undefined, env as Bindings, ctx);
         const { scheduledTime: planned } = event;
         await instance.runSchedules({
           // A cron trigger is planned for a full minute, however late it runs.
