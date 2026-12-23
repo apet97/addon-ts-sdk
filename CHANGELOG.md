@@ -712,6 +712,21 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- `--ready` has the check `requests.limited`. It fails a settings event, a webhook or an action that waits in a loop of its
+  own while Clockify refuses its write for the rate limit. Such an add-on passed every check, and its answer came after
+  up to 63 s, when Clockify no longer waits. Start a job, and send the write there with `writeOnce`.
+- `checkInvariants` fails when no run sent anything to an outside service that the spec gives data to. A job that never
+  sends, for example because it compares the weekday with a word that no day has, passed. Add a step after which a
+  message is due, or give the reason: `untriedWrites: { "outside.mail request": "<reason>" }`. A suite that gives the
+  add-on a receiver of its own is not asked.
+- `checkInvariants` fails a job that stops at a refused message also when another run beside it sends the other messages.
+- `E_MESSAGE_ID` reports an ID with the time or a random part that the code stores only after the send. A run that stops
+  between the two sends the message again under another ID.
+- `pages.outage` also fails a page that hides a failure of Clockify and shows the time, a number or an ID that changes on
+  each request.
+- `E_OUTSIDE_UNDECLARED` reports a program or a connection that comes from a `require` of the add-on's own, such as
+  `createRequire(import.meta.url)("node:child_process")`.
+- `calendar-import` offers no second entry for an event that waits for the person after its series moved into other weeks.
 - `jobs.people` of `--ready` starts the jobs at 09:00 UTC of each day first, and goes on with the next hour when a run sends
   more queries than ever before. Before, the 30 seconds could end before the busiest hour. The check warns when they end
   before the seventh day. That stood in a line with `pass`.
