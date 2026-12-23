@@ -129,7 +129,7 @@ function takesAll(requests: readonly TimeOffRow[], day: string, person: WorkingP
     ({ timeUnit, timeOffPeriod }) => timeUnit === "HOURS" && !timeOffPeriod?.halfDay,
   );
   const evening = blocksOn(day, timeZone, nights).at(-1);
-  const [morning] = blocksOn(dayAfter(day), timeZone, nights);
+  const morning = blocksOn(dayAfter(day), timeZone, nights).at(0);
   if (!evening || evening.to < lengthOf(day, timeZone) || !morning || morning.from > 0)
     return false;
   // A morning that fills a working day by itself is the next day off, and no part of a night.

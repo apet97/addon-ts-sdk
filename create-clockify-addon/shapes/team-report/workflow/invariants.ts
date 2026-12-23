@@ -11,7 +11,7 @@ const MEMBER = "0000000000000000000000b2";
 interface Project {
   readonly id: string;
   readonly name: string;
-  readonly clientName?: string;
+  readonly clientId?: string | null;
   readonly public: boolean;
   readonly memberships?: readonly { readonly userId: string }[] | null;
 }
@@ -62,8 +62,13 @@ function personName(users: readonly InvariantUser[], id: string) {
 }
 
 /** The label of a project. Two projects with one name have their client beside it, also when only one of them has time. */
-function projectName(all: readonly Project[], { name, clientName }: Project) {
-  const namesakes = all.filter((item) => item.name === name);
+function projectName(world: InvariantWorld, { name, clientId }: Project) {
+  const { clients, projects } = world.clock.state as unknown as {
+    readonly clients: readonly { readonly id: string; readonly name: string }[];
+    readonly projects: readonly Project[];
+  };
+  const namesakes = projects.filter((item) => item.name === name);
+  const clientName = clients.find(({ id }) => id === clientId)?.name;
   return namesakes.length > 1 ? `${name} (${clientName || "no client"})` : name;
 }
 
@@ -83,7 +88,7 @@ function expected(world: InvariantWorld, from: string, to: string) {
     for (const [id, name] of [
       [userId, personName(users, userId)],
       project
-        ? [project.id, projectName(projects, project)]
+        ? [project.id, projectName(world, project)]
         : ["none", "No project"],
     ] as const)
       lines.set(id, { name, time: time + (lines.get(id)?.time ?? 0) });

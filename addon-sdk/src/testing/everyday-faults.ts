@@ -91,7 +91,7 @@ function namesRecord(text: string, { world }: People): boolean {
     readonly email?: unknown;
   }[];
   return records.some((record) =>
-    [record?.id, record?.name, record?.email].some(
+    [record.id, record.name, record.email].some(
       (value) => typeof value === "string" && value !== "" && text.includes(value),
     ),
   );

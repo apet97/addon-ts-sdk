@@ -718,8 +718,7 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - `E_OUTSIDE_UNDECLARED` sees a program that the code starts with `node:child_process`, such as `curl`. When the program
   sends nothing, write `// raw-program: <reason>` above the call.
 - The CSV files of `data-feeds` and `scheduled-export` come from `csv()` of the kit, so one rule decides which text gets an
-  apostrophe. Their lines end with a line feed. Migration: a reader that splits the file at a carriage return and a line
-  feed must also take a line feed alone.
+  apostrophe. Their lines end with a line feed alone, as those of `csv()` do.
 - The shape `team-report` shows the client beside a project name that two projects share, also when only one of them has
   time in the range. It asks for `projects.list`, and so for the scope `PROJECT_READ`.
 - The advice of `E_BARE_WRITE` names the `read` of `writeOnce` for a write that does not name its record, such as
