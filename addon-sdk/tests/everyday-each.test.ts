@@ -399,7 +399,7 @@ const month = (now: number, later = 0) => {
   const at = new Date(now);
   return Date.UTC(at.getUTCFullYear(), at.getUTCMonth() + later, 1);
 };
-const summary = (sums: Sums, each: typeof forEachRecord = forEachRecord) =>
+const summary = (sums: Sums, each: typeof forEachRecord = forEachRecord, keeps?: "each person") =>
   defineAddon({
     ...base,
     key: "summary",
@@ -414,6 +414,7 @@ const summary = (sums: Sums, each: typeof forEachRecord = forEachRecord) =>
           await each(users, async ({ id: userId }) => {
             const own = await listAll(ctx.clockify.timeEntries.listForUser, { userId });
             entries.push(...(own as unknown as Entry[]));
+            if (keeps) await ctx.storage.put("people", userId, own.length);
           });
           const held = (await ctx.storage.get<Sum>("sums", "now"))?.value;
           const value = sums(entries, ctx.now(), held);
@@ -1386,10 +1387,11 @@ const CASES: readonly Case[] = [
     suite: counted,
   },
   {
-    bug: "stops at the first person whose requests fail",
+    bug: "stops at the first person whose requests fail, and stores a number for each",
     world: ["the requests of one record fail", RECORDS],
-    wrong: summary((entries) => entries.length, untilOneFails),
-    right: summary((entries) => entries.length),
+    wrong: summary((entries) => entries.length, untilOneFails, "each person"),
+    // It has one total only, and the total of the others would be wrong.
+    right: summary((entries) => entries.length, untilOneFails),
     suite: summed((entries) => entries.length),
   },
   {

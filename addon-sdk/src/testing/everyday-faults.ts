@@ -29,6 +29,8 @@ export interface Trouble {
   end?(): Promise<void>;
   /** A request of a scheduled job, while the fault lasts and in the runs after it. `run` counts the runs of the jobs. */
   scheduled?(request: Request, run: number): void;
+  /** What a scheduled job stored in the database or sent to an outside service, in the same runs. */
+  gave?(text: string, run: number): void;
   /** The built-in rule that the add-on broke, when it did what the fault does not excuse. */
   verdict?(): { readonly rule: string; readonly message: string } | undefined;
 }
@@ -80,6 +82,20 @@ const missesList = ({ operations }: Declared) =>
     : "the add-on reads no list of a person's entries, of projects, of clients or of tags";
 const writes = ({ operations }: Declared) =>
   operations.some((name) => !/^reports\./.test(name) && !/\.(?:get|list|find|search)/.test(name));
+
+/** Whether a text names a record of the workspace: with its ID, its name or its email address. */
+function namesRecord(text: string, { world }: People): boolean {
+  const records = Object.values(world.clock.state).filter(Array.isArray).flat() as {
+    readonly id?: unknown;
+    readonly name?: unknown;
+    readonly email?: unknown;
+  }[];
+  return records.some((record) =>
+    [record?.id, record?.name, record?.email].some(
+      (value) => typeof value === "string" && value !== "" && text.includes(value),
+    ),
+  );
+}
 
 const answer = (status: number, message: string) =>
   Response.json({ code: status === 500 ? 500 : 501, message }, { status });
@@ -333,8 +349,14 @@ export const EVERYDAY_FAULTS: readonly EverydayFault[] = [
       let over = false;
       /** The records of each request that the jobs sent to one path in one run, during the fault and after it. */
       const asked = { during: new Map<string, string[][]>(), after: new Map<string, string[][]>() };
+      /** The runs after the fault that did something for single records. */
+      const forRecords = new Set<number>();
       return {
+        gave(text, run) {
+          if (over && namesRecord(text, people)) forRecords.add(run);
+        },
         scheduled(request, run) {
+          if (over && isWrite(request)) forRecords.add(run);
           const { pathname } = new URL(request.url);
           const at = `${run} ${pathname.replace(ID, "{id}")}`;
           const ids = [...(pathname.match(ID) ?? [])].filter(
@@ -355,8 +377,12 @@ export const EVERYDAY_FAULTS: readonly EverydayFault[] = [
             const had = new Set(requests.flat());
             // A later run that takes this record again shows how many a run takes. It can be a part of them, and then the
             // run above had its part too.
+            // A run that gives only one result of all records, such as a total, is right to stop: without this record
+            // the result would be wrong.
             const whole = [...asked.after]
-              .filter(([later]) => later.endsWith(` ${path}`))
+              .filter(
+                ([later]) => later.endsWith(` ${path}`) && forRecords.has(Number.parseInt(later)),
+              )
               .map(([, all]) => new Set(all.flat()))
               .find((all) => all.has(record!) && all.size > had.size);
             if (!whole) continue;

@@ -995,7 +995,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     /** Whether the scheduled jobs run, and who wants to see their requests. */
     let onSchedule = false;
     let scheduledRuns = 0;
-    let ofSchedule: Trouble["scheduled"];
+    let ofSchedule: Pick<Trouble, "scheduled" | "gave"> | undefined;
     const receive = (request: Request) =>
       app ? app.fetchHandler(request) : Promise.resolve(new Response(null, { status: 503 }));
     rows = new Map();
@@ -1157,7 +1157,11 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     /** Whether each database call and each request of the add-on takes a millisecond. */
     let slow = false;
     const takesTime = () => (slow ? time.sleep(1) : undefined);
-    const db = databaseOn(time, storage.db, takesTime);
+    const db = databaseOn(time, storage.db, (statements) => {
+      for (const { sql, params } of onSchedule ? statements : [])
+        if (!/^\s*SELECT\b/i.test(sql)) ofSchedule?.gave?.(params.join("\n"), scheduledRuns);
+      return takesTime();
+    });
     let later = 0;
     // Set while the harness itself opens the pages: neither a fault nor the suite's transport stands in between.
     let direct = false;
@@ -1168,7 +1172,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     const outbound: typeof globalThis.fetch = async (input, init) => {
       const request = new Request(input, init);
       await takesTime();
-      const scheduled = onSchedule ? ofSchedule : undefined;
+      const scheduled = onSchedule ? ofSchedule?.scheduled : undefined;
       const response = await follow(request, () =>
         trouble?.request ? trouble.request(request, answered) : answered(request),
       );
@@ -1254,6 +1258,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
         time.event();
         onSchedule = true;
         scheduledRuns++;
+        const sent = outside.calls.length;
         const outcomes = await world.app.runSchedules();
         const ended = [];
         for (const outcome of outcomes)
@@ -1263,6 +1268,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
               outcome.status === "started" ? (await outcome.completion).status : outcome.status,
           });
         onSchedule = false;
+        for (const { body } of outside.calls.slice(sent)) ofSchedule?.gave?.(body, scheduledRuns);
         return ended;
       },
       loseWebhooks(count = 1) {
@@ -1590,8 +1596,8 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
         if (fault && facts.scheduled && !byDeliveries) await world.runSchedules();
       })();
       work.catch(() => undefined);
-      const { verdict, scheduled } = trouble ?? {};
-      ofSchedule = scheduled;
+      const verdict = trouble?.verdict;
+      ofSchedule = trouble;
       if (trouble) {
         const over = await Promise.race([work.then(() => "done"), crash.then(() => "crash")]);
         const { end } = trouble;
