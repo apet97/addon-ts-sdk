@@ -732,6 +732,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- A run whose handler catches the error of `ctx.processRow`, `ctx.fencedAtomic`, `ctx.fence` or `ctx.sleep` after a
+  shutdown, a lost lease or a disabled installation ends as `interrupted` with that reason. It was stored as `succeeded`,
+  although the rows after the stop were not done.
 - A lifecycle call whose hook throws gives a `lifecycle` event with the status 500 and counts in `metrics().lifecycle`.
 - An action whose `body` declares a `string[]` gets the items of a list with several items as they were sent. An item with
   a comma, such as "Paris, France", came as two. A list with one item is still cut at its commas, because a text box sends

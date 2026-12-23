@@ -5,9 +5,9 @@ import { recoverSubject, repairOpenSlots } from "./repair";
 import { assertNever } from "../shared/assert-never";
 import {
   fencedAtomic,
+  gateOf,
   hasAdvanced,
   jobFence,
-  JobFenceError,
   jobFenceErrorOf,
   markAdvanced,
   type FencedAtomic,
@@ -209,13 +209,12 @@ export function runnerWithLifecycle<T extends JobStateTableSpec>(
     run: JobRun<T>,
   ): Promise<Invocation<R>> {
     const { owner, receiptId } = run;
-    let stopped: JobFenceError | undefined;
-    const proceed = () => {
-      if (!local.accepting()) throw new JobFenceError("shutting-down");
-      if (job.room?.() === false) throw (stopped = new JobFenceError("query-limit"));
-    };
-    const fence = jobFence(store, run, proceed);
-    const atomic = fencedAtomic(store, run, fence, proceed);
+    const fence = jobFence(store, run, () => {
+      if (!local.accepting()) return "shutting-down";
+      return job.room?.() === false ? "query-limit" : undefined;
+    });
+    const { proceed, stopped } = gateOf(fence);
+    const atomic = fencedAtomic(store, run, fence);
     try {
       await fence();
       // The process can shut down while the fence reads the lease.
@@ -234,7 +233,8 @@ export function runnerWithLifecycle<T extends JobStateTableSpec>(
         ...rowProcessor(store, run, fence, rowLimit, queueLimit, () => markAdvanced(atomic)),
       });
       // The run caught the error, and what it asked for is not done.
-      if (stopped) throw stopped;
+      const caught = stopped();
+      if (caught) throw caught;
       const resultJson = JSON.stringify(result ?? null);
       if (!resultJson) return { status: "failed", error: "The job result must be JSON." };
       return { status: "succeeded", result, resultJson };

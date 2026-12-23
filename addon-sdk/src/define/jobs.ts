@@ -13,7 +13,7 @@ import {
   type JobSubject,
   type RepairingJobSubject,
 } from "../jobs";
-import { fenceQuery, hasAdvanced } from "../jobs/fence";
+import { fenceQuery, gateOf, hasAdvanced } from "../jobs/fence";
 import type { JobLimits, WrappedJobFields } from "../jobs/preset";
 import { D1_QUERY_LIMIT, MAX_TIMER_MS } from "../jobs/options";
 import {
@@ -540,16 +540,7 @@ export async function startRunners(
           room,
           countFrom: input.countFrom,
           run: async (context) => {
-            // A denied Clockify request ends the run as interrupted, even when the handler catches the client's error.
-            let denied: JobFenceError | undefined;
-            const check = async () => {
-              try {
-                await context.writeFence();
-              } catch (error) {
-                denied ??= jobFenceErrorOf(error);
-                throw error;
-              }
-            };
+            const { proceed, spend, stopped } = gateOf(context.fence);
             const isSetup = name === setup && subjectId === setup;
             /** The installation that this run sets up. */
             let installed: string | undefined;
@@ -635,9 +626,15 @@ export async function startRunners(
                 ]);
                 installed = sqlText(rows[0].generation, "generation");
               }
-              const bound = await bind(machine.spec, { kind: "job", check, owned, pause });
+              const bound = await bind(machine.spec, {
+                kind: "job",
+                check: context.writeFence,
+                owned,
+                pause,
+              });
               await context.fence();
-              if (!local.accepting()) throw new JobFenceError("shutting-down");
+              proceed();
+              const own = forInstallation({ workspaceId, addonId }, bind, waitUntil, `job ${name}`);
               const result = await run({
                 ...visible,
                 ...bound,
@@ -656,7 +653,7 @@ export async function startRunners(
                   let seen: number | undefined;
                   let still = 0;
                   for (;;) {
-                    if (!local.accepting()) throw new JobFenceError("shutting-down");
+                    proceed();
                     if (now() >= Math.min(ask, until)) {
                       await context.fence();
                       ask = now() + SLEEP_FENCE_MS;
@@ -700,11 +697,13 @@ export async function startRunners(
                   observe({ type: "job-progress", workspaceId, subjectId });
                 },
               });
-              if (denied) throw denied;
+              // The handler caught the error, and what it asked for is not done.
+              const caught = stopped();
+              if (caught) throw caught;
               await endSetup();
               return result;
             } catch (error) {
-              const fenced = denied ?? jobFenceErrorOf(error);
+              const fenced = stopped() ?? jobFenceErrorOf(error);
               if (fenced?.reason === "query-limit") await stoppedAtLimit();
               if (fenced) throw fenced;
               reportAddonError(onError, error, { source: "job", job: name, workspaceId });

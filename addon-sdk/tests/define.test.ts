@@ -3368,6 +3368,66 @@ describe("durable jobs", () => {
     },
   );
 
+  const askedInRow = {
+    processRow: (ctx: AddonJobContext, row: number) =>
+      ctx.processRow({
+        rowKey: `row-${row}`,
+        marker: `row-${row}`,
+        send: () => ({ status: "created", value: { id: "sent" } }),
+      }),
+    fencedAtomic: (ctx: AddonJobContext) => ctx.fencedAtomic([sql("SELECT 1")]),
+    fence: (ctx: AddonJobContext) => ctx.fence(),
+    sleep: (ctx: AddonJobContext) => ctx.sleep(1),
+  };
+  it.each(
+    (["processRow", "fencedAtomic", "fence", "sleep"] as const).flatMap((call) =>
+      (["shutting-down", "installation-removed"] as const).map((reason) => [call, reason] as const),
+    ),
+  )(
+    "ends a run as interrupted whose handler caught the refusal of ctx.%s: %s",
+    async (call, reason) => {
+      let jobs!: AddonJobs;
+      const db = sqlite();
+      const rows: string[] = [];
+      let stop!: () => Promise<unknown>;
+      const { emulator, app } = await emulate(
+        defineAddon({
+          ...base,
+          onInstalled(ctx) {
+            jobs = ctx.jobs;
+          },
+          jobs: (job) => ({
+            rows: job({
+              id: "rows",
+              async run(ctx) {
+                for (let row = 1; row <= 3; row++) {
+                  if (row === 2) await stop();
+                  try {
+                    await askedInRow[call](ctx as never, row);
+                    rows.push("done");
+                  } catch (error) {
+                    rows.push((error as Error).message);
+                  }
+                }
+                return "every row had its turn";
+              },
+            }),
+          }),
+        }),
+        { db, onError: vi.fn() },
+      );
+      stop = async () => {
+        if (reason === "shutting-down") void app.shutdown();
+        else await db.run(sql("UPDATE clockify_installations SET status = 'INACTIVE'"));
+      };
+      await emulator.sendLifecycle("INSTALLED");
+      const started = await jobs.start("rows", { subjectId: "rows" });
+      if (started.status !== "started") throw new Error(started.reason);
+      expect(await started.completion).toMatchObject({ status: "interrupted", reason });
+      expect(rows).toEqual(["done", reason, reason]);
+    },
+  );
+
   it("repeats a rate-limited report read in a job by its operation's effect and sends a write once", async () => {
     let jobs!: AddonJobs;
     const addon = defineAddon({

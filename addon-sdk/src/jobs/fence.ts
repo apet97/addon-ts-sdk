@@ -1,6 +1,7 @@
 import { brandClass } from "../shared/brand";
 import { findCause } from "../shared/cause";
 import { firstRow, sqlInt, sql, type SqlRow, type SqlStatement } from "../stores/sql";
+import { LAST_QUERIES } from "./options";
 import type { JobRun } from "./receipts";
 import type { JobStateTableSpec } from "./states";
 import { type Storage } from "./subjects";
@@ -70,14 +71,30 @@ function owned<T extends JobStateTableSpec>(
   );
 }
 
-const questions = new WeakMap<JobFence, () => SqlStatement>();
+/** What stops a run, behind its fence. */
+interface Gate {
+  /** Throws when this process stops the run, whoever owns the job. */
+  proceed(): void;
+  /**
+   * Ask before a query of the handler's own, such as one of `ctx.storage`. It throws when the invocation has no room for
+   * more. A run that was stopped can still send a few, to store how far it came.
+   */
+  spend(): void;
+  /** End the run for this reason. A handler can catch the error, and the run still ends as interrupted. */
+  stop(reason: JobFenceReason): never;
+  /** What ended the run first. */
+  stopped(): JobFenceError | undefined;
+  question(): SqlStatement;
+}
+const gates = new WeakMap<JobFence, Gate>();
+export const gateOf = (fence: JobFence): Gate => gates.get(fence)!;
 
 /**
  * What a job's fence asks, as a query that gives a row while the run owns its job. In `WHERE EXISTS (…)` it lets one
  * statement ask and act: D1 counts the queries of a run. When it gives no row, the fence throws the reason. It throws at
  * once when this process stops the run.
  */
-export const fenceQuery = (fence: JobFence): SqlStatement => questions.get(fence)!();
+export const fenceQuery = (fence: JobFence): SqlStatement => gateOf(fence).question();
 
 /**
  * Run the ownership check as the first statement of the transaction. Without ownership it inserts a lease row with
@@ -88,10 +105,9 @@ export function fencedAtomic<T extends JobStateTableSpec>(
   { db, now }: Storage<T>,
   run: JobRun<T>,
   fence: JobFence,
-  proceed: () => void,
 ): FencedAtomic {
   return async (statements) => {
-    proceed();
+    gateOf(fence).proceed();
     const check = owned(run, now(), db.dialect === "postgres" ? " FOR SHARE" : "");
     const probe = sql(
       `INSERT INTO clockify_job_leases (subject_id, workspace_id, addon_id, owner, expires_at)
@@ -109,13 +125,24 @@ export function fencedAtomic<T extends JobStateTableSpec>(
   };
 }
 
-/** `proceed` throws when this process stops the run, whoever owns the job. */
+/** `halted` tells why this process stops the run, whoever owns the job. */
 export function jobFence<T extends JobStateTableSpec>(
   { db, now }: Storage<T>,
   run: JobRun<T>,
-  proceed: () => void,
+  halted: () => JobFenceReason | undefined,
 ): JobFence {
   const { subject, owner } = run;
+  let stopped: JobFenceError | undefined;
+  let last = 0;
+  const stop = (reason: JobFenceReason): never => {
+    const error = new JobFenceError(reason);
+    stopped ??= error;
+    throw error;
+  };
+  const proceed = () => {
+    const reason = halted();
+    if (reason) stop(reason);
+  };
   const fence: JobFence = async () => {
     proceed();
     const row = await firstRow(
@@ -139,14 +166,22 @@ export function jobFence<T extends JobStateTableSpec>(
       ),
     );
     proceed();
-    if (!row) throw new JobFenceError("installation-removed");
+    if (!row) return stop("installation-removed");
     if (row.owner !== owner || sqlInt(row.confirmed_until, "confirmed_until") <= now())
-      throw new JobFenceError("lost-lease");
+      return stop("lost-lease");
     return { ok: true };
   };
-  questions.set(fence, () => {
-    proceed();
-    return owned(run, now());
+  gates.set(fence, {
+    proceed,
+    spend() {
+      if (halted() === "query-limit" && (!stopped || ++last > LAST_QUERIES)) stop("query-limit");
+    },
+    stop,
+    stopped: () => stopped,
+    question() {
+      proceed();
+      return owned(run, now());
+    },
   });
   return fence;
 }
