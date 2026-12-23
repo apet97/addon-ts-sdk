@@ -63,7 +63,7 @@ exports[`page /components/feeds 1`] = `
       "No feeds yet. Define one below.",
       "Name (required)",
       "Columns (required)",
-      "Number of entries and Billable time have a number only in the total lines, because Clockify reports none per group.",
+      "Number of entries and Billable time have a number only in the total lines, because Clockify reports none per group. Money is in hundredths: 20000 with the currency USD is 200.00 USD. Time is in seconds.",
       "Number of entries",
       "[metrics: duration]",
       "Time",

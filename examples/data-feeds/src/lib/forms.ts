@@ -87,7 +87,7 @@ export const definitionFields = (records: Choices) => [
       allowedValues: [...METRIC_NAMES],
       value: ["duration", "earned"],
       required: true,
-      description: `${totalOnly.map((name) => METRIC_LABELS[name]).join(" and ")} have a number only in the total lines, because Clockify reports none per group.`,
+      description: `${totalOnly.map((name) => METRIC_LABELS[name]).join(" and ")} have a number only in the total lines, because Clockify reports none per group. Money is in hundredths: 20000 with the currency USD is 200.00 USD. Time is in seconds.`,
     }),
     labels: METRIC_LABELS,
   },

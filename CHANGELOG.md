@@ -828,6 +828,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - The example csv-time-import and the shape `import` show the HTTP status of Clockify's answer as the problem of an unknown
   row. For a 400 they name a required custom field as a possible reason. The README says that the import does not fill
   custom fields.
+- The example data-feeds names the unit of a money line `hundredths`, not `money`, and its form says that 20000 USD is
+  200.00 USD. The values stay the same. The layout number is 3: a report that filters on the unit `money` needs the new word.
+- The example data-feeds refuses a feed over the last days when From or Through has a day. It dropped the two days without
+  a word.
 - The example retainer-pace says on its page and in its README that its amounts are for unrounded time when the workspace
   rounds the time in reports. The hours beside them are rounded.
 - The example csv-time-import and the shape `import` store a preview on D1 also when the file has 12 rows or more. One

@@ -86,7 +86,7 @@
   {
     "bug": "a feed that serves duration in hours",
     "file": "src/lib/serialize.ts",
-    "from": "    unit: cell.unit,",
+    "from": "    unit: cell.unit === \"money\" ? MONEY_UNIT : cell.unit,",
     "to": "    unit: cell.metric === \"duration\" ? \"hours\" : cell.unit,"
   },
   {

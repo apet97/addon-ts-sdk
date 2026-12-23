@@ -108,6 +108,10 @@ export function parseDefinition(
     )
       errors.days = `Enter from 1 to ${MAX_DAYS} days.`;
     else range = { kind: "last", days: input.days };
+    // A day that the feed would not use: the admin forgot to choose the other period.
+    if (input.from.trim() || input.through.trim())
+      errors.range =
+        'Choose "From one day to another" to use the two days, or clear From and Through.';
   } else if (input.range === "fixed") {
     const { from, through } = input;
     if (!validDay(from, "UTC") || !validDay(through, "UTC"))

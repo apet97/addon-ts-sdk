@@ -109,9 +109,9 @@ test("a feed gives each person's time, earnings, cost and profit per project, an
   const row = (project: string, user: string, values: number[]) =>
     [
       "duration,seconds,",
-      "earned,money,USD",
-      "cost,money,USD",
-      "profit,money,USD",
+      "earned,hundredths,USD",
+      "cost,hundredths,USD",
+      "profit,hundredths,USD",
     ].map(
       (metric, i) => `row,${project},${user},${metric},${values[i]},known,`,
     );
@@ -127,9 +127,9 @@ test("a feed gives each person's time, earnings, cost and profit per project, an
       ...row(borealis, owner, [7200, 24_000, 0, 24_000]),
       ...row(borealis, other, [5400, 4998, 9000, -4002]),
       "total,,,,,duration,seconds,,22500,known,",
-      "total,,,,,earned,money,USD,48998,known,",
-      "total,,,,,cost,money,USD,17750,known,",
-      "total,,,,,profit,money,USD,31248,known,",
+      "total,,,,,earned,hundredths,USD,48998,known,",
+      "total,,,,,cost,hundredths,USD,17750,known,",
+      "total,,,,,profit,hundredths,USD,31248,known,",
     ].sort(),
   );
 
@@ -141,7 +141,7 @@ test("a feed gives each person's time, earnings, cost and profit per project, an
   });
   assert.deepEqual(await csv(l, one.url), [
     "total,billableDuration,seconds,,5400,known,",
-    "total,cost,money,USD,9750,known,",
+    "total,cost,hundredths,USD,9750,known,",
     "total,entries,count,,2,known,",
   ]);
 });
@@ -154,9 +154,9 @@ test("a total is Clockify's total, rounded once, not the sum of rounded rows", a
   ]);
   const { url } = await l.create({ ...NOVEMBER, metrics: ["earned"] });
   assert.deepEqual(await csv(l, url), [
-    `row,${APOLLO},Apollo,earned,money,USD,56,known,`,
-    `row,${BOREALIS},Borealis,earned,money,USD,56,known,`,
-    "total,,,earned,money,USD,111,known,",
+    `row,${APOLLO},Apollo,earned,hundredths,USD,56,known,`,
+    `row,${BOREALIS},Borealis,earned,hundredths,USD,56,known,`,
+    "total,,,earned,hundredths,USD,111,known,",
   ]);
 });
 
@@ -199,15 +199,15 @@ test("an entry counts with its whole time in the period in which it starts, also
     );
   assert.deepEqual(await month("2026-10-01", "2026-10-31"), [
     `row,${APOLLO},Apollo,duration,seconds,,7200,known,`,
-    `row,${APOLLO},Apollo,earned,money,USD,12000,known,`,
+    `row,${APOLLO},Apollo,earned,hundredths,USD,12000,known,`,
     "total,,,duration,seconds,,7200,known,",
-    "total,,,earned,money,USD,12000,known,",
+    "total,,,earned,hundredths,USD,12000,known,",
   ]);
   assert.deepEqual(await month("2026-11-01", "2026-11-30"), [
     `row,${BOREALIS},Borealis,duration,seconds,,10800,known,`,
-    `row,${BOREALIS},Borealis,earned,money,USD,18000,known,`,
+    `row,${BOREALIS},Borealis,earned,hundredths,USD,18000,known,`,
     "total,,,duration,seconds,,10800,known,",
-    "total,,,earned,money,USD,18000,known,",
+    "total,,,earned,hundredths,USD,18000,known,",
   ]);
 });
 
@@ -325,11 +325,11 @@ test("money in two currencies stays in two lines, and the columns do not change 
   assert.equal(await header(one.url), columns);
   assert.equal(await header(two.url), columns);
   assert.deepEqual(await csv(l, two.url), [
-    `row,${APOLLO},Apollo,earned,money,USD,10000,known,`,
-    `row,${BOREALIS},Borealis,earned,money,EUR,15000,known,`,
-    `row,${BOREALIS},Borealis,earned,money,USD,5000,known,`,
-    "total,,,earned,money,EUR,15000,known,",
-    "total,,,earned,money,USD,15000,known,",
+    `row,${APOLLO},Apollo,earned,hundredths,USD,10000,known,`,
+    `row,${BOREALIS},Borealis,earned,hundredths,EUR,15000,known,`,
+    `row,${BOREALIS},Borealis,earned,hundredths,USD,5000,known,`,
+    "total,,,earned,hundredths,EUR,15000,known,",
+    "total,,,earned,hundredths,USD,15000,known,",
   ]);
 });
 
@@ -342,11 +342,11 @@ test("an amount that Clockify hides, leaves out or gives without a currency is u
   const unknown = async (reason: string) => {
     assert.deepEqual(await csv(l, url), [
       `row,${APOLLO},Apollo,duration,seconds,,9900,known,`,
-      `row,${APOLLO},Apollo,earned,money,,,unknown,${reason}`,
+      `row,${APOLLO},Apollo,earned,hundredths,,,unknown,${reason}`,
       `row,${BOREALIS},Borealis,duration,seconds,,12600,known,`,
-      `row,${BOREALIS},Borealis,earned,money,,,unknown,${reason}`,
+      `row,${BOREALIS},Borealis,earned,hundredths,,,unknown,${reason}`,
       "total,,,duration,seconds,,22500,known,",
-      `total,,,earned,money,,,unknown,${reason}`,
+      `total,,,earned,hundredths,,,unknown,${reason}`,
     ]);
     const { lines } = (await (await l.pull(url, "json")).json()) as {
       lines: { metric: string; value: unknown }[];
@@ -532,7 +532,7 @@ test("when Clockify fails or limits a report the pull is an error without number
   l.rewrite(undefined);
   const lines = await csv(l, url);
   assert.deepEqual(lines.slice(-2), [
-    "total,,,cost,money,USD,17750,known,",
-    "total,,,earned,money,USD,48998,known,",
+    "total,,,cost,hundredths,USD,17750,known,",
+    "total,,,earned,hundredths,USD,48998,known,",
   ]);
 });
