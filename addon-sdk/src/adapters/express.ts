@@ -27,7 +27,8 @@ export interface ExpressLikeResponse {
 export type ExpressLikeNextFunction = (error?: unknown) => void;
 
 function queryParamsFromExpressRequest(req: ExpressLikeRequest, requestUrl: URL): URLSearchParams {
-  if (req.query !== undefined) {
+  // Express can parse `f[status]=open`, or many values of one name, into nested objects. The address has each pair as sent.
+  if (req.query !== undefined && requestUrl.search === "") {
     const queryParams = new URLSearchParams();
     for (const [key, val] of Object.entries(req.query)) {
       if (Array.isArray(val)) {
