@@ -36,6 +36,7 @@ const STAGES = [
   },
   {
     "harness:test": sh("npm run harness:test"),
+    "live-smoke:test": sh("npm run live-smoke:test"),
     "pair:test": sh("npm run pair:test"),
     "ship:test": sh("npm run ship:test"),
     "bench:agents:test": sh("npm run bench:agents:test"),
