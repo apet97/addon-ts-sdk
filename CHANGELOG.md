@@ -809,6 +809,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   `parseFloat`.
 - The planted bugs are judged by more of what an add-on does: `npm run planted` tells two records in the path of a
   write apart, sees the messages to outside services, and leaves the kit its count of the queries of D1.
+- The strict check no longer takes the `timeZone` of a `WorkingPerson`, or of another object that the add-on fills,
+  for the time zone of the viewer.
 - `checkInvariants` no longer blames a job that makes one total of all people and stops when the requests of one of them
   fail. A total without this person would be wrong.
 - `ctx.deliver` reads the messages that wait with one query for many. Before, 850 messages to addresses that fail used up

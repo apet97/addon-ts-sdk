@@ -60,13 +60,19 @@ export function zoneSources({ ts, checker, packageOf, bare }) {
     if (!declaration) return;
     if (symbol.name === "timezone")
       return { reading: "token", how: "the timezone claim" };
-    const calendar = declaration.parent.name?.text === "ViewerCalendar";
+    const owner = ts.findAncestor(
+      declaration,
+      (node) =>
+        ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node),
+    )?.name.text;
+    const calendar = owner === "ViewerCalendar";
     if (symbol.name === "weekStart" && calendar)
       return { reading: "profile", how: "viewerCalendar" };
     if (symbol.name !== "timeZone") return;
-    return calendar
-      ? { reading: "viewer", how: "viewerCalendar" }
-      : { reading: "token", how: "ctx.timeZone" };
+    if (calendar) return { reading: "viewer", how: "viewerCalendar" };
+    // Other types of the kit, such as WorkingPerson, hold the zone that the author gave them.
+    if (owner === "ComponentContext")
+      return { reading: "token", how: "ctx.timeZone" };
   }
   /** The source that a property access or a destructured name reads, or undefined. */
   function readSource(node) {

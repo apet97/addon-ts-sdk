@@ -27,7 +27,7 @@ async function checked(jobs: Record<string, string>) {
   for (const [id, code] of Object.entries(jobs))
     await writeFile(
       join(directory, `src/handlers/jobs.${id}.ts`),
-      `import { dayWindow } from "@apet97/clockify-addon-sdk/define";
+      `import { dayWindow, type WorkingPerson } from "@apet97/clockify-addon-sdk/define";
 import { localPeriod, startOfDayIn } from "@apet97/clockify115-sdk/dates";
 import type { JobHandler } from "../generated/handlers.js";
 type Window = { readonly start: string; readonly end: string };
@@ -61,6 +61,10 @@ it("takes a window in a fixed zone as a contradiction, not the dates of one, and
   };
   const accepted = {
     from: `  return localPeriod(day, { timeZone: "UTC", period: "week", weekStart: "MONDAY" }).from;`,
+    // The author gives a WorkingPerson its zone, here from the profile of the person.
+    person: `  const person: WorkingPerson = { timeZone: ["Europe/Belgrade"][0] ?? "UTC", workingDays: ["MONDAY"] };
+  const { timeZone } = person;
+  return [read(dayWindow(day, day, person.timeZone)), read(dayWindow(day, day, timeZone))];`,
     names: `  const { from, through: last } = localPeriod(day, { timeZone: "UTC", period: "week" });
   return [from, last];`,
     text: `  const week = localPeriod(day, { timeZone: "UTC", period: "week" });
