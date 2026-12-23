@@ -140,7 +140,7 @@ function environment({ port, origin, publicKey, dataDir }) {
 
 /**
  * Give every entry what Clockify returns with it: the time zone of its person, and both rates, which are 0 when none is
- * set. The twin's own entries have no rates, and a report with amounts over their day then answers 501.
+ * set. The twin answers 501 to a report with amounts over an entry without them.
  */
 function completeEntries({ entries, users }, currency = "USD") {
   for (const row of entries) {
@@ -225,24 +225,6 @@ export async function openTwin(options = {}) {
     throw defect("manifest", "The twin refused the manifest: " + error.message);
   }
   completeEntries(emulator.state, options.currency);
-  // Clockify refuses the installation token until the add-on has answered INSTALLED. The emulator accepts it at once.
-  // Delete this block when the emulator refuses it too.
-  const { sendLifecycle } = emulator;
-  emulator.sendLifecycle = async (type, ...rest) => {
-    if (type === "INSTALLED")
-      emulator.inject({
-        kind: "expired-token",
-        caller: "addon",
-        remaining: 10_000,
-      });
-    try {
-      return await sendLifecycle(type, ...rest);
-    } finally {
-      if (type === "INSTALLED")
-        emulator.clearFaults(({ kind }) => kind === "expired-token");
-    }
-  };
-
   await emulator.listen(emulatorPort);
   const clock = realTimeClock(emulator, options.clock ?? "real");
   child = startProcess(
