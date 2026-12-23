@@ -101,6 +101,16 @@ export function bounds(start: string): { from: number; to: number } {
   return { from, to: from + PERIOD_MS };
 }
 
+/** These periods in groups that follow one another without a gap, the first period of each group first. */
+export function runsOf(periods: readonly Period[]): Period[][] {
+  const runs: Period[][] = [];
+  for (const period of periods.toSorted((a, b) => (a.start < b.start ? -1 : 1)))
+    if (runs.at(-1)?.at(-1)?.start === periodOf(bounds(period.start).from - 1))
+      runs.at(-1)!.push(period);
+    else runs.push([period]);
+  return runs;
+}
+
 /** A period start a person may name: a Monday whose week has ended. */
 export function validPeriod(value: unknown, now: number): value is string {
   return (

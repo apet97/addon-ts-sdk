@@ -428,6 +428,22 @@ test("an export that was sent gets its answer while Clockify does not give the t
   await exportedOnce(world);
 });
 
+test("the hourly check asks once for the time of a person in weeks that follow one another", async () => {
+  await using world = await lab();
+  await world.configure();
+  await world.throughConfirm(WEEK);
+  await world.throughConfirm(OTHER_WEEK);
+  await world.idle();
+  const before = world.clock.requests.length;
+  await world.hourly();
+  const reads = world.clock.requests
+    .slice(before)
+    .filter(({ path }) => path.endsWith("/time-entries"))
+    .map(({ path }) => path);
+  assert.ok(reads.some((path) => path.includes(WORKER)));
+  assert.deepEqual(reads, [...new Set(reads)]);
+});
+
 test("two weeks are independent, and removal leaves no data", async () => {
   await using world = await lab();
   await world.configure();

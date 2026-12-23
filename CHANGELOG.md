@@ -864,6 +864,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   timesheet with time for any other client could never be approved from links.
 - `approval-nudges` sends up to 60 reminders in a run. Before, it sent 20, which is 720 in the three hours of a morning. In a
   company with more people than that in one time zone, the others got no reminder at all.
+- `approval-payroll`: the hourly check asks once for the time of a person in weeks that follow one another. Before, it asked
+  for each of the last 26 weeks: 52,000 requests in a company of 2,000 people, which is 22 minutes of each hour at the
+  kit's 40 requests a second.
 - `client-approval`: its list request no longer asks for a sort order, which no recording of Clockify shows, so
   `--ready` no longer stops at it. When Clockify's event about a decision comes before the answer to it, or when the
   answer is lost, the audit trail says that the decision is applied.
