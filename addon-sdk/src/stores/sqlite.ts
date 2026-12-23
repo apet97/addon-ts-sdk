@@ -109,7 +109,11 @@ export function createSqliteDatabase(
 
   return {
     dialect: "sqlite",
-    run: (statement) => afterWriter(() => locked.run(statement)),
+    async run(statement) {
+      // When a writer ends, its caller can begin the next one first. This statement would run inside that transaction.
+      for (let writer; (writer = writers.get(key));) await writer;
+      return execute(statement);
+    },
     atomic: (statements) => transaction(() => locked.atomic(statements)),
     withMigrationLock: (_namespace, fn) => transaction(() => fn(locked)),
     close: () => db.close(),

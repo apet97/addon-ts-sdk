@@ -732,6 +732,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- SQLite: `db.run` no longer runs inside the transaction of another caller. When two loops of one handler wrote side by
+  side and a batch of one failed, a write of the other was rolled back too, although it had been answered. A second
+  connection of the process waits for its turn and does not fail with "database is locked".
 - A page that cannot show says why. Somebody whose token expired, who is no admin, or whose add-on is not active saw raw
   JSON or an empty frame. A page opened in Clockify now shows one sentence, with the same status. A request of the
   page's script still gets JSON.
