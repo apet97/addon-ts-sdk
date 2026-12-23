@@ -472,6 +472,7 @@ export type PageActions = Readonly<
 /**
  * The browser module for component, settings and link pages. Serve it as a module asset.
  * It sends forms with the page credential, shows field errors and results in live regions,
+ * saves the file of an action that answers with `content-disposition: attachment`,
  * empties secret fields after a save, pages tables and lists, copies read-only values,
  * loads link page content and adds the page actions. After an action succeeds, it asks the page
  * handler for the page again and shows the new content, so the handler alone draws the page.
@@ -565,10 +566,23 @@ async function refusal(reply) {
   const errors = reply.status === 400 ? answer?.errors : undefined;
   return { outcome: "failed", status: reply.status, errors, text: errors ? "Correct the marked fields and try again." : failure(reply.status, answer) };
 }
+/** Save the file that an action answers with. A plain link to it cannot send the page credential. */
+function save(file, disposition) {
+  const encoded = /filename\\*=UTF-8''([^;\\s]+)/i.exec(disposition)?.[1];
+  const name = encoded ? decodeURIComponent(encoded) : (/filename="?([^";]+)/i.exec(disposition)?.[1] ?? "download");
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(file);
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+  return { outcome: "done", file: true, text: "The download of " + name + " started." };
+}
 async function post(path, body) {
   try {
     const reply = await request(path, JSON.stringify(body));
     if (!reply.ok) return await refusal(reply);
+    const disposition = reply.headers.get("content-disposition") ?? "";
+    if (/^attachment/i.test(disposition)) return save(await reply.blob(), disposition);
     const [outcome, text] = result(await reply.text());
     return { outcome, text };
   } catch {
@@ -698,7 +712,8 @@ function close() {
 async function act(path, body, accept = () => {}) {
   const answer = await post(path, body);
   if (answer.outcome !== "done") return answer;
-  accept();
+  // A form that gives a file keeps its choices, for the next file.
+  if (!answer.file) accept();
   const problem = await draw(wanted);
   const ended = linked && (problem?.status === 401 || problem?.status === 410);
   if (ended) close();

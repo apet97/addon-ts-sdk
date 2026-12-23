@@ -4,6 +4,7 @@ import {
   action,
   checkbox,
   component,
+  csv,
   defineAddon,
   HttpError,
   httpResponse,
@@ -36,6 +37,7 @@ const upload = [
   text({ id: "title", name: "Title", value: "" }),
   file({ id: "csv", name: "File", accept: ".csv", required: true }),
 ];
+const month = [text({ id: "month", name: "Month", value: "2026-11" })];
 const flag = [checkbox({ id: "on", name: "On", value: true })];
 
 /** A call that waits until the test opens its door, so the test decides which answer comes first. */
@@ -112,6 +114,13 @@ function build(door: ReturnType<typeof doors>, calls: unknown[]) {
                 values: {},
               }),
               form({
+                id: "export",
+                action: "/actions/export",
+                fields: month,
+                submit: "Export",
+                values: {},
+              }),
+              form({
                 id: "flag",
                 action: "/actions/flag",
                 fields: flag,
@@ -156,6 +165,12 @@ function build(door: ReturnType<typeof doors>, calls: unknown[]) {
           const { title, csv } = parseForm(upload, ctx.body);
           calls.push(csv.length > 100 ? csv.length : csv);
           return { message: `Read ${title}.` };
+        },
+      }),
+      export: action({
+        handler(ctx) {
+          calls.push(parseForm(month, ctx.body).month);
+          return csv(["Name"], [["Šime"]], { filename: "Plaća 1.csv" });
         },
       }),
       flag: action({
@@ -310,6 +325,31 @@ it("ends a link page whose link worked once", { timeout }, (test) =>
     expect(await page.text()).toContain("The week of Ann.");
     expect(await page.evaluate("document.forms.length")).toBe(0);
   }),
+);
+
+it(
+  "saves the file that an action answers with, and keeps the choices of its form",
+  { timeout },
+  (test) =>
+    visit(test.skip, "/components/page", async (page, { calls }) => {
+      // Take the file from the page, so that the test writes nothing to the downloads folder.
+      await page.evaluate(`(() => {
+      window.saved = [];
+      const files = new Map();
+      URL.createObjectURL = (file) => (files.set("blob:test", file), "blob:test");
+      HTMLAnchorElement.prototype.click = async function () {
+        window.saved.push([this.download, await files.get(this.href).text()]);
+      };
+    })()`);
+      await page.fill("#export-month", "2026-10");
+      await press(page, "export");
+      await page.waitFor(`${notice} === 'The download of Plaća 1.csv started.'`);
+      expect(await page.evaluate("JSON.stringify(window.saved)")).toBe(
+        JSON.stringify([["Plaća 1.csv", "Name\nŠime\n"]]),
+      );
+      expect(calls).toEqual(["2026-10"]);
+      expect(await page.evaluate("document.querySelector('#export-month').value")).toBe("2026-10");
+    }),
 );
 
 it("sends the text of a file, and false for an empty box", { timeout }, (test) =>

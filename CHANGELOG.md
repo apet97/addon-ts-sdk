@@ -712,6 +712,11 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- A page gives a file. When an action of a form or a submit of a link page answers with `csv(…, { filename })`, or with
+  bytes and `content-disposition: attachment`, the page script saves the file and keeps the choices of the form. Before, the
+  page showed the whole file as the message of the action, and no link could fetch it, because a link cannot send the page
+  credential.
+- `csv` takes a `filename` with letters such as `ć` or `ü`. Before, the answer failed, because a header holds only ASCII.
 - `jobs.people` of `--ready` starts the jobs at 09:00 UTC of each day first, and goes on with the next hour when a run sends
   more queries than ever before. Before, the 30 seconds could end before the busiest hour. The check warns when they end
   before the seventh day. That stood in a line with `pass`.
