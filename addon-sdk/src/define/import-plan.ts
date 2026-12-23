@@ -165,12 +165,13 @@ function movesOf<T>(
 /**
  * What to write so that Clockify follows a source outside it, such as a calendar. It only decides; the add-on writes.
  *
- * It matches by `occurrence` and `day`, so a piece that becomes longer or shorter is an update, a day that an event lost
- * is a removal and a day that it gained is a create. An event that lost one day and gained another has moved, and its
- * entry moves with it. So has an event of a series that the source no longer has, when a new one of the same series is
- * less than one step of the series away. With one event on each side the step is unknown: see `held`. An entry that a person changed or deleted in Clockify is left alone, also when
- * the source changes, moves or loses the piece. Keep the stored row of such a piece: without it, the next run creates
- * the entry again. Entries outside `window` are not touched.
+ * It matches by `occurrence` and `day`, so a piece that becomes longer or shorter is an update, a day that an event
+ * lost is a removal and a day that it gained is a create. An event that lost one day and gained another has moved, and
+ * its entry moves with it. So has an event of a series that the source no longer has, when a new one of the same series
+ * is less than one step of the series away. With one event on each side the step is unknown: see `held`. An entry that
+ * a person changed or deleted in Clockify is left alone, also when the source changes, moves or loses the piece. Keep
+ * the stored row of such a piece: without it, the next run creates the entry again. Entries outside `window` are not
+ * touched.
  */
 export function planImport<T>(input: ImportPlanInput<T>): ImportPlan<T> {
   const { window, source, stored, current, fingerprint } = input;

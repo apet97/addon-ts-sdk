@@ -192,8 +192,7 @@ describe("an add-on in many workspaces", { timeout: 120_000 }, () => {
         async (ctx) => {
           if (ctx.workspaceId !== workspaces[0]) return;
           // One failed row must not stop the others, so the job goes on after an error, until it has no row left.
-          for (let row = 0; row < 2 * D1_QUERIES; row++)
-            await ask(ctx, row)?.catch(() => undefined);
+          for (let row = 0; row < 2 * D1_QUERIES; row++) await ask(ctx, row).catch(() => undefined);
           await ctx.storage
             .put("rows", "last", 1)
             .catch((error: Error) => last.push(error.message));

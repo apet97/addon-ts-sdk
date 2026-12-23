@@ -10941,6 +10941,8 @@ export declare const DEFAULT_MAX_QUEUED_ROWS: 1024;
 export declare const INTERRUPTED_JOB_MESSAGE = "The process running this job stopped.";
 /** Cloudflare ends an invocation of a Worker after so many D1 queries, on a paid plan. */
 export declare const D1_QUERY_LIMIT = 1000;
+/** So many queries of its own can a run still send after the limit stopped it, to store how far it came. */
+export declare const LAST_QUERIES = 20;
 export declare const QUERY_LIMIT_MESSAGE: string;
 export declare const MAX_TIMER_MS: 2147483647;
 export declare function bounded(value: number, name: string, min?: number, max?: number): number;
@@ -11065,6 +11067,7 @@ export interface JobRunnerOptions<T extends JobStateTableSpec = typeof STANDARD_
     readonly maxQueuedRows?: number;
     /** Renew the lease every `renewIntervalMs` while the run goes on, so that a run can last longer than its lease. Defaults to true. */
     readonly autoRenew?: boolean;
+    /** Defaults to a quarter of `leaseMs`, and to 30 seconds at most. With `autoRenew` it must be shorter than `leaseMs`. */
     readonly renewIntervalMs?: number;
     readonly shutdownWaitMs?: number;
 }
@@ -11207,6 +11210,22 @@ export declare const markAdvanced: (atomic: FencedAtomic) => undefined;
 export declare const hasAdvanced: (atomic: FencedAtomic) => boolean;
 /** The `JobFenceError` in the cause chain of `error`, or `undefined`. A client can wrap the error of a fence that its transport calls. */
 export declare function jobFenceErrorOf(error: unknown): JobFenceError | undefined;
+/** What stops a run, behind its fence. */
+interface Gate {
+    /** Throws when this process stops the run, whoever owns the job. */
+    proceed(): void;
+    /**
+     * Ask before a query of the handler's own, such as one of `ctx.storage`. It throws when the invocation has no room for
+     * more. A run that was stopped can still send a few, to store how far it came.
+     */
+    spend(): void;
+    /** End the run for this reason. A handler can catch the error, and the run still ends as interrupted. */
+    stop(reason: JobFenceReason): never;
+    /** What ended the run first. */
+    stopped(): JobFenceError | undefined;
+    question(): SqlStatement;
+}
+export declare const gateOf: (fence: JobFence) => Gate;
 /**
  * What a job's fence asks, as a query that gives a row while the run owns its job. In `WHERE EXISTS (…)` it lets one
  * statement ask and act: D1 counts the queries of a run. When it gives no row, the fence throws the reason. It throws at
@@ -11218,9 +11237,10 @@ export declare const fenceQuery: (fence: JobFence) => SqlStatement;
  * missing required values, which fails the transaction in every dialect, so no later statement commits. PostgreSQL
  * locks the rows it checked until commit.
  */
-export declare function fencedAtomic<T extends JobStateTableSpec>({ db, now }: Storage<T>, run: JobRun<T>, fence: JobFence, proceed: () => void): FencedAtomic;
-/** `proceed` throws when this process stops the run, whoever owns the job. */
-export declare function jobFence<T extends JobStateTableSpec>({ db, now }: Storage<T>, run: JobRun<T>, proceed: () => void): JobFence;
+export declare function fencedAtomic<T extends JobStateTableSpec>({ db, now }: Storage<T>, run: JobRun<T>, fence: JobFence): FencedAtomic;
+/** `halted` tells why this process stops the run, whoever owns the job. */
+export declare function jobFence<T extends JobStateTableSpec>({ db, now }: Storage<T>, run: JobRun<T>, halted: () => JobFenceReason | undefined): JobFence;
+export {};
 ```
 
 ### jobs/ledger.d.ts
@@ -11633,7 +11653,9 @@ export { isDay } from "../shared/day.js";
 /**
  * The type of one declared query parameter or body field. `date` is a real calendar day written
  * `YYYY-MM-DD`; `string[]` takes repeated parameters or one comma-separated value. Add `?` to make a
- * field optional, such as `"date?"`.
+ * field optional, such as `"date?"`. A body keeps the items of a list with several items whole. It cuts
+ * a single one at its commas, because a text box for several values sends one. So a multiple choice
+ * needs values without a comma, such as IDs, or `parseForm`.
  */
 export type InputType = "string" | "date" | "number" | "integer" | "boolean" | "string[]";
 /** Declared query parameters or body fields, keyed by name. A request that breaks one gets HTTP 400. */
@@ -11831,6 +11853,8 @@ export {};
 ```ts
 /** Formats an instant as the date and time that a clock in the zone shows. Throws for an unknown zone. */
 export declare function wallClockFormatter(timeZone: string): Intl.DateTimeFormat;
+/** The local date and time at an instant, in milliseconds as if it were UTC. */
+export declare function localWallClock(format: Intl.DateTimeFormat, instant: number): number;
 /** The first instant of a YYYY-MM-DD day in a time zone, as an ISO string. Throws for an unknown zone. */
 export declare function startOfDayIn(day: string, timeZone: string): string;
 /** The local calendar day (YYYY-MM-DD) of an instant in milliseconds. Throws for an unknown zone. */
@@ -12094,8 +12118,8 @@ export declare const isWorkspaceAdmin: (user: {
  * active people whose role "project manager" names the project. For a project without one, and for a project ID that
  * nobody manages, the owner and the admins stand in and `standIn` is true, so a message always has a receiver.
  *
- * No recording shows the projects of the role: the official API text says that the list has them, and the emulator gives
- * them as `entities: [{ id, name }]`. A role in another form throws, because "nobody manages it" would be a guess.
+ * The list names the projects of each project manager in `entities` (measured). A role in another form throws, because
+ * "nobody manages it" would be a guess.
  */
 export declare function projectManagers(clockify: UserLister): Promise<(projectId: string) => Managers>;
 /**
@@ -12374,7 +12398,8 @@ export interface ImportPlanInput<T> {
     };
     /**
      * Every piece of each event that has a day in the window. Pass its days outside the window too: they show that the
-     * event still covers them and did not move. An incomplete read removes entries, so throw instead of passing one.
+     * event still covers them and did not move. Pass the neighbours of an event of a series too: they show how far apart
+     * its events are. An incomplete read removes entries, so throw instead of passing one.
      */
     readonly source: readonly ImportPiece<T>[];
     /** Every piece that the add-on stored, of all days. */
@@ -12414,20 +12439,23 @@ export interface ImportPlan<T> {
         readonly moved?: ImportPiece<T>;
     })[];
     /**
-     * The event moved here from a day outside the window, where its entry stays. To create this piece would book the event
-     * twice, so write nothing, and say so on the page.
+     * To create this piece could book an event twice, so write nothing, and say so on the page. The event moved here from a
+     * day outside the window, where its entry stays. Or a series has one stored event, which the source lost and whose entry
+     * a person changed or deleted, and this one new event: it moved here, or this is the next one of the series. A later
+     * run creates the piece when the source shows a third event, or when the lost one has left the window.
      */
     readonly held: readonly ImportPiece<T>[];
 }
 /**
  * What to write so that Clockify follows a source outside it, such as a calendar. It only decides; the add-on writes.
  *
- * It matches by `occurrence` and `day`, so a piece that becomes longer or shorter is an update, a day that an event lost
- * is a removal and a day that it gained is a create. An event that lost one day and gained another has moved, and its
- * entry moves with it. So has an event of a series that the source no longer has, when a new one of the same series is
- * less than one step of the series away. An entry that a person changed or deleted in Clockify is left alone, also when
- * the source changes, moves or loses the piece. Keep the stored row of such a piece: without it, the next run creates
- * the entry again. Entries outside `window` are not touched.
+ * It matches by `occurrence` and `day`, so a piece that becomes longer or shorter is an update, a day that an event
+ * lost is a removal and a day that it gained is a create. An event that lost one day and gained another has moved, and
+ * its entry moves with it. So has an event of a series that the source no longer has, when a new one of the same series
+ * is less than one step of the series away. With one event on each side the step is unknown: see `held`. An entry that
+ * a person changed or deleted in Clockify is left alone, also when the source changes, moves or loses the piece. Keep
+ * the stored row of such a piece: without it, the next run creates the entry again. Entries outside `window` are not
+ * touched.
  */
 export declare function planImport<T>(input: ImportPlanInput<T>): ImportPlan<T>;
 export {};
@@ -12862,6 +12890,8 @@ export interface RuntimeEnv extends StorageOptions, CompileOptions, BodyLimitOpt
 }
 export declare class InstallationRemoved extends Error {
 }
+/** The status that answers a request whose handler threw this error. */
+export declare const statusOf: (error: unknown) => 500 | 401;
 export type WaitUntil = (task: Promise<unknown>) => void;
 /**
  * A request's client checks the fence before each write. A job's client checks that its run owns the job before every
@@ -13413,7 +13443,7 @@ export declare class AddonInstance extends ClockifyAddon<AddonPlan["manifest"]> 
     residualData(identity: Identity): Promise<Record<string, number>>;
     /** Webhook deliveries of one installation whose handler threw or answered 5xx, each until an attempt succeeds. */
     failedWebhooks(identity: Identity): Promise<WebhookFailure[]>;
-    /** Run each kept failed delivery again through the same deduplication. A success removes it. */
+    /** Run each kept failed delivery again through the same deduplication. An answer of 2xx removes it. */
     replayWebhooks(identity: Identity): Promise<ReplayOutcome[]>;
     /** Run pending install migrations for every stored installation. Startup does this once. Returns the failures, which are also reported. */
     migrateInstallations(): Promise<{
@@ -14187,7 +14217,7 @@ export declare function startRunners(db: SqlDatabase | undefined, machines: read
 /** The job that each installation starts. */
 setup?: string): Promise<{
     setup: string | undefined;
-    roomOf: (waitUntil: WaitUntil) => (() => boolean) | undefined;
+    roomOf: (waitUntil: WaitUntil, spent?: number) => (() => boolean) | undefined;
     forInstallation: ({ workspaceId, addonId }: Identity, bind: Bind, waitUntil?: WaitUntil, owner?: string, writes?: SentWrites) => ScheduledJobs;
     startSetup: (identity: Identity, bind: Bind, waitUntil?: WaitUntil) => Promise<void>;
     resumeSetup: (identity: Identity, bind: Bind, waitUntil?: WaitUntil, shared?: boolean) => Promise<(JobStart<unknown> & {
@@ -14615,7 +14645,10 @@ export interface InstallMigrationContext {
     /** The data version of this installation before this migration. */
     readonly fromVersion: number;
 }
-/** A per-installation data migration. Each installation runs each version once, in order, at install and at startup. */
+/**
+ * A per-installation data migration. Each installation runs each version once, in order, at install and at startup. When
+ * several processes start together, one runs it and the others wait. A version whose process ends midway runs again.
+ */
 export interface InstallMigration {
     readonly version: number;
     readonly description?: string;
@@ -14693,7 +14726,7 @@ hold?: () => Promise<boolean>): Promise<AddonResponse>;
 export interface ReplayOutcome {
     readonly id: string;
     readonly event: string;
-    /** `done` removed the failure. `failed` kept it for a later replay. `skipped` kept it because the installation is not active or the route is gone. */
+    /** `done` removed the failure. `failed` kept it for a later replay: the handler threw or did not answer 2xx. `skipped` kept it because the installation is not active or the route is gone. */
     readonly outcome: "done" | "failed" | "skipped";
     readonly status?: number;
 }

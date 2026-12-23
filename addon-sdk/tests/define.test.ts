@@ -36,6 +36,7 @@ import {
   userDropdownMultiple,
   view,
   webhook,
+  type AddonJobContext,
   type AddonJobs,
   type CompiledAddon,
   type RuntimeEnv,
@@ -3389,7 +3390,6 @@ describe("durable jobs", () => {
       let jobs!: AddonJobs;
       const db = sqlite();
       const rows: string[] = [];
-      let stop!: () => Promise<unknown>;
       const { emulator, app } = await emulate(
         defineAddon({
           ...base,
@@ -3416,7 +3416,7 @@ describe("durable jobs", () => {
         }),
         { db, onError: vi.fn() },
       );
-      stop = async () => {
+      const stop = async () => {
         if (reason === "shutting-down") void app.shutdown();
         else await db.run(sql("UPDATE clockify_installations SET status = 'INACTIVE'"));
       };
