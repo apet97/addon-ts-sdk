@@ -902,7 +902,7 @@ export function createExercise(options) {
       verdict("requests.limited", {
         none: writes
           ? undefined
-          : "No settings event, webhook or action writes to Clockify itself.",
+          : "No settings event, webhook or action wrote to Clockify in this run.",
         failures: [...failures.values()],
         failed:
           "These requests wait and send a write again and again while Clockify refuses it for its rate limit (HTTP 429), so their answer comes when nobody waits for it any more. Clockify then sends a webhook again, and the change of a settings event can be lost. Start a job with ctx.jobs.start, and send each write there with writeOnce, which waits as long as Clockify asks. In a request, writeOnce stops in time. The requests:",
