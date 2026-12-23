@@ -1,0 +1,359 @@
+{
+  "approvedBy": "repository owner, in chat on 2026-12-23, recorded by agent",
+  "approvedAt": "2026-12-23T01:40:30.249Z",
+  "mode": "unattended",
+  "digest": "b7fca03d39d512870352c48689a1ff4546ec529941137aa54de55c7a425877a7",
+  "files": {
+    "workflow/request.md": "d149d5e6a1f3a85a23047bffe5d47510e0e59ec951921715bc3aef6b78c47bfb",
+    "addon.spec.json": "456c2a979df963a1a89d1c599df3eb2a2808c31e0ac6341a9c0331ce5c70516b",
+    "workflow/invariants.ts": "92ee05e7725a2aa018548d791918941b6ee11dcbceff5d0c1e80b3763afe4249",
+    "workflow/PROPOSAL.md": "b1b6b795dd0374cd4242e0f79558ae251c84065dbb860695d0f069ee1fac8cb0"
+  },
+  "approved": {
+    "spec": {
+      "specVersion": 2,
+      "key": "client-rates",
+      "name": "Client rates",
+      "description": "Keeps the hourly rates of a client on all of its projects, and asks an admin before it replaces a rate that a person set.",
+      "icon": "icon.svg",
+      "minimalSubscriptionPlan": "BASIC",
+      "runtime": "node",
+      "store": "sqlite",
+      "components": {
+        "rates": {
+          "type": "sidebar",
+          "label": "Client rates",
+          "accessLevel": "ADMINS",
+          "uses": [
+            "clients.list",
+            "users.list",
+            "users.getCurrentUser",
+            "workspaces.get"
+          ],
+          "actions": {
+            "save": {
+              "body": {
+                "client": "string",
+                "person": "string",
+                "rate": "number",
+                "since": "date"
+              },
+              "uses": ["clients.list", "users.list", "users.getCurrentUser"]
+            },
+            "remove": { "body": { "client": "string", "person": "string" } },
+            "use": { "body": { "choice": "string" } }
+          }
+        }
+      },
+      "webhooks": {
+        "changes": {
+          "events": [
+            "NEW_PROJECT",
+            "PROJECT_UPDATED",
+            "PROJECT_DELETED",
+            "BILLABLE_RATE_UPDATED",
+            "CLIENT_UPDATED",
+            "CLIENT_DELETED"
+          ],
+          "without": {
+            "NEW_CLIENT": "A new client has no rate and no project. An admin chooses it on the page, which reads the clients again."
+          }
+        }
+      },
+      "jobs": {
+        "sync": {
+          "every": "hour",
+          "concurrency": "one-per-workspace",
+          "uses": [
+            "clients.list",
+            "clients.get",
+            "projects.list",
+            "projects.get",
+            "projects.update",
+            "projects.setMembers",
+            "projects.updateUserHourlyRate",
+            "userGroups.list",
+            "users.list",
+            "workspaces.get"
+          ]
+        }
+      },
+      "migrations": [
+        {
+          "version": 1,
+          "description": "The rates of each client, whose rate stands in each field, and what the add-on wrote.",
+          "statements": [
+            "CREATE TABLE client_rates (workspace_id TEXT NOT NULL, client_id TEXT NOT NULL, user_id TEXT NOT NULL, amount BIGINT NOT NULL CHECK (amount > 0), since_at BIGINT NOT NULL, PRIMARY KEY (workspace_id, client_id, user_id))",
+            "CREATE TABLE known_projects (workspace_id TEXT NOT NULL, project_id TEXT NOT NULL, name TEXT NOT NULL, client_id TEXT NOT NULL, archived INTEGER NOT NULL, moved_at BIGINT NOT NULL, PRIMARY KEY (workspace_id, project_id))",
+            "CREATE TABLE fields (workspace_id TEXT NOT NULL, project_id TEXT NOT NULL, user_id TEXT NOT NULL, owner TEXT NOT NULL CHECK (owner IN ('addon', 'person', 'found')), amount BIGINT NOT NULL, currency TEXT NOT NULL, since_at BIGINT, allowed TEXT, PRIMARY KEY (workspace_id, project_id, user_id))",
+            "CREATE TABLE changes (workspace_id TEXT NOT NULL, change_id TEXT NOT NULL, sent_at BIGINT NOT NULL, project_id TEXT NOT NULL, project_name TEXT NOT NULL, user_id TEXT NOT NULL, old_amount BIGINT NOT NULL, old_currency TEXT NOT NULL, new_amount BIGINT NOT NULL, new_currency TEXT NOT NULL, since_at BIGINT NOT NULL, joined INTEGER NOT NULL, done INTEGER NOT NULL, PRIMARY KEY (workspace_id, change_id))",
+            "CREATE TABLE gaps (workspace_id TEXT NOT NULL, project_id TEXT NOT NULL, user_id TEXT NOT NULL, project_name TEXT NOT NULL, reason TEXT NOT NULL, PRIMARY KEY (workspace_id, project_id, user_id))",
+            "CREATE TABLE runs (workspace_id TEXT NOT NULL PRIMARY KEY, asked BIGINT NOT NULL, ended_at BIGINT, complete INTEGER NOT NULL, compared INTEGER NOT NULL DEFAULT 0)"
+          ]
+        }
+      ],
+      "decisions": {
+        "period.timeZone": {
+          "choice": "viewer",
+          "by": "defaulted",
+          "reason": "The day from which a rate counts starts at midnight of the admin who types it. The page shows each day in the time zone of the person who looks."
+        },
+        "people.viewers": {
+          "choice": "admins",
+          "by": "defaulted",
+          "reason": "Rates are confidential, and Clockify lets only the owner and the admins change them."
+        },
+        "people.inactiveUsers": {
+          "choice": "active-only",
+          "by": "defaulted",
+          "reason": "A person who left logs no time, so the add-on makes them a member of no project. A saved rate stays, and counts again when the person is back."
+        },
+        "money.amount": {
+          "choice": "billable",
+          "by": "answered",
+          "reason": "\"Our prices depend on the client\": the hourly rate that the client pays. The add-on does not change a cost rate."
+        },
+        "money.currency": {
+          "choice": "per-record",
+          "by": "defaulted",
+          "reason": "Each rate has the currency of its client, and without one that of the workspace. The add-on adds no amounts up."
+        },
+        "records.archivedProjects": {
+          "choice": "active-only",
+          "by": "defaulted",
+          "reason": "The add-on does not touch an archived project and asks nothing about it. When the project is active again, it gets the rates of its client."
+        },
+        "settings.change": {
+          "choice": "custom",
+          "by": "defaulted",
+          "reason": "A new rate counts from the day that the admin types. Clockify then changes the time from that day on, also time that is logged, invoiced or waiting for approval. Time that has a person's own rate keeps it when the rate for everybody changes. A removed rate stops counting at the moment when the add-on takes it off. Rates that a person set stay."
+        },
+        "records.handEdits": {
+          "choice": "ask",
+          "by": "answered",
+          "reason": "\"It must not overwrite a rate that somebody set by hand without telling us\": the rate stays, the page shows it beside the client's rate, and an admin decides."
+        },
+        "money.rateSince": {
+          "choice": "from-date",
+          "by": "defaulted",
+          "reason": "The admin types the day, which can be in the past. The form offers today, so only time from today on changes unless the admin wants more, and it says what a day in the past does. On a project that moved, the rate counts from the move."
+        }
+      },
+      "questions": {
+        "leave": {
+          "question": "A project leaves the client, or the client's rate is removed. What happens to the rate that the add-on put there?",
+          "options": {
+            "take-off": "The add-on takes its own rate off. The rates of the new client count, or else those of the workspace.",
+            "stay": "The rate stays until a person changes it."
+          },
+          "choice": "take-off",
+          "by": "defaulted",
+          "reason": "The price of one client is wrong for another one. A rate that a person set stays."
+        },
+        "zero": {
+          "question": "Is 0 a rate?",
+          "options": {
+            "no": "No. A field with 0 is empty, and the add-on fills it.",
+            "yes": "Yes. A person who sets 0 wants free work."
+          },
+          "choice": "no",
+          "by": "defaulted",
+          "reason": "Clockify itself reads a rate of 0 as unset and takes the next one. The page refuses 0 and says how to log free work."
+        },
+        "found": {
+          "question": "The add-on finds a rate that stood on a project when it compared the projects for the first time. Whose is it?",
+          "options": {
+            "equal": "The client's when it equals the client's rate, now or later. Otherwise the page lists it apart from the rates set by hand, and an admin decides.",
+            "person": "A person's, always."
+          },
+          "choice": "equal",
+          "by": "defaulted",
+          "reason": "After a new installation the add-on's own rates stand there, and it has no record of them. It cannot tell such a rate from one that a person typed. A rate that appears later is a person's, also on a project that somebody made from a template or as a copy: no recording shows whether Clockify takes the rates over."
+        },
+        "members": {
+          "question": "A single person has a rate, but is not a member of a public project. Clockify keeps a person's rate only in the membership. What happens?",
+          "options": {
+            "join": "The add-on makes the person a member and says so on the page.",
+            "tell": "The page says that the rate is missing there."
+          },
+          "choice": "join",
+          "by": "defaulted",
+          "reason": "Everybody can log time on a public project, so the person gets no new access, only the right price."
+        },
+        "groups": {
+          "question": "A person reaches a private project only through a user group. What happens to the person's own rate?",
+          "options": {
+            "tell": "The page says that it is missing there. An admin can add the person to the project.",
+            "join": "The add-on makes the person a member of the project."
+          },
+          "choice": "tell",
+          "by": "defaulted",
+          "reason": "A membership would stay when the person leaves the group. Access to a private project is the decision of a person."
+        }
+      }
+    },
+    "invariants": "import {\n  defineInvariants,\n  type InvariantWorld,\n} from \"@apet97/clockify-addon-sdk/testing\";\n\nconst DAY = 86_400_000;\nconst EVERYBODY = \"everybody\";\nconst HAND = \"Rates set by hand\";\nconst LOG = \"What the add-on changed in Clockify\";\n\ninterface Rate {\n  readonly amount: number;\n}\ninterface Member {\n  readonly userId: string;\n  readonly hourlyRate?: Rate | null;\n  readonly costRate?: Rate | null;\n}\ninterface Project {\n  readonly id: string;\n  readonly name: string;\n  readonly clientId?: string;\n  readonly public: boolean;\n  readonly billable: boolean;\n  readonly archived: boolean;\n  readonly hourlyRate?: Rate | null;\n  readonly costRate?: Rate | null;\n  readonly memberships?: readonly Member[];\n}\ninterface Named {\n  readonly id: string;\n  readonly name: string;\n}\n\nconst id = (kind: string, index: number) =>\n  `7${kind}`.padEnd(22, \"0\") + String(index).padStart(2, \"0\");\nconst CLIENTS = [id(\"a\", 1), id(\"a\", 2)];\nconst PEOPLE = [id(\"b\", 1), id(\"b\", 2), id(\"b\", 3)];\n/** This person reaches the private project only through the group. */\nconst IN_GROUP = PEOPLE[2]!;\nconst GROUP = id(\"c\", 1);\nconst PRIVATE = id(\"d\", 1);\nconst PUBLIC = id(\"d\", 2);\nconst LOOSE = id(\"d\", 3);\nconst COST = 3_100;\n\n/**\n * What people did in one run: the rates that an admin saved for each client, the rates that somebody set by hand in\n * Clockify, and each project as the last person left it.\n */\ninterface Run {\n  readonly rates: Map<string, number>;\n  readonly byHand: Map<string, number>;\n  readonly left: Map<string, Project>;\n  readonly projects: string[];\n  made: number;\n}\nconst runs = new WeakMap<object, Run>();\nfunction run(world: InvariantWorld): Run {\n  let state = runs.get(world.clock);\n  if (!state)\n    runs.set(\n      world.clock,\n      (state = {\n        rates: new Map(),\n        byHand: new Map(),\n        left: new Map(),\n        projects: [PRIVATE, PUBLIC, LOOSE],\n        made: 0,\n      }),\n    );\n  return state;\n}\n\nconst projects = (world: InvariantWorld) =>\n  (world.clock.state.projects as Project[]).filter((project) =>\n    run(world).projects.includes(project.id),\n  );\nconst project = (world: InvariantWorld, projectId: string) =>\n  projects(world).find((row) => row.id === projectId)!;\nconst memberOf = ({ memberships = [] }: Project, person: string) =>\n  memberships.find(({ userId }) => userId === person);\nconst amountOf = (row: Project, person: string) =>\n  (person === EVERYBODY ? row : memberOf(row, person))?.hourlyRate?.amount ?? 0;\nconst key = (...parts: string[]) => parts.join(\" \");\nconst saved = (world: InvariantWorld, client: string, person: string) =>\n  run(world).rates.get(key(client, person)) ?? 0;\n\n/** Remember the project as a person has just left it. */\nconst leave = (world: InvariantWorld, row: Project) =>\n  run(world).left.set(row.id, structuredClone(row));\n\nasync function asUser(\n  world: InvariantWorld,\n  method: string,\n  path: string,\n  body: unknown,\n) {\n  const response = await world.userFetch()(\n    new Request(`${world.clock.url}/workspaces/${world.workspaceId}${path}`, {\n      method,\n      headers: { \"x-api-key\": \"local\", \"content-type\": \"application/json\" },\n      body: JSON.stringify(body),\n    }),\n  );\n  if (!response.ok)\n    throw new Error(\n      `${method} ${path} returned ${response.status}: ${await response.text()}`,\n    );\n  return (await response.json()) as Project;\n}\n\n/** A person changes the project in Clockify and keeps the rest of it. */\nasync function edit(\n  world: InvariantWorld,\n  projectId: string,\n  changes: Record<string, unknown>,\n) {\n  const { name, public: isPublic, billable } = project(world, projectId);\n  const after = await asUser(world, \"PUT\", `/projects/${projectId}`, {\n    name,\n    isPublic,\n    billable,\n    ...changes,\n  });\n  leave(world, after);\n}\n\n/** A press on a button of the page. A page that a fault broke, or an old page, refuses the press. */\nasync function press(\n  world: InvariantWorld,\n  path: string,\n  body: Record<string, unknown>,\n) {\n  const response = await world.action(path, body);\n  await world.finished(\"sync\");\n  return response;\n}\n\nasync function save(\n  world: InvariantWorld,\n  client: string,\n  person: string,\n  amount: number,\n) {\n  const response = await press(world, \"/actions/save\", {\n    client,\n    person,\n    rate: amount / 100,\n    since: new Date(world.now() - 2 * DAY).toISOString().slice(0, 10),\n  });\n  if (response.ok) run(world).rates.set(key(client, person), amount);\n  world.note(`${client} ${person} ${amount}: ${response.status}`);\n}\n\nconst pageOf = async (world: InvariantWorld, query = \"\") => {\n  const response = await world.clock.sendComponent(`/components/rates${query}`);\n  return { status: response.status, html: await response.text() };\n};\n\n/** The rows of one table of the page, cell by cell. */\nconst rowsOf = (html: string, caption: string) => {\n  const table = html\n    .split(\"<table\")\n    .find((part) => part.includes(`<caption>${caption}</caption>`));\n  return [...(table ?? \"\").matchAll(/<tr>(.*?)<\\/tr>/gs)]\n    .slice(1)\n    .map(([, row]) =>\n      [...row!.matchAll(/<t[dh][^>]*>(.*?)<\\/t[dh]>/gs)].map(([, cell]) =>\n        cell!.replace(/<[^>]+>/g, \"\").trim(),\n      ),\n    );\n};\n\n/** A person of the suite, by the name on the page. */\nconst nameOf = (world: InvariantWorld, person: string) =>\n  person === EVERYBODY\n    ? \"Everybody\"\n    : (world.clock.state.users as Named[]).find((user) => user.id === person)!\n        .name;\nconst money = (world: InvariantWorld, amount: number) =>\n  `${(amount / 100).toFixed(2)} ${world.setting.currency}`;\n\n/** The rates that somebody set by hand and that differ from the client's, as the page must list them. */\nfunction toDecide(world: InvariantWorld) {\n  return [...run(world).byHand].flatMap(([place, amount]) => {\n    const [projectId, person] = place.split(\" \") as [string, string];\n    const row = project(world, projectId);\n    const client = row.clientId ?? \"\";\n    const own = saved(world, client, person);\n    const rate = own || saved(world, client, EVERYBODY);\n    if (row.archived || !rate || rate === amount) return [];\n    const shared = person !== EVERYBODY && !own ? \" (for everybody)\" : \"\";\n    return [\n      [\n        row.name,\n        nameOf(world, person),\n        money(world, amount),\n        money(world, rate) + shared,\n      ].join(\" | \"),\n    ];\n  });\n}\n\n/** The client's rate that belongs in a place, or 0. A person who is no member can get none on a private project. */\nfunction belongs(world: InvariantWorld, row: Project, person: string) {\n  if (person !== EVERYBODY && !row.public && !memberOf(row, person)) return 0;\n  return saved(world, row.clientId ?? \"\", person);\n}\n\nconst PLACES = [EVERYBODY, ...PEOPLE];\nconst pickProject = (world: InvariantWorld) =>\n  world.random.pick(projects(world).filter(({ archived }) => !archived))!;\n/** An amount that nobody used in this run. */\nconst amount = (world: InvariantWorld) => 5_000 + 25 * ++run(world).made;\n\nexport const invariants = defineInvariants({\n  emulator: (_seed, { plan, currency }) => {\n    const paid = [\"PRO\", \"ENTERPRISE\"].includes(plan);\n    const costRate = paid ? { amount: COST, currency } : null;\n    const member = (userId: string): Member => ({\n      userId,\n      hourlyRate: null,\n      costRate,\n    });\n    // In every recording, a user group is a member without rates.\n    const group: Member = { userId: GROUP, hourlyRate: null, costRate: null };\n    const row = (projectId: string, more: object) => ({\n      id: projectId,\n      name: `Suite project ${projectId.at(-1)}`,\n      clientId: \"\",\n      billable: true,\n      public: false,\n      archived: false,\n      template: false,\n      color: \"#03A9F4\",\n      hourlyRate: { amount: 0, currency },\n      costRate,\n      memberships: [],\n      ...more,\n    });\n    return {\n      seed: {\n        clients: CLIENTS.map((clientId, index) => ({\n          id: clientId,\n          name: `Suite client ${index + 1}`,\n          archived: false,\n        })),\n        users: PEOPLE.map((userId, index) => ({\n          id: userId,\n          name: `Suite person ${index + 1}`,\n          email: `suite${index + 1}@example.com`,\n          status: \"ACTIVE\",\n          roles: [],\n          settings: { weekStart: \"MONDAY\", timeZone: \"UTC\" },\n          memberships: [\n            {\n              userId,\n              targetId: \"000000000000000000000001\",\n              membershipType: \"WORKSPACE\",\n              membershipStatus: \"ACTIVE\",\n            },\n          ],\n        })),\n        groups: [{ id: GROUP, name: \"Suite group\", userIds: [IN_GROUP] }],\n        projects: [\n          row(PRIVATE, {\n            clientId: CLIENTS[0],\n            memberships: [member(PEOPLE[0]!), group],\n          }),\n          row(PUBLIC, {\n            clientId: CLIENTS[0],\n            public: true,\n            memberships: [member(PEOPLE[1]!), group],\n          }),\n          row(LOOSE, { memberships: [member(PEOPLE[0]!)] }),\n        ],\n      },\n    };\n  },\n  async setup(world) {\n    for (const row of projects(world)) leave(world, row);\n    await save(world, CLIENTS[0]!, EVERYBODY, amount(world));\n  },\n  invariants: [\n    {\n      name: \"a rate that somebody set by hand stays until an admin decides\",\n      description:\n        \"Each rate that a person set in Clockify still stands there, unless an admin pressed the button for it.\",\n      immediate: true,\n      check(world) {\n        const { byHand } = run(world);\n        world.compared(byHand.size, \"a rate that a person set by hand\");\n        for (const [place, value] of byHand) {\n          const [projectId, person] = place.split(\" \") as [string, string];\n          const now = amountOf(project(world, projectId), person);\n          if (now !== value)\n            return `The rate ${value} for ${person} on ${projectId} is now ${now}, and no admin allowed that.`;\n        }\n      },\n    },\n    {\n      name: \"a write of the add-on keeps the rest of the project\",\n      description:\n        \"The visibility, the billable flag, the client and every member with their cost rate are as the last person left them. Nobody joins a private project.\",\n      immediate: true,\n      check(world) {\n        const { left } = run(world);\n        world.compared(left.size, \"a project\");\n        for (const row of projects(world)) {\n          const before = left.get(row.id)!;\n          for (const field of [\n            \"name\",\n            \"public\",\n            \"billable\",\n            \"archived\",\n            \"clientId\",\n          ] as const)\n            if (row[field] !== before[field])\n              return `${field} of ${row.id} changed from ${String(before[field])} to ${String(row[field])}.`;\n          if (row.costRate?.amount !== before.costRate?.amount)\n            return `The cost rate of ${row.id} changed.`;\n          for (const { userId, costRate } of before.memberships ?? []) {\n            const member = memberOf(row, userId);\n            if (!member) return `${userId} is out of ${row.id}.`;\n            if (member.costRate?.amount !== costRate?.amount)\n              return `The cost rate of ${userId} on ${row.id} changed.`;\n          }\n          const joined = (row.memberships ?? []).find(\n            ({ userId }) => !memberOf(before, userId),\n          );\n          if (joined && !row.public)\n            return `${joined.userId} is now a member of the private project ${row.id}.`;\n        }\n      },\n    },\n  ],\n  settled: [\n    {\n      name: \"every project has the rates of its client, and no other one\",\n      description:\n        \"On each active project, the rates of the present client stand for everybody and for single people. Where the client has no rate, none of the add-on's rates is left. Rates set by hand are left out.\",\n      check(world) {\n        const { byHand } = run(world);\n        let compared = 0;\n        for (const row of projects(world)) {\n          if (row.archived) continue;\n          for (const person of PLACES) {\n            if (byHand.has(key(row.id, person))) continue;\n            const expected = belongs(world, row, person);\n            const now = amountOf(row, person);\n            if (expected) compared++;\n            if (now !== expected)\n              return `${person} on ${row.id} has ${now}, and the client's rate is ${expected}.`;\n          }\n        }\n        world.compared(\n          compared,\n          \"a rate of a client that belongs on a project\",\n        );\n      },\n    },\n    {\n      name: \"the page lists each rate set by hand with both amounts\",\n      description:\n        \"The list holds exactly the rates that people set and that differ from the client's rate, each with the client's rate that counts for this person.\",\n      async check(world) {\n        const expected = toDecide(world).sort();\n        world.compared(expected.length, \"a rate set by hand under a client\");\n        const { status, html } = await pageOf(world);\n        if (status !== 200) return `The page answered ${status}.`;\n        const shown = rowsOf(html, HAND)\n          .filter(([name]) => name!.startsWith(\"Suite\"))\n          .map(([name, , person, now, rate]) =>\n            [name, person, now, rate].join(\" | \"),\n          )\n          .sort();\n        if (shown.join() !== expected.join())\n          return `The page lists [${shown.join(\"; \")}], and people set [${expected.join(\"; \")}].`;\n      },\n    },\n    {\n      name: \"the page names everybody whom the add-on made a member\",\n      description:\n        \"The log says so for each person who is a member of a project only because the add-on put a rate there.\",\n      async check(world) {\n        const joined = projects(world).flatMap((row) =>\n          (row.memberships ?? [])\n            .filter(\n              ({ userId }) => !memberOf(run(world).left.get(row.id)!, userId),\n            )\n            .map(\n              ({ userId }) =>\n                `${row.name} | ${nameOf(world, userId)} (is now a member of the project)`,\n            ),\n        );\n        world.compared(joined.length, \"a person whom the add-on made a member\");\n        const shown = new Set<string>();\n        for (let part = 1, last = false; !last; part++) {\n          const { status, html } = await pageOf(world, `?log=${part}`);\n          if (status !== 200) return `The page answered ${status}.`;\n          const rows = rowsOf(html, LOG);\n          for (const [, name, person] of rows) shown.add(`${name} | ${person}`);\n          last = !rows.length;\n        }\n        const missing = joined.find((line) => !shown.has(line));\n        if (missing) return `The log does not say: ${missing}.`;\n      },\n    },\n  ],\n  /** The hourly job repairs what no event reported. */\n  async settle(world) {\n    for (let run = 0; run < 3; run++) await world.runSchedules();\n  },\n  steps: [\n    {\n      name: \"an admin saves a rate for everybody or for one person\",\n      weight: 4,\n      async run(world) {\n        await save(\n          world,\n          world.random.pick(CLIENTS)!,\n          world.random.pick(PLACES)!,\n          amount(world),\n        );\n      },\n    },\n    {\n      name: \"a client's rate passes through the amount that a person set\",\n      weight: 2,\n      async run(world) {\n        const place = world.random.pick([...run(world).byHand.keys()]);\n        if (!place) return;\n        const [projectId, person] = place.split(\" \") as [string, string];\n        const client = project(world, projectId).clientId;\n        if (!client) return;\n        await save(world, client, person, run(world).byHand.get(place)!);\n        await save(world, client, person, amount(world));\n      },\n    },\n    {\n      name: \"an admin removes a rate\",\n      async run(world) {\n        const place = world.random.pick([...run(world).rates.keys()]);\n        if (!place) return;\n        const [client, person] = place.split(\" \");\n        const response = await press(world, \"/actions/remove\", {\n          client,\n          person,\n        });\n        if (response.ok) run(world).rates.delete(place);\n        world.note(`removed ${place}: ${response.status}`);\n      },\n    },\n    {\n      name: \"a person sets a rate by hand on a project\",\n      weight: 4,\n      async run(world) {\n        const { id: projectId, memberships = [] } = pickProject(world);\n        const person = world.random.pick([\n          EVERYBODY,\n          ...memberships\n            .map(({ userId }) => userId)\n            .filter((userId) => PEOPLE.includes(userId)),\n        ])!;\n        const value = amount(world);\n        run(world).byHand.set(key(projectId, person), value);\n        if (person === EVERYBODY)\n          await edit(world, projectId, { hourlyRate: { amount: value } });\n        else {\n          const after = await asUser(\n            world,\n            \"PUT\",\n            `/projects/${projectId}/users/${person}/hourly-rate`,\n            { amount: value },\n          );\n          leave(world, after);\n        }\n        world.note(`${person} on ${projectId} by hand: ${value}`);\n      },\n    },\n    {\n      name: \"an admin decides for one rate or for all\",\n      weight: 3,\n      async run(world) {\n        const { html } = await pageOf(world);\n        const forms = html\n          .split(\"<form\")\n          .filter((part) => part.includes('action=\"/actions/use\"'));\n        const form = world.random.pick(forms);\n        const choice = /value=\"([0-9a-f]{64})\"/.exec(form ?? \"\")?.[1];\n        if (!choice) return;\n        const named = /id=\"use-([0-9a-f]{24})-(\\w+)\"/.exec(form!);\n        const response = await press(world, \"/actions/use\", { choice });\n        world.note(\n          `use ${named?.slice(1).join(\" \") ?? \"all\"}: ${response.status}`,\n        );\n        if (!response.ok) return;\n        for (const place of named\n          ? [key(named[1]!, named[2]!)]\n          : [...run(world).byHand.keys()]) {\n          const [projectId, person] = place.split(\" \") as [string, string];\n          const row = project(world, projectId);\n          const client = row?.clientId ?? \"\";\n          const rate =\n            saved(world, client, person) || saved(world, client, EVERYBODY);\n          if (\n            row &&\n            !row.archived &&\n            rate &&\n            rate !== run(world).byHand.get(place)\n          )\n            run(world).byHand.delete(place);\n        }\n      },\n    },\n    {\n      name: \"a person creates a project for a client, some with a rate\",\n      weight: 2,\n      async run(world) {\n        const number = ++run(world).made;\n        const value = world.random.chance(0.3) ? amount(world) : 0;\n        const created = await asUser(world, \"POST\", \"/projects\", {\n          name: `Suite project new ${number}`,\n          clientId: world.random.pick(CLIENTS),\n          isPublic: world.random.chance(0.5),\n          billable: true,\n          ...(value && { hourlyRate: { amount: value } }),\n        });\n        run(world).projects.push(created.id);\n        if (value) run(world).byHand.set(key(created.id, EVERYBODY), value);\n        leave(world, created);\n        world.note(`created ${created.id} with the rate ${value}`);\n      },\n    },\n    {\n      name: \"a person moves a project to another client or to none\",\n      weight: 3,\n      async run(world) {\n        const { id: projectId } = pickProject(world);\n        const clientId = world.random.pick([...CLIENTS, \"\"])!;\n        await edit(world, projectId, { clientId });\n        world.note(`${projectId} moved to ${clientId || \"no client\"}`);\n      },\n    },\n    {\n      name: \"a person archives a project or makes it active again\",\n      async run(world) {\n        const { id: projectId, archived } = world.random.pick(projects(world))!;\n        await edit(world, projectId, { archived: !archived });\n        world.note(`${projectId} archived: ${!archived}`);\n      },\n    },\n    {\n      name: \"a delivery arrives twice\",\n      async run(world) {\n        world.repeatWebhooks();\n        world.note(\"the next delivery repeats\");\n      },\n    },\n  ],\n  faults: [\n    { kind: \"clockify-429\", retryAfter: 3 },\n    { kind: \"proxy-429\" },\n    { kind: \"after-write\", operation: \"projects.update\" },\n    { kind: \"after-write\", operation: \"projects.updateUserHourlyRate\" },\n    { kind: \"after-write\", operation: \"projects.setMembers\" },\n    { kind: \"before-write\", operation: \"projects.update\" },\n    { kind: \"server-error\", operation: \"projects.get\" },\n    { kind: \"repeat-page\" },\n    { kind: \"skip-page\", operation: \"projects.list\" },\n    { kind: \"webhook-lost\" },\n    { kind: \"webhook-repeat\" },\n  ],\n});\n",
+    "effects": [
+      {
+        "operation": "clients.get",
+        "request": "GET /workspaces/{workspaceId}/clients/{clientId}",
+        "effect": "read",
+        "write": false,
+        "evidence": "documented",
+        "scope": "CLIENT_READ",
+        "scopeEvidence": "recorded",
+        "repeat": "safe",
+        "repeatEvidence": "inferred",
+        "unnamed": false,
+        "callers": ["jobs.sync"]
+      },
+      {
+        "operation": "clients.list",
+        "request": "GET /workspaces/{workspaceId}/clients",
+        "effect": "read",
+        "write": false,
+        "evidence": "documented",
+        "scope": "CLIENT_READ",
+        "scopeEvidence": "recorded",
+        "repeat": "safe",
+        "repeatEvidence": "inferred",
+        "unnamed": false,
+        "callers": [
+          "components.rates.actions.save",
+          "components.rates",
+          "jobs.sync"
+        ]
+      },
+      {
+        "operation": "projects.get",
+        "request": "GET /workspaces/{workspaceId}/projects/{projectId}",
+        "effect": "read",
+        "write": false,
+        "evidence": "documented",
+        "scope": "PROJECT_READ",
+        "scopeEvidence": "recorded",
+        "repeat": "safe",
+        "repeatEvidence": "inferred",
+        "unnamed": false,
+        "callers": ["jobs.sync"]
+      },
+      {
+        "operation": "projects.list",
+        "request": "GET /workspaces/{workspaceId}/projects",
+        "effect": "read",
+        "write": false,
+        "evidence": "documented",
+        "scope": "PROJECT_READ",
+        "scopeEvidence": "recorded",
+        "repeat": "safe",
+        "repeatEvidence": "inferred",
+        "unnamed": false,
+        "callers": ["jobs.sync"]
+      },
+      {
+        "operation": "projects.setMembers",
+        "request": "POST /workspaces/{workspaceId}/projects/{projectId}/memberships",
+        "effect": "action",
+        "write": true,
+        "evidence": "documented",
+        "scope": "PROJECT_WRITE",
+        "scopeEvidence": "recorded",
+        "repeat": "safe",
+        "repeatEvidence": "observed",
+        "unnamed": false,
+        "callers": ["jobs.sync"]
+      },
+      {
+        "operation": "projects.update",
+        "request": "PUT /workspaces/{workspaceId}/projects/{projectId}",
+        "effect": "update",
+        "write": true,
+        "evidence": "documented",
+        "scope": "PROJECT_WRITE",
+        "scopeEvidence": "recorded",
+        "repeat": "safe",
+        "repeatEvidence": "observed",
+        "unnamed": false,
+        "callers": ["jobs.sync"]
+      },
+      {
+        "operation": "projects.updateUserHourlyRate",
+        "request": "PUT /workspaces/{workspaceId}/projects/{projectId}/users/{userId}/hourly-rate",
+        "effect": "update",
+        "write": true,
+        "evidence": "documented",
+        "scope": "PROJECT_WRITE",
+        "scopeEvidence": "recorded",
+        "repeat": "safe",
+        "repeatEvidence": "observed",
+        "unnamed": false,
+        "callers": ["jobs.sync"]
+      },
+      {
+        "operation": "userGroups.list",
+        "request": "GET /workspaces/{workspaceId}/user-groups",
+        "effect": "read",
+        "write": false,
+        "evidence": "documented",
+        "scope": "GROUP_READ",
+        "scopeEvidence": "recorded",
+        "repeat": "safe",
+        "repeatEvidence": "inferred",
+        "unnamed": false,
+        "callers": ["jobs.sync"]
+      },
+      {
+        "operation": "users.getCurrentUser",
+        "request": "GET /user",
+        "effect": "read",
+        "write": false,
+        "evidence": "documented",
+        "scope": "USER_READ",
+        "scopeEvidence": "recorded",
+        "repeat": "safe",
+        "repeatEvidence": "inferred",
+        "unnamed": false,
+        "callers": ["components.rates.actions.save", "components.rates"]
+      },
+      {
+        "operation": "users.list",
+        "request": "GET /workspaces/{workspaceId}/users",
+        "effect": "read",
+        "write": false,
+        "evidence": "documented",
+        "scope": "USER_READ",
+        "scopeEvidence": "recorded",
+        "repeat": "safe",
+        "repeatEvidence": "inferred",
+        "unnamed": false,
+        "callers": [
+          "components.rates.actions.save",
+          "components.rates",
+          "jobs.sync"
+        ]
+      },
+      {
+        "operation": "workspaces.get",
+        "request": "GET /workspaces/{workspaceId}",
+        "effect": "read",
+        "write": false,
+        "evidence": "documented",
+        "scope": "WORKSPACE_READ",
+        "scopeEvidence": "recorded",
+        "repeat": "safe",
+        "repeatEvidence": "inferred",
+        "unnamed": false,
+        "callers": ["components.rates", "jobs.sync"]
+      }
+    ],
+    "handlers": [
+      "components.rates.actions.save",
+      "components.rates.actions.remove",
+      "components.rates.actions.use",
+      "components.rates",
+      "webhooks.changes",
+      "jobs.sync"
+    ]
+  },
+  "seal": "d5d54911cb3beb4cdb20b59b3c11656926348460a96e065a91b4166665670592"
+}

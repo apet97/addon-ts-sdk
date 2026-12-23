@@ -67,13 +67,7 @@ async function started() {
  * The examples whose proposal waits for the owner's approval, the first one or a new one. Remove the entry when the
  * owner has approved it: the test fails until then.
  */
-const awaitingApproval: readonly string[] = [
-  "approval-nudges",
-  "calendar-import",
-  "client-rates",
-  "long-entry-flag",
-  "short-entries",
-];
+const awaitingApproval: readonly string[] = [];
 
 async function refusal(promise: Promise<unknown>) {
   const error = await promise.then(

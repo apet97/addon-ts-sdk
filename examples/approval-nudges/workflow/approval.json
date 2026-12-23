@@ -1,0 +1,311 @@
+{
+  "approvedBy": "repository owner, in chat on 2026-12-23, recorded by agent",
+  "approvedAt": "2026-12-23T01:40:27.393Z",
+  "mode": "unattended",
+  "digest": "edf38f9213c6c82c3dcc3f27b6e6d7c8aa92b176ab735ae09c10ac18aae29207",
+  "files": {
+    "workflow/request.md": "a55e20a0e5050b87bc592eb0f9a08f8ef833d92d2372107b8bf90fe57a8b2ea8",
+    "addon.spec.json": "6484abfcf448418dc4668b06491abea887c45854154117b1559e36ac831e6993",
+    "workflow/invariants.ts": "695c52e59f01b4dcdab5cd17a6ef26cb19ccfe86998349012e1cb2be658cc1fa",
+    "workflow/PROPOSAL.md": "324b244b60728ba173de9d3ac4bf0a014993b8e18875f80c492721314ae00642"
+  },
+  "approved": {
+    "spec": {
+      "specVersion": 2,
+      "key": "approval-nudges",
+      "name": "Approval nudges",
+      "description": "Reminds people in Slack of last week's timesheet on Monday morning, and managers of the timesheets to approve on Wednesday morning, but nobody on a day off.",
+      "icon": "icon.svg",
+      "minimalSubscriptionPlan": "STANDARD",
+      "runtime": "worker",
+      "store": "d1",
+      "components": {
+        "reminders": {
+          "type": "timeoff.tab",
+          "label": "Reminders",
+          "accessLevel": "ADMINS",
+          "uses": [
+            "users.list",
+            "memberProfiles.get",
+            "workspaces.get",
+            "timeOff.list",
+            "holidays.list",
+            "userGroups.list"
+          ]
+        }
+      },
+      "actions": {
+        "switch": { "accessLevel": "ADMINS", "uses": ["users.list"] },
+        "connect": { "accessLevel": "ADMINS" }
+      },
+      "webhooks": {
+        "timeOff": {
+          "events": [
+            "TIME_OFF_REQUESTED",
+            "TIME_OFF_REQUEST_APPROVED",
+            "TIME_OFF_REQUEST_REJECTED",
+            "TIME_OFF_REQUEST_UPDATED",
+            "TIME_OFF_REQUEST_WITHDRAWN"
+          ],
+          "uses": [
+            "users.list",
+            "memberProfiles.get",
+            "workspaces.get",
+            "timeOff.list",
+            "holidays.list",
+            "userGroups.list"
+          ]
+        }
+      },
+      "jobs": {
+        "remind": {
+          "every": "5 minutes",
+          "concurrency": "one-per-workspace",
+          "uses": [
+            "users.list",
+            "users.findUserTeamManagers",
+            "memberProfiles.get",
+            "workspaces.get",
+            "timeOff.list",
+            "holidays.list",
+            "userGroups.list",
+            "approvals.list"
+          ]
+        }
+      },
+      "outside": {
+        "slack": {
+          "address": { "url": "https://slack.com/api" },
+          "sends": [
+            "the email address of each person who gets a reminder, to find the person's Slack account",
+            "to a person: the first and the last day of the week whose timesheet is not submitted",
+            "to an approver: that timesheets wait for approval"
+          ]
+        }
+      },
+      "migrations": [
+        {
+          "version": 1,
+          "statements": [
+            "CREATE TABLE people (workspace_id TEXT NOT NULL, addon_id TEXT NOT NULL, user_id TEXT NOT NULL, switched_off INTEGER NOT NULL DEFAULT 0 CHECK (switched_off IN (0, 1)), profile TEXT, read_at INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (workspace_id, addon_id, user_id), FOREIGN KEY (workspace_id, addon_id) REFERENCES clockify_installations (workspace_id, addon_id) ON DELETE CASCADE)",
+            "CREATE TABLE reminders (workspace_id TEXT NOT NULL, addon_id TEXT NOT NULL, day TEXT NOT NULL, user_id TEXT NOT NULL, outcome TEXT NOT NULL DEFAULT 'waiting' CHECK (outcome IN ('waiting', 'sent', 'unknown')), reason TEXT NOT NULL DEFAULT 'Not sent to Slack.', ends_at INTEGER NOT NULL, tried_at INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (workspace_id, addon_id, day, user_id), FOREIGN KEY (workspace_id, addon_id) REFERENCES clockify_installations (workspace_id, addon_id) ON DELETE CASCADE)"
+          ]
+        }
+      ],
+      "decisions": {
+        "period.timeZone": {
+          "choice": "user",
+          "by": "defaulted",
+          "reason": "A morning and a day off are those of each person, in the time zone of the person's own profile."
+        },
+        "period.weekStart": {
+          "choice": "profile",
+          "by": "defaulted",
+          "reason": "Last week is the last full week of the person's own profile, from midnight to midnight in the person's zone, because Clockify makes an approval request for that week. The add-on reads the first day from the member profile, because the list of people names another one for some of them."
+        },
+        "people.viewers": {
+          "choice": "admins",
+          "by": "defaulted",
+          "reason": "The tab names the days off of other people, which Clockify hides from members by default."
+        },
+        "people.covered": {
+          "choice": "everyone",
+          "by": "defaulted",
+          "reason": "On Monday every active person can get a reminder, whatever the role. The list of people has no joining date, so a person who began this week gets one too."
+        },
+        "people.inactiveUsers": {
+          "choice": "active-only",
+          "by": "defaulted",
+          "reason": "A deactivated person cannot submit or approve a timesheet."
+        },
+        "delivery.lostAnswer": {
+          "choice": "leave",
+          "by": "defaulted",
+          "reason": "Slack has no way to drop a repeated message. When its answer is lost, the add-on does not send again, and the tab says that nobody knows whether the message arrived."
+        },
+        "settings.change": {
+          "choice": "waiting-too",
+          "by": "defaulted",
+          "reason": "An admin who switches somebody off or saves a new token expects that it counts at once. A reminder that waits is taken back, or goes out with the new token."
+        },
+        "request.measure": {
+          "choice": "fixed",
+          "by": "defaulted",
+          "reason": "\"Morning\" is 9:00 to 12:00 on the person's clock. A reminder that could not go out by then is not sent, because one in the evening would surprise people."
+        }
+      },
+      "questions": {
+        "submitted": {
+          "question": "Is a timesheet submitted when it was rejected or withdrawn?",
+          "options": {
+            "no": "No. The person gets a reminder on Monday.",
+            "yes": "Yes. Only a person who never submitted the week gets one."
+          },
+          "choice": "no",
+          "by": "defaulted",
+          "reason": "The person still has to submit it again."
+        },
+        "dayOff": {
+          "question": "What is a day off?",
+          "options": {
+            "whole": "A holiday, a day without work in the profile, or approved time off for the whole working day.",
+            "part": "Also half a day off, some hours off and a request that nobody approved yet."
+          },
+          "choice": "whole",
+          "by": "defaulted",
+          "reason": "A person who works for a part of the day can submit or approve a timesheet."
+        },
+        "weekOff": {
+          "question": "Does a person who was off for the whole last week get a reminder on Monday?",
+          "options": {
+            "no": "No. The tab gives the reason.",
+            "yes": "Yes, like everybody without a timesheet."
+          },
+          "choice": "no",
+          "by": "defaulted",
+          "reason": "There was no time to put into the timesheet."
+        },
+        "noManager": {
+          "question": "Who gets the reminder on Wednesday when a person has no manager, or each manager is off?",
+          "options": {
+            "admins": "The owner and the admins, with a text that says so.",
+            "nobody": "Nobody."
+          },
+          "choice": "admins",
+          "by": "defaulted",
+          "reason": "An admin can approve each timesheet, and otherwise nobody hears that it waits."
+        },
+        "longerPeriods": {
+          "question": "What does the add-on do where people submit a month or half a month?",
+          "options": {
+            "wednesday": "It sends the reminder on Wednesday, and the tab says that there is none on Monday.",
+            "both": "It also reminds people on the first Monday after the period."
+          },
+          "choice": "wednesday",
+          "by": "defaulted",
+          "reason": "The request asks for last week's timesheet."
+        }
+      }
+    },
+    "invariants": "import {\n  defineInvariants,\n  type InvariantWorld,\n} from \"@apet97/clockify-addon-sdk/testing\";\n\n/**\n * What the add-on promises, checked against Clockify's own records and a Slack that keeps every message.\n * The rules work out each day off, each week and each approver themselves. They never ask the add-on.\n */\n\nconst MINUTE = 60_000;\nconst HOUR = 60 * MINUTE;\nconst DAY = 24 * HOUR;\nconst WEEKDAYS = [\n  \"SUNDAY\",\n  \"MONDAY\",\n  \"TUESDAY\",\n  \"WEDNESDAY\",\n  \"THURSDAY\",\n  \"FRIDAY\",\n  \"SATURDAY\",\n];\n/** Everybody works from 9:00 to 17:00. */\nconst WORK = 8 * 60;\n/** Every time zone is a number of quarters of an hour away from UTC. */\nconst QUARTER = 15;\nconst ANA = \"0000000000000000000000c1\";\nconst IVAN = \"0000000000000000000000c2\";\nconst LEA = \"0000000000000000000000c3\";\nconst NIA = \"0000000000000000000000c4\";\nconst OMAR = \"0000000000000000000000c5\";\n/** She is deactivated, and she still has the role of a manager. */\nconst PIA = \"0000000000000000000000c6\";\n/** A person of the emulated workspace, whose timesheet waits from the start. */\nconst OTHER = \"0000000000000000000000b2\";\n\ninterface User {\n  readonly id: string;\n  readonly name: string;\n  readonly email: string;\n  readonly status: string;\n  readonly memberships?: readonly { readonly membershipStatus: string }[];\n  readonly settings: { readonly timeZone: string };\n  readonly roles?: readonly {\n    readonly role: string;\n    readonly entities?: readonly { readonly id: string }[];\n  }[];\n}\ninterface Profile {\n  readonly id: string;\n  readonly weekStart?: string;\n  readonly workingDays?: readonly string[];\n}\ninterface TimeOff {\n  readonly id: string;\n  readonly userId: string;\n  readonly status: { readonly statusType: string };\n  readonly timeUnit: string;\n  readonly timeOffPeriod: {\n    readonly period: { readonly start: string; readonly end: string };\n    readonly halfDay?: boolean;\n    readonly halfDayHours?: { readonly start: string; readonly end: string };\n  };\n}\ninterface Holiday {\n  readonly id: string;\n  readonly datePeriod: { readonly startDate: string; readonly endDate: string };\n  readonly everyoneIncludingNew: boolean;\n  readonly userIds: readonly string[];\n}\ninterface Approval {\n  readonly id: string;\n  readonly dateRange: { readonly start: string; readonly end: string };\n  readonly owner: { readonly userId: string };\n  readonly status: { readonly state: string };\n  readonly type?: string;\n}\ninterface Records {\n  readonly users: User[];\n  readonly memberProfiles: Profile[];\n  readonly timeOffRequests: TimeOff[];\n  readonly holidays: Holiday[];\n  readonly approvals: Approval[];\n  readonly entries: unknown[];\n}\nconst records = (world: InvariantWorld) =>\n  world.clock.state as unknown as Records;\n\n/** One message that Slack got: for whom, on which day of this person, and whether Slack may have kept it. */\ninterface Post {\n  readonly userId: string;\n  readonly day: string;\n  readonly kept: boolean;\n}\n/** What only Slack does. An outage, a 429, a refusal by status and a lost answer come from `checkInvariants`. */\ntype Trouble = \"broken-body\" | \"internal_error\" | \"service_unavailable\";\ntype Rule = \"once\" | \"morning\" | \"day off\" | \"receiver\";\n\n/** What happened in one run. */\ninterface Run {\n  readonly posts: Post[];\n  /** What was wrong with a message at the moment when Slack got it. */\n  readonly wrong: { readonly rule: Rule; readonly message: string }[];\n  /** How often the job ran in the morning of somebody with a day off, and of somebody with nothing to do. */\n  off: number;\n  idle: number;\n  readonly switchedOff: Set<string>;\n  readonly troubles: Trouble[];\n  /** The token that Slack takes, and the one that the admin saved last. */\n  valid: string;\n  saved: string | undefined;\n  /** Slack refused the saved token. */\n  refused: boolean;\n  /** The Monday of the week in which nothing changes, at the end of a run. */\n  quiet: string | undefined;\n  /** 9:00 of the one morning of that week in which the job stands still. */\n  still: number | undefined;\n}\nconst runs = new WeakMap<object, Run>();\nfunction run(world: InvariantWorld): Run {\n  let state = runs.get(world.clock);\n  if (!state)\n    runs.set(\n      world.clock,\n      (state = {\n        posts: [],\n        wrong: [],\n        off: 0,\n        idle: 0,\n        switchedOff: new Set(),\n        troubles: [],\n        valid: \"slack-token-1\",\n        saved: undefined,\n        refused: false,\n        quiet: undefined,\n        still: undefined,\n      }),\n    );\n  return state;\n}\n\nconst plus = (day: string, days: number) =>\n  new Date(Date.parse(day) + days * DAY).toISOString().slice(0, 10);\nconst weekday = (day: string) => WEEKDAYS[new Date(day).getUTCDay()]!;\nconst mondayOf = (day: string) =>\n  plus(day, -((new Date(day).getUTCDay() + 6) % 7));\n\n/** What a clock in a time zone shows, such as \"2026-12-21 09:05:00\". */\nconst wall = (at: number, timeZone: string) =>\n  new Date(at).toLocaleString(\"sv-SE\", { timeZone });\n\n/** The instant when a clock in a time zone shows a day and a time. */\nfunction instant(day: string, time: string, timeZone: string) {\n  const shown = Date.parse(`${day}T${time}Z`);\n  const offset = (at: number) =>\n    Date.parse(`${wall(at, timeZone).replace(\" \", \"T\")}Z`) - at;\n  return shown - offset(shown - offset(shown));\n}\nconst iso = (at: number) => new Date(at).toISOString().replace(\".000Z\", \"Z\");\n\nconst active = (world: InvariantWorld) =>\n  records(world).users.filter(\n    ({ status, memberships }) =>\n      (memberships?.[0]?.membershipStatus ?? status) === \"ACTIVE\",\n  );\n/** The people whose zone and profile the add-on can read. */\nconst readable = (world: InvariantWorld) =>\n  active(world).filter(({ id }) => id !== NIA && id !== OMAR);\n/** The people of this file and of the twin. The harness adds others, whom the steps leave alone. */\nconst ours = (users: readonly User[], world: InvariantWorld) =>\n  users.filter(({ id }) => !world.everyday(id));\n/** How the tab names the people. Two with one name have their email addresses beside it. */\nfunction labels(world: InvariantWorld) {\n  const users = active(world);\n  return new Map(\n    users.map(({ id, name, email }) => [\n      id,\n      users.some((user) => user.id !== id && user.name === name)\n        ? `${name} (${email})`\n        : name,\n    ]),\n  );\n}\nconst isAdmin = ({ roles = [] }: User) =>\n  roles.some(({ role }) => /^WORKSPACE_(OWN|ADMIN)$/.test(role));\n/** A team manager whose role names nobody manages everybody. */\nconst manages = ({ roles = [] }: User, userId: string) =>\n  roles.some(\n    ({ role, entities }) =>\n      role === \"TEAM_MANAGER\" &&\n      (!entities || entities.some(({ id }) => id === userId)),\n  );\n\nconst profileOf = (world: InvariantWorld, userId: string) => {\n  const own = records(world).memberProfiles.find(({ id }) => id === userId);\n  return {\n    weekStart:\n      own?.weekStart ??\n      (world.clock.settings as { weekStart: string }).weekStart,\n    workingDays: own?.workingDays ?? WEEKDAYS.slice(1, 6),\n  };\n};\n\n/** The first day of a person's last full week, seen from one day. */\nfunction lastWeek(world: InvariantWorld, userId: string, day: string) {\n  const { weekStart } = profileOf(world, userId);\n  let first = day;\n  while (weekday(first) !== weekStart) first = plus(first, -1);\n  return plus(first, -7);\n}\n\n/** Whether a clock shows a moment at which a reminder can come. */\nconst inMorning = (day: string, time: string) =>\n  [\"MONDAY\", \"WEDNESDAY\"].includes(weekday(day)) &&\n  \"09:00:00\" <= time &&\n  time < \"12:00:00\";\n\n/** Why a day is no day for a reminder, or undefined for a normal working day. */\nfunction freeDay(world: InvariantWorld, { id, settings }: User, day: string) {\n  const noon = instant(day, \"12:00:00\", settings.timeZone);\n  const off = new Set<number>();\n  for (const request of records(world).timeOffRequests) {\n    const { period, halfDay, halfDayHours } = request.timeOffPeriod;\n    if (request.userId !== id || request.status.statusType !== \"APPROVED\")\n      continue;\n    const { start, end } = halfDay ? halfDayHours! : period;\n    if (!halfDay && request.timeUnit === \"DAYS\") {\n      // Clockify keeps only the two instants. After a move to another time zone they are no midnights, and the first or\n      // the last day is one of which the booking takes only an evening or an early morning.\n      if (Date.parse(start) <= noon && noon <= Date.parse(end))\n        return \"time off\";\n      continue;\n    }\n    // Over several days these are the same hours on each of them.\n    const [first, last] = [start, end].map((at) =>\n      wall(Date.parse(at), settings.timeZone).split(\" \"),\n    ) as [[string, string], [string, string]];\n    if (day < first[0] || last[0] < day) continue;\n    const [from, until] = [first, last].map(([, time]) => {\n      const [hours, minutes] = time.split(\":\").map(Number) as [number, number];\n      return hours * 60 + minutes;\n    }) as [number, number];\n    for (let at = from; at < until; at += QUARTER) off.add(at);\n  }\n  if (off.size * QUARTER >= WORK) return \"time off\";\n  const holiday = records(world).holidays.some(\n    ({ datePeriod, everyoneIncludingNew, userIds }) =>\n      (everyoneIncludingNew || userIds.includes(id)) &&\n      datePeriod.startDate <= day &&\n      day <= datePeriod.endDate,\n  );\n  if (holiday) return \"holiday\";\n  if (!profileOf(world, id).workingDays.includes(weekday(day)))\n    return \"without work\";\n}\n\n/** Why a person gets no reminder on a Monday or a Wednesday, whatever waits for them. */\nfunction reason(world: InvariantWorld, user: User, day: string) {\n  if (run(world).switchedOff.has(user.id)) return \"switched off\";\n  if (user.id === NIA) return \"time zone\";\n  if (user.id === OMAR) return \"profile\";\n  const today = freeDay(world, user, day);\n  if (today || weekday(day) !== \"MONDAY\") return today;\n  const first = lastWeek(world, user.id, day);\n  if ([0, 1, 2, 3, 4, 5, 6].every((n) => freeDay(world, user, plus(first, n))))\n    return \"whole week\";\n}\n\n/** Whether a person's timesheet of the last full week is open or approved. */\nfunction submitted(world: InvariantWorld, { id, settings }: User, day: string) {\n  const first = lastWeek(world, id, day);\n  return records(world).approvals.some(({ owner, status, type, dateRange }) => {\n    if (owner.userId !== id || type === \"EXPENSE\") return false;\n    const middle =\n      (Date.parse(dateRange.start) + Date.parse(dateRange.end)) / 2;\n    const on = wall(middle, settings.timeZone).slice(0, 10);\n    return (\n      [\"PENDING\", \"APPROVED\"].includes(status.state) &&\n      first <= on &&\n      on < plus(first, 7)\n    );\n  });\n}\n\n/** The people for whom a timesheet waits on a Wednesday. */\nfunction approvers(world: InvariantWorld, day: string) {\n  const here = active(world).filter(\n    (user) => user.roles?.length && !reason(world, user, day),\n  );\n  return new Set(\n    records(world).approvals.flatMap(({ owner, status, type }) => {\n      if (status.state !== \"PENDING\" || type === \"EXPENSE\") return [];\n      const managers = here.filter((user) => manages(user, owner.userId));\n      return managers.length ? managers : here.filter(isAdmin);\n    }),\n  );\n}\n\n/** Whether a person has something to do on a Monday or a Wednesday. */\nconst busy = (world: InvariantWorld, user: User, day: string) =>\n  weekday(day) === \"MONDAY\"\n    ? !submitted(world, user, day)\n    : approvers(world, day).has(user);\n\n/** Slack: an account for each email address, and a check of every message at the moment when it comes in. */\nfunction slack(world: InvariantWorld) {\n  const state = run(world);\n  world.outside.answer = ({ path, headers, body }) => {\n    const { pathname, searchParams } = new URL(path, \"https://slack.com\");\n    if (headers.get(\"authorization\") !== `Bearer ${state.valid}`) {\n      state.refused = headers.get(\"authorization\") === `Bearer ${state.saved}`;\n      return Response.json({ ok: false, error: \"invalid_auth\" });\n    }\n    if (pathname === \"/api/auth.test\")\n      return Response.json({ ok: true, team: \"Example\" });\n    if (pathname === \"/api/users.lookupByEmail\") {\n      const user = active(world).find(\n        ({ email }) => email === searchParams.get(\"email\"),\n      );\n      return Response.json(\n        user\n          ? { ok: true, user: { id: `U${user.id}` } }\n          : { ok: false, error: \"users_not_found\" },\n      );\n    }\n    const { channel } = JSON.parse(body) as { channel: string };\n    const user = active(world).find(({ id }) => channel === `U${id}`);\n    const wrong = (rule: Rule, message: string) =>\n      void state.wrong.push({ rule, message });\n    if (!user) wrong(\"receiver\", `Slack got a message for ${channel}.`);\n    else {\n      const [day = \"\", time = \"\"] = wall(\n        world.now(),\n        user.settings.timeZone,\n      ).split(\" \");\n      const trouble = state.troubles.shift();\n      const seen = `${user.name} on ${weekday(day)} ${day} at ${time}`;\n      if (\n        state.posts.some((p) => p.kept && p.userId === user.id && p.day === day)\n      )\n        wrong(\"once\", `A second message for ${seen}.`);\n      state.posts.push({\n        userId: user.id,\n        day,\n        kept: trouble !== \"service_unavailable\",\n      });\n      if (!inMorning(day, time)) wrong(\"morning\", `A message for ${seen}.`);\n      const off = reason(world, user, day);\n      if (off) wrong(\"day off\", `A message for ${seen}: ${off}.`);\n      if (!busy(world, user, day))\n        wrong(\n          \"receiver\",\n          `${seen}: ${weekday(day) === \"MONDAY\" ? \"the timesheet is submitted\" : \"no timesheet waits for this person\"}.`,\n        );\n      if (trouble === \"broken-body\") return trouble;\n      if (trouble) return Response.json({ ok: false, error: trouble });\n    }\n    return Response.json({ ok: true, ts: \"1.1\" });\n  };\n}\n\n/** The cells of the tab's table and the text of the whole tab, as an admin sees them. */\nasync function tab(world: InvariantWorld) {\n  // Clockify answers now, so the tab has no reason to be old.\n  world.clock.clearFaults?.(() => true);\n  const response = await world.clock.sendComponent(\"/components/reminders\");\n  const markup = await response.text();\n  if (!response.ok) throw new Error(`The tab answered ${response.status}.`);\n  const plain = (html: string) =>\n    html\n      .replace(/<[^>]+>/g, \" \")\n      .replace(/\\s+/g, \" \")\n      .trim();\n  return {\n    text: plain(markup),\n    rows: [...markup.matchAll(/<tr[^>]*>(.*?)<\\/tr>/gs)]\n      .map(([, row = \"\"]) =>\n        [...row.matchAll(/<t[hd][^>]*>(.*?)<\\/t[hd]>/gs)].map(([, cell = \"\"]) =>\n          plain(cell),\n        ),\n      )\n      .slice(1),\n  };\n}\n\nasync function connect(world: InvariantWorld) {\n  const state = run(world);\n  const response = await world.action(\"/actions/connect\", {\n    token: state.valid,\n  });\n  if (!response.ok) throw new Error(`connect answered ${response.status}.`);\n  state.saved = state.valid;\n  state.refused = false;\n}\n\n/** The people who can get a reminder now, with the day that it is for them. */\nconst inTheirMorning = (world: InvariantWorld) =>\n  readable(world).flatMap((user) => {\n    const [day = \"\", time = \"\"] = wall(\n      world.now(),\n      user.settings.timeZone,\n    ).split(\" \");\n    return inMorning(day, time) ? [{ user, day }] : [];\n  });\n\n/** Switch the reminders of one person off or on, as an admin does in the tab. */\nasync function turn(\n  world: InvariantWorld,\n  user: User,\n  reminders: \"off\" | \"on\",\n) {\n  const { switchedOff } = run(world);\n  const { ok, status } = await world.action(\"/actions/switch\", {\n    person: user.id,\n    reminders,\n  });\n  world.note(`${user.name} ${reminders}: ${status}`);\n  // Clockify did not answer, so the admin sees an error and nothing changed.\n  if (status === 503) return;\n  if (!ok) throw new Error(`switch answered ${status}.`);\n  if (reminders === \"off\") switchedOff.add(user.id);\n  else switchedOff.delete(user.id);\n}\n\n/** Wait until an instant, if it lies ahead, and let the schedule run once. */\nasync function runAt(world: InvariantWorld, at: number) {\n  if (at > world.now()) await world.advance(at - world.now());\n  const state = run(world);\n  for (const { user, day } of inTheirMorning(world))\n    if (reason(world, user, day)) state.off++;\n    else if (!busy(world, user, day)) state.idle++;\n  for (const outcome of await world.app.runSchedules())\n    if (outcome.status === \"started\") await outcome.completion;\n}\n\n/** Send a request as an admin does in Clockify's own pages. */\nasync function asAdmin(\n  world: InvariantWorld,\n  method: string,\n  path: string,\n  body?: unknown,\n) {\n  const response = await world.userFetch()(\n    new Request(`${world.clock.url}/workspaces/${world.workspaceId}${path}`, {\n      method,\n      headers: { \"x-api-key\": \"local\", \"content-type\": \"application/json\" },\n      ...(body !== undefined && { body: JSON.stringify(body) }),\n    }),\n  );\n  if (!response.ok)\n    throw new Error(\n      `${method} ${path} returned ${response.status}: ${await response.text()}`,\n    );\n}\n\n/** A change that people make in Clockify's pages. It sends the events that Clockify sends. */\nconst act = (world: InvariantWorld, change: string, input: object) =>\n  (\n    world.clock as unknown as {\n      act(change: string, input: object): Promise<unknown>;\n    }\n  ).act(change, input);\n\n/** The next Monday or Wednesday whose morning is not over in a time zone. */\nfunction nextMorning(\n  world: InvariantWorld,\n  timeZone: string,\n  days = [\"MONDAY\", \"WEDNESDAY\"],\n) {\n  let day = wall(world.now(), timeZone).slice(0, 10);\n  while (\n    !days.includes(weekday(day)) ||\n    instant(day, \"11:00:00\", timeZone) <= world.now()\n  )\n    day = plus(day, 1);\n  return day;\n}\n\n/** Somebody whose time off and timesheets matter: mostly one of the three with a team or a week of their own. */\nconst somebody = (world: InvariantWorld) =>\n  world.random.pick(\n    ours(readable(world), world).filter(\n      ({ id }) => world.random.chance(0.2) || [ANA, IVAN, LEA].includes(id),\n    ),\n  )!;\n\n/** Days that matter to somebody soon: the next morning, the one after it, or the whole week before. */\nfunction someDays(world: InvariantWorld, user: User): [string, string] {\n  const day = nextMorning(world, user.settings.timeZone);\n  const first = lastWeek(world, user.id, day);\n  return world.random.pick<[string, string]>([\n    [day, day],\n    [day, day],\n    [plus(day, -1), plus(day, 2)],\n    [first, plus(first, 6)],\n  ])!;\n}\n\n/** The hours of a request for time off on each of its days. A request for whole days has none. */\ntype Hours = \"09-11\" | \"09-13\" | \"13-17\" | undefined;\n\n/** The first and the last instant of some days, or of some hours on them. */\nfunction periodOf(\n  hours: Hours,\n  [from, through]: readonly [string, string],\n  timeZone: string,\n) {\n  const [start = \"00:00:00\", end = \"23:59:59\"] =\n    hours?.split(\"-\").map((hour) => `${hour}:00:00`) ?? [];\n  return {\n    start: iso(instant(from, start, timeZone)),\n    end: iso(instant(through, end, timeZone)),\n  };\n}\n\n/** Keep a request for time off as Clockify keeps it, because the twin books only one day in UTC. */\nfunction book(\n  world: InvariantWorld,\n  { id: userId, name: userName, settings: { timeZone } }: User,\n  hours: Hours,\n  days: readonly [string, string],\n  statusType: string,\n) {\n  const { timeOffRequests } = records(world);\n  // A half of the day has its hours beside the period of the whole day.\n  const half = /13/.test(hours ?? \"\") && world.random.chance(0.5);\n  const id = `${timeOffRequests.length}`.padStart(24, \"d\");\n  timeOffRequests.push({\n    id,\n    workspaceId: world.workspaceId,\n    policyId: \"000000000000000000000f01\",\n    policyName: \"Mock Vacation\",\n    timeUnit: hours && !half ? \"HOURS\" : \"DAYS\",\n    userId,\n    userName,\n    requesterUserId: userId,\n    requesterUserName: userName,\n    userTimeZone: timeZone,\n    createdAt: iso(world.now()),\n    balance: 0,\n    balanceDiff: 1,\n    note: \"\",\n    status: { statusType },\n    timeOffPeriod: {\n      period: periodOf(half ? undefined : hours, days, timeZone),\n      halfDay: half,\n      halfDayPeriod: !half\n        ? \"NOT_DEFINED\"\n        : hours === \"09-13\"\n          ? \"FIRST_HALF\"\n          : \"SECOND_HALF\",\n      halfDayHours: half ? periodOf(hours, days, timeZone) : null,\n    },\n  } as TimeOff);\n  world.note(\n    `${userName} books ${half ? \"half \" : \"\"}${hours ?? \"days\"} ${days.join(\" to \")}: ${statusType}`,\n  );\n  return id;\n}\n\n/** Add a holiday as an admin does, for one person or for everybody. */\nasync function addHoliday(\n  world: InvariantWorld,\n  [startDate, endDate]: readonly [string, string],\n  user?: User,\n) {\n  await asAdmin(world, \"POST\", \"/holidays\", {\n    // Clockify refuses a second holiday with the same name, and no two requests come at the same time.\n    name: `Holiday ${world.now()}`,\n    datePeriod: { startDate, endDate },\n    everyoneIncludingNew: !user,\n    ...(user && {\n      users: { ids: [user.id], contains: \"CONTAINS\", status: \"ACTIVE\" },\n    }),\n  });\n  world.note(\n    `holiday ${startDate} to ${endDate} for ${user?.name ?? \"everybody\"}`,\n  );\n}\n\n/** Keep the timesheet of a person's last week before a day, because the twin submits only weeks from Monday in UTC. */\nfunction submit(\n  world: InvariantWorld,\n  { id: userId, name: userName, settings: { timeZone } }: User,\n  day: string,\n  type: string,\n  state: string,\n) {\n  const { approvals } = records(world);\n  const first = lastWeek(world, userId, day);\n  approvals.push({\n    id: `${approvals.length}`.padStart(24, \"e\"),\n    workspaceId: world.workspaceId,\n    dateRange: {\n      start: iso(instant(first, \"00:00:00\", timeZone)),\n      end: iso(instant(plus(first, 6), \"23:59:59\", timeZone)),\n    },\n    owner: { userId, userName, timeZone, startOfWeek: weekday(first) },\n    status: { state, updatedBy: userId, note: \"\" },\n    type,\n  } as Approval);\n  world.note(`${userName} submits ${type} of ${first}: ${state}`);\n}\n\n/** The first message that broke a rule. Slack checks each message at the moment when it comes in. */\nconst wrongMessage =\n  (rule: Rule, count: (state: Run) => number, record: string) =>\n  (world: InvariantWorld) => {\n    const state = run(world);\n    world.compared(count(state), record);\n    return state.wrong.find((found) => found.rule === rule)?.message;\n  };\n\n/** The first row of the tab that is wrong or missing. */\nasync function wrongRow(world: InvariantWorld): Promise<string | undefined> {\n  const { rows } = await tab(world);\n  const names = labels(world);\n  const known = new Set(names.values());\n  const stranger = rows.find(([, name = \"\"]) => !known.has(name));\n  if (stranger) return `The tab names ${stranger[1]}.`;\n  const { posts } = run(world);\n  // Every channel that the add-on wrote to, also when Slack was down and gave no useful answer.\n  const tried = new Set(\n    world.outside.calls\n      .filter(({ path }) => path === \"/api/chat.postMessage\")\n      .map(({ body }) => (JSON.parse(body) as { channel: string }).channel),\n  );\n  // It is already Monday in the first time zone when the add-on turns to the next week.\n  const monday = mondayOf(wall(world.now(), \"Etc/GMT-14\").slice(0, 10));\n  for (const day of [monday, plus(monday, 2)])\n    for (const user of active(world)) {\n      const zone = user.id === NIA ? \"Etc/GMT+12\" : user.settings.timeZone;\n      if (instant(day, \"12:00:00\", zone) <= world.now()) continue;\n      // A day off that begins after the message changes nothing about this message.\n      if (posts.some((post) => post.userId === user.id && post.day === day))\n        continue;\n      const listed = rows.find(\n        ([on, name]) => on?.includes(day) && name === names.get(user.id),\n      )?.[2];\n      // Slack perhaps has this message, so the tab goes on saying that, whatever changes later.\n      if (\n        listed?.startsWith(\"Perhaps not sent to Slack\") &&\n        tried.has(`U${user.id}`)\n      )\n        continue;\n      const approves = isAdmin(user) || (user.roles ?? []).length > 0;\n      const why =\n        day === monday || approves ? reason(world, user, day) : undefined;\n      world.compared(Number(Boolean(why)), \"a person without a reminder\");\n      // Without such a reason the table can still say what went wrong with Slack.\n      if (\n        why\n          ? !listed?.toLowerCase().includes(why)\n          : listed && !listed.includes(\"Slack\")\n      )\n        return `${user.name} on ${day}: the reason is ${why}, but the tab shows ${listed}.`;\n    }\n}\n\nexport const invariants = defineInvariants({\n  invariants: [\n    {\n      name: \"nobody gets the same reminder twice\",\n      description:\n        \"One message to a person on a Monday and one on a Wednesday. When the answer of Slack is lost, the message counts as sent, because Slack may have it.\",\n      check: wrongMessage(\n        \"once\",\n        ({ posts }) => posts.filter(({ kept }) => kept).length,\n        \"a message that Slack has\",\n      ),\n    },\n    {\n      name: \"a reminder comes in the person's own morning\",\n      description:\n        \"On a Monday or a Wednesday, from 9:00 to 12:00 on the clock of the person's time zone. A reminder that could not go out by 12:00 is not sent later.\",\n      check: wrongMessage(\n        \"morning\",\n        ({ posts }) => posts.length,\n        \"a message that Slack got\",\n      ),\n    },\n    {\n      name: \"nobody gets a reminder on a day off\",\n      description:\n        \"A day off is a whole day of approved time off, a holiday of the person, or a day that is no working day in the person's profile. A pending request, half a day and some hours are no day off. Somebody whom an admin switched off gets no reminder, and on Monday nobody gets one for a week in which every day was a day off.\",\n      check: wrongMessage(\n        \"day off\",\n        ({ off }) => off,\n        \"a run of the job in the morning of somebody with a day off\",\n      ),\n    },\n    {\n      name: \"each reminder goes to a person who has something to do\",\n      description:\n        \"On Monday: a person whose timesheet of the last full week is neither open nor approved. The week starts on the day in the person's own profile, or in the workspace when the profile has none. A request for expenses alone is no timesheet. On Wednesday: the team managers or project managers who may approve an open timesheet. When there is none, or each of them has a day off, the owner and the admins.\",\n      check: wrongMessage(\n        \"receiver\",\n        ({ idle }) => idle,\n        \"a run of the job in the morning of somebody with nothing to do\",\n      ),\n    },\n    {\n      name: \"the tab names everybody without a reminder, and why\",\n      description:\n        \"For the Monday and the Wednesday of this week, until the morning is over: exactly the people whom the rules above leave out, each with the reason. On Wednesday only the people with a role that can approve timesheets. A deactivated person is not in the tab.\",\n      async check(world) {\n        // One opening reads 20 profiles. So in a big workspace the list is right after some of them.\n        for (let left = Math.ceil(active(world).length / 20); ; left--) {\n          const wrong = await wrongRow(world);\n          if (!wrong || left <= 1) return wrong;\n        }\n      },\n    },\n    {\n      name: \"the tab says when Slack takes no messages\",\n      description:\n        \"Without a token, or after Slack refused the saved one, the tab says so, because then nobody gets a reminder.\",\n      async check(world) {\n        const { saved, refused } = run(world);\n        const silent = !saved || refused;\n        world.compared(Number(silent), \"a token that is missing or refused\");\n        if (!silent) return;\n        const { text } = await tab(world);\n        if (!(saved ? /invalid_auth/ : /Slack is not connected/).test(text))\n          return `The token is ${saved ? \"refused\" : \"missing\"}, but the tab says nothing: ${text.slice(0, 300)}`;\n      },\n    },\n  ],\n  settled: [\n    {\n      name: \"everybody who has something to do gets the reminder\",\n      description:\n        \"In a week in which nothing changes, each person has exactly one message for each morning with something to do. One person whose profile Clockify refuses, or whose time zone nobody knows, keeps nobody else from it. A short fault of Slack costs nobody the reminder. When the job stands still for a whole morning, nobody gets a message for it later, and the tab names these people.\",\n      async check(world) {\n        const { quiet, still, posts } = run(world);\n        const { rows } = await tab(world);\n        const names = labels(world);\n        for (const day of [quiet!, plus(quiet!, 2)])\n          for (const user of readable(world)) {\n            const due = !reason(world, user, day) && busy(world, user, day);\n            world.compared(Number(due), \"a person who has something to do\");\n            const got = posts.filter(\n              (post) =>\n                post.kept && post.userId === user.id && post.day === day,\n            ).length;\n            const missed =\n              still === instant(day, \"09:00:00\", user.settings.timeZone);\n            const wanted = Number(due && !missed);\n            if (got !== wanted)\n              return `${user.name} got ${got} messages on ${weekday(day)} ${day}, not ${wanted}.`;\n            if (\n              due &&\n              missed &&\n              !rows.some(\n                ([on, name, why]) =>\n                  on?.includes(day) &&\n                  name === names.get(user.id) &&\n                  why?.includes(\"12:00\"),\n              )\n            )\n              return `The job stood still in the morning of ${day}, and the tab does not say that ${user.name} got no message.`;\n          }\n      },\n    },\n  ],\n  async setup(world) {\n    // The twin shows a request with time only when its entries have a project and no rate.\n    records(world).entries.length = 0;\n    slack(world);\n    if (world.random.chance(0.8)) await connect(world);\n    // The harness adds a manager of everybody. Without her, the admins get the reminder when Ana is away.\n    const everywhere = active(world).find(\n      ({ id, roles }) => roles?.length && world.everyday(id),\n    );\n    if (everywhere && world.random.chance(0.7))\n      await turn(world, everywhere, \"off\");\n  },\n  async settle(world) {\n    world.clock.clearFaults?.(() => true);\n    const state = run(world);\n    // Slack does not take the first message of this week. The next run sends it again.\n    state.troubles.splice(0, state.troubles.length, \"service_unavailable\");\n    await connect(world);\n    // A Monday that starts nowhere before now, so nothing of its mornings has happened yet.\n    state.quiet = plus(\n      mondayOf(wall(world.now(), \"Etc/GMT-14\").slice(0, 10)),\n      7,\n    );\n    const [monday, wednesday] = [state.quiet, plus(state.quiet, 2)] as const;\n    // One person has a day off or a holiday in this week. Often one timesheet waits and one is approved. When the\n    // manager is off on Wednesday, the admins get the reminder about her team.\n    const { pick, chance } = world.random;\n    const [ana, ivan, lea] = [ANA, IVAN, LEA].map((id) =>\n      active(world).find((user) => user.id === id)!,\n    ) as [User, User, User];\n    const [away, off] = pick<readonly [User, string]>([\n      [ana, wednesday],\n      [ana, wednesday],\n      [ana, monday],\n      [ivan, monday],\n      [lea, monday],\n    ])!;\n    if (chance(0.5)) await addHoliday(world, [off, off], away);\n    else book(world, away, undefined, [off, off], \"APPROVED\");\n    if (chance(0.7)) {\n      const [one, other] = pick([\n        [ivan, lea],\n        [lea, ivan],\n      ] as const)!;\n      submit(world, one, state.quiet, \"TIMESHEET\", \"PENDING\");\n      submit(world, other, state.quiet, \"TIMESHEET\", \"APPROVED\");\n    }\n    /** Whether somebody still waits for a reminder in this morning. */\n    const waits = () =>\n      inTheirMorning(world).some(\n        ({ user, day }) =>\n          !reason(world, user, day) &&\n          busy(world, user, day) &&\n          !state.posts.some(\n            (post) => post.kept && post.userId === user.id && post.day === day,\n          ),\n      );\n    for (const day of [monday, wednesday]) {\n      const starts = readable(world)\n        .filter(({ roles }) => day === monday || roles?.length)\n        .map(({ settings }) => instant(day, \"09:00:00\", settings.timeZone));\n      for (const start of [...new Set(starts)].sort((a, b) => a - b)) {\n        // As in a real morning, a run comes every five minutes. In a big workspace one run takes only some people.\n        let at = start;\n        if (day === monday && start === Math.min(...starts) && chance(0.4)) {\n          state.still = start;\n          at += 3 * HOUR;\n        }\n        do {\n          await runAt(world, at);\n          at += 5 * MINUTE;\n        } while (at < start + 3 * HOUR && waits());\n      }\n    }\n  },\n  steps: [\n    {\n      name: \"a morning passes for somebody\",\n      weight: 5,\n      async run(world) {\n        const { timeZone } = world.random.pick(\n          ours(readable(world), world),\n        )!.settings;\n        const day = nextMorning(world, timeZone);\n        world.note(`the morning of ${day} in ${timeZone}`);\n        for (const time of [\"08:55:00\", \"09:05:00\", \"10:30:00\", \"12:00:00\"])\n          await runAt(world, instant(day, time, timeZone));\n      },\n    },\n    {\n      name: \"somebody books time off, and it is approved\",\n      weight: 3,\n      async run(world) {\n        const user = somebody(world);\n        const hours = world.random.pick<Hours>([\n          undefined,\n          undefined,\n          undefined,\n          \"09-11\",\n          \"09-13\",\n          \"13-17\",\n        ]);\n        const days = someDays(world, user);\n        const requestId = book(world, user, hours, days, \"PENDING\");\n        if (world.random.chance(0.8))\n          await act(world, \"timeOff.changeTimeOffRequestStatus\", {\n            requestId,\n            status: \"APPROVED\",\n          });\n      },\n    },\n    {\n      name: \"a request for time off moves or is refused after all\",\n      async run(world) {\n        const request = world.random.pick(\n          records(world).timeOffRequests.filter(({ id }) => /^d/.test(id)),\n        );\n        if (!request) return;\n        world.note(`changes ${request.id}`);\n        const { timeUnit, timeOffPeriod } = request;\n        // The twin moves the period of a request, but not the hours of a half day.\n        if (timeOffPeriod.halfDay || world.random.chance(0.5))\n          return act(world, \"timeOff.changeTimeOffRequestStatus\", {\n            requestId: request.id,\n            status: \"REJECTED\",\n          });\n        const user = active(world).find(({ id }) => id === request.userId)!;\n        await act(world, \"timeOff.update\", {\n          requestId: request.id,\n          period: periodOf(\n            timeUnit === \"HOURS\" ? \"13-17\" : undefined,\n            someDays(world, user),\n            user.settings.timeZone,\n          ),\n        });\n      },\n    },\n    {\n      name: \"an admin adds a holiday, which sends no event\",\n      async run(world) {\n        const user = world.random.pick(ours(readable(world), world))!;\n        await addHoliday(\n          world,\n          someDays(world, user),\n          world.random.chance(0.5) ? user : undefined,\n        );\n      },\n    },\n    {\n      name: \"an admin removes a holiday\",\n      async run(world) {\n        const holiday = world.random.pick(records(world).holidays);\n        if (holiday) await asAdmin(world, \"DELETE\", `/holidays/${holiday.id}`);\n      },\n    },\n    {\n      name: \"an admin switches somebody off or on\",\n      async run(world) {\n        const user = world.random.pick(ours(active(world), world))!;\n        const off = run(world).switchedOff.has(user.id);\n        await turn(world, user, off ? \"on\" : \"off\");\n      },\n    },\n    {\n      name: \"somebody submits the timesheet of last week\",\n      weight: 2,\n      run(world) {\n        const { pick } = world.random;\n        const user = somebody(world);\n        const { timeZone } = user.settings;\n        submit(\n          world,\n          user,\n          nextMorning(world, timeZone, [\"MONDAY\"]),\n          pick([\"TIMESHEET\", \"TIMESHEET_AND_EXPENSE\", \"EXPENSE\"])!,\n          pick([\"PENDING\", \"PENDING\", \"APPROVED\", \"REJECTED\"])!,\n        );\n      },\n    },\n    {\n      name: \"an approver decides about a timesheet\",\n      async run(world) {\n        const open = world.random.pick(\n          records(world).approvals.filter(\n            ({ status }) => status.state === \"PENDING\",\n          ),\n        );\n        if (!open) return;\n        const state = world.random.pick([\"APPROVED\", \"REJECTED\"])!;\n        await act(world, \"approvals.updateStatus\", {\n          approvalRequestId: open.id,\n          state,\n        });\n        world.note(`${open.id} ${state}`);\n      },\n    },\n    {\n      name: \"an admin changes a profile, which sends no event about it\",\n      async run(world) {\n        const user = world.random.pick(ours(readable(world), world))!;\n        const change = world.random.pick([\n          { weekStart: world.random.pick(WEEKDAYS)! },\n          { workingDays: WEEKDAYS.slice(world.random.int(4), 6) },\n        ])!;\n        await asAdmin(world, \"PATCH\", `/member-profile/${user.id}`, change);\n        world.note(`${user.name} ${JSON.stringify(change)}`);\n      },\n    },\n    {\n      name: \"Slack answers the next message with 200, but not with a success\",\n      weight: 2,\n      run(world) {\n        const trouble = world.random.pick<Trouble>([\n          \"broken-body\",\n          \"internal_error\",\n          \"service_unavailable\",\n        ])!;\n        run(world).troubles.push(trouble);\n        world.note(`Slack: ${trouble}`);\n      },\n    },\n    {\n      name: \"Slack gets a new token, and an admin saves it later or never\",\n      async run(world) {\n        const state = run(world);\n        if (state.saved === state.valid) state.valid += \"1\";\n        else await connect(world);\n        world.note(`Slack takes ${state.valid}, saved is ${state.saved}`);\n      },\n    },\n    {\n      name: \"the Worker starts again\",\n      run: (world) => world.restart({ crash: world.random.chance(0.5) }),\n    },\n  ],\n  faults: [\n    { kind: \"webhook-repeat\" },\n    { kind: \"webhook-lost\" },\n    { kind: \"clockify-429\" },\n    { kind: \"server-error\" },\n  ],\n  emulator: () => ({\n    seed: {\n      users: (\n        [\n          [ANA, \"Ana Lee\", \"Europe/Belgrade\", [IVAN, LEA, OTHER]],\n          [IVAN, \"Ivan Petrov\", \"America/New_York\", []],\n          [LEA, \"Lea Moss\", \"Pacific/Auckland\", []],\n          [NIA, \"Nia Cole\", \"Mars/Olympus\", []],\n          [OMAR, \"Omar Diaz\", \"UTC\", []],\n          [PIA, \"Pia Holt\", \"UTC\", [ANA]],\n        ] as const\n      ).map(([id, name, timeZone, team]) => ({\n        id,\n        name,\n        email: `${name.split(\" \")[0]!.toLowerCase()}@example.com`,\n        status: \"ACTIVE\",\n        settings: { timeZone, weekStart: \"MONDAY\" },\n        memberships: [\n          {\n            targetId: \"000000000000000000000001\",\n            membershipType: \"WORKSPACE\",\n            membershipStatus: id === PIA ? \"INACTIVE\" : \"ACTIVE\",\n          },\n        ],\n        roles: team.length\n          ? [{ role: \"TEAM_MANAGER\", entities: team.map((id) => ({ id })) }]\n          : [],\n      })),\n      memberProfiles: [\n        { id: ANA, weekStart: \"MONDAY\" },\n        // The middle of his last week lies outside the last week of somebody who starts on Monday.\n        { id: IVAN, weekStart: \"THURSDAY\" },\n        {\n          id: LEA,\n          weekStart: \"WEDNESDAY\",\n          workingDays: [\"TUESDAY\", \"WEDNESDAY\", \"THURSDAY\", \"FRIDAY\"],\n        },\n      ],\n    },\n  }),\n  // Clockify refuses the profile of one person, always.\n  transport: async (request, next) =>\n    request.url.endsWith(`/member-profile/${OMAR}`)\n      ? Response.json({ message: \"Access Denied\", code: 403 }, { status: 403 })\n      : next(request),\n});\n",
+    "effects": [
+      {
+        "operation": "approvals.list",
+        "request": "GET /workspaces/{workspaceId}/approval-requests",
+        "effect": "read",
+        "write": false,
+        "evidence": "documented",
+        "scope": "APPROVAL_READ",
+        "scopeEvidence": "recorded",
+        "repeat": "safe",
+        "repeatEvidence": "inferred",
+        "unnamed": false,
+        "callers": ["jobs.remind"]
+      },
+      {
+        "operation": "holidays.list",
+        "request": "GET /workspaces/{workspaceId}/holidays",
+        "effect": "read",
+        "write": false,
+        "evidence": "documented",
+        "scope": "TIME_OFF_READ",
+        "scopeEvidence": "recorded",
+        "repeat": "safe",
+        "repeatEvidence": "inferred",
+        "unnamed": false,
+        "callers": ["components.reminders", "webhooks.timeOff", "jobs.remind"]
+      },
+      {
+        "operation": "memberProfiles.get",
+        "request": "GET /workspaces/{workspaceId}/member-profile/{userId}",
+        "effect": "read",
+        "write": false,
+        "evidence": "documented",
+        "scope": "USER_READ",
+        "scopeEvidence": "recorded",
+        "repeat": "safe",
+        "repeatEvidence": "inferred",
+        "unnamed": false,
+        "callers": ["components.reminders", "webhooks.timeOff", "jobs.remind"]
+      },
+      {
+        "operation": "timeOff.list",
+        "request": "POST /workspaces/{workspaceId}/time-off/requests",
+        "effect": "read",
+        "write": false,
+        "evidence": "documented",
+        "scope": "TIME_OFF_READ",
+        "scopeEvidence": "recorded",
+        "repeat": "safe",
+        "repeatEvidence": "observed",
+        "unnamed": false,
+        "callers": ["components.reminders", "webhooks.timeOff", "jobs.remind"]
+      },
+      {
+        "operation": "userGroups.list",
+        "request": "GET /workspaces/{workspaceId}/user-groups",
+        "effect": "read",
+        "write": false,
+        "evidence": "documented",
+        "scope": "GROUP_READ",
+        "scopeEvidence": "recorded",
+        "repeat": "safe",
+        "repeatEvidence": "inferred",
+        "unnamed": false,
+        "callers": ["components.reminders", "webhooks.timeOff", "jobs.remind"]
+      },
+      {
+        "operation": "users.findUserTeamManagers",
+        "request": "GET /workspaces/{workspaceId}/users/{userId}/managers",
+        "effect": "read",
+        "write": false,
+        "evidence": "documented",
+        "scope": "USER_READ",
+        "scopeEvidence": "recorded",
+        "repeat": "safe",
+        "repeatEvidence": "inferred",
+        "unnamed": false,
+        "callers": ["jobs.remind"]
+      },
+      {
+        "operation": "users.list",
+        "request": "GET /workspaces/{workspaceId}/users",
+        "effect": "read",
+        "write": false,
+        "evidence": "documented",
+        "scope": "USER_READ",
+        "scopeEvidence": "recorded",
+        "repeat": "safe",
+        "repeatEvidence": "inferred",
+        "unnamed": false,
+        "callers": [
+          "actions.switch",
+          "components.reminders",
+          "webhooks.timeOff",
+          "jobs.remind"
+        ]
+      },
+      {
+        "operation": "workspaces.get",
+        "request": "GET /workspaces/{workspaceId}",
+        "effect": "read",
+        "write": false,
+        "evidence": "documented",
+        "scope": "WORKSPACE_READ",
+        "scopeEvidence": "recorded",
+        "repeat": "safe",
+        "repeatEvidence": "inferred",
+        "unnamed": false,
+        "callers": ["components.reminders", "webhooks.timeOff", "jobs.remind"]
+      }
+    ],
+    "handlers": [
+      "actions.switch",
+      "actions.connect",
+      "components.reminders",
+      "webhooks.timeOff",
+      "jobs.remind"
+    ]
+  },
+  "seal": "0d3fe4a64f119e532d2b84d421f844b3ef1b62792b7e31557a8ef2645b16feed"
+}

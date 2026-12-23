@@ -1,12 +1,180 @@
 {
-  "approvedBy": "owner standing approval 2026-12-19, recorded by agent",
-  "approvedAt": "2026-12-21T20:50:13.407Z",
+  "approvedBy": "repository owner, in chat on 2026-12-23, recorded by agent",
+  "approvedAt": "2026-12-23T01:40:23.902Z",
   "mode": "unattended",
-  "digest": "712e9fcd16a7f4f325f51b6a4112edcbe8f5752a78b0b6c99551ca98386d820a",
+  "digest": "f5e47f9ddfb65c62c82e54e69b65be01c925412f5154cb233413d6d5a7d0d18f",
   "files": {
     "workflow/request.md": "8400a77843e3a3ba3e30896651eba4d14ca052a9bf3af93e6dd561055ab81455",
-    "addon.spec.json": "4d5ba94a0c103420e491af298caa1962a6db28a0e40556e7aa2ef96e1bdca565",
-    "workflow/invariants.ts": "c4b01ebf89d46cf5fad97fbad9285a07c8c081cdd2edf5cd12beb5cafa5b50ae",
-    "workflow/PROPOSAL.md": "76c6130032086dfcab4dfe5f4b2cef3435649a0dcdcb7e9c951fdd5fe87ad06e"
-  }
+    "addon.spec.json": "07ffd9d74ee5e2385bb74b121e5b1fb3459d880dc0d51ea564c27f47f9a7e512",
+    "workflow/invariants.ts": "e50fb0197f6ce6814fee979a3859e26ebf3a34b7646abeed9775cd8aac6bc9fa",
+    "workflow/PROPOSAL.md": "def2e4b4965186ecb5627306fbefb89933b9a6c9ed1c5b1c0960909013245a98"
+  },
+  "changes": [
+    "The approval by owner standing approval 2026-12-19, recorded by agent on 2026-12-21T20:50:13.407Z keeps no intact copy of what it approved, so the changes are unknown. Review the whole proposal."
+  ],
+  "approved": {
+    "spec": {
+      "specVersion": 2,
+      "key": "long-entry-flag",
+      "name": "Long entry flag",
+      "description": "Flags each finished time entry longer than an admin-set threshold (default 10 hours) with the tag long-entry, and lists this week's flagged entries on an admin sidebar page.",
+      "minimalSubscriptionPlan": "BASIC",
+      "runtime": "node",
+      "store": "sqlite",
+      "components": {
+        "flagged": {
+          "type": "sidebar",
+          "label": "Long entries",
+          "accessLevel": "ADMINS",
+          "uses": []
+        }
+      },
+      "settings": {
+        "kind": "managed",
+        "tabs": [
+          {
+            "id": "general",
+            "name": "General",
+            "settings": [
+              {
+                "id": "thresholdHours",
+                "name": "Flag entries longer than this many hours",
+                "description": "An empty field counts as 0. With 0, nothing is flagged.",
+                "type": "NUMBER",
+                "value": 10,
+                "fractions": true
+              }
+            ]
+          }
+        ]
+      },
+      "webhooks": {
+        "entries": {
+          "events": [
+            "NEW_TIME_ENTRY",
+            "TIMER_STOPPED",
+            "TIME_ENTRY_UPDATED",
+            "TIME_ENTRY_SPLIT",
+            "TIME_ENTRY_DELETED",
+            "TIME_ENTRY_RESTORED"
+          ],
+          "mode": "reconcile",
+          "uses": [
+            "timeEntries.get",
+            "timeEntries.update",
+            "tags.list",
+            "tags.create"
+          ]
+        }
+      },
+      "migrations": [
+        {
+          "version": 1,
+          "statements": [
+            "CREATE TABLE flagged_entries (workspace_id TEXT NOT NULL, entry_id TEXT NOT NULL, user_id TEXT NOT NULL, start_at TEXT NOT NULL, seconds BIGINT NOT NULL, PRIMARY KEY (workspace_id, entry_id))"
+          ]
+        },
+        {
+          "version": 2,
+          "statements": [
+            "ALTER TABLE flagged_entries ADD COLUMN user_name TEXT NOT NULL DEFAULT ''"
+          ]
+        }
+      ],
+      "decisions": {
+        "period.timeZone": {
+          "choice": "fixed",
+          "by": "defaulted",
+          "reason": "The page's week is computed in UTC and is labelled UTC. Entry starts are shown in UTC to every viewer."
+        },
+        "period.weekStart": {
+          "choice": "monday",
+          "by": "defaulted",
+          "reason": "The week runs from Monday 00:00 UTC for seven days. An entry belongs to the week in which it starts."
+        },
+        "period.runningTimers": {
+          "choice": "skipped",
+          "by": "defaulted",
+          "reason": "An entry without an end is never long: it gets no tag and no row."
+        },
+        "period.entryTypes": {
+          "choice": "all",
+          "by": "defaulted",
+          "reason": "The request names no type, so a break or a holiday longer than the threshold is flagged too."
+        },
+        "people.viewers": {
+          "choice": "admins",
+          "by": "answered",
+          "reason": "The request asks to show the list to admins."
+        },
+        "settings.zero": {
+          "choice": "off",
+          "by": "defaulted",
+          "reason": "An emptied field must not flag every entry. With 0, the page says that no threshold is set."
+        },
+        "records.deletedEntries": {
+          "choice": "follow",
+          "by": "defaulted",
+          "reason": "A deleted entry's row is removed at once. Clockify reports a restored entry, and the add-on checks it again."
+        }
+      }
+    },
+    "invariants": "import {\n  defineInvariants,\n  type InvariantWorld,\n} from \"@apet97/clockify-addon-sdk/testing\";\nimport { sql } from \"@apet97/clockify-addon-sdk/stores/sql\";\n\nconst SECOND = 1000;\nconst HOUR = 3600 * SECOND;\nconst DAY = 24 * HOUR;\nconst TAG = \"long-entry\";\nconst DEFAULT_THRESHOLD = 10;\n\ninterface TwinEntry {\n  readonly id: string;\n  readonly userId: string;\n  readonly workspaceId: string;\n  readonly description?: string | null;\n  readonly tagIds?: readonly string[] | null;\n  readonly timeInterval: {\n    readonly start: string;\n    readonly end?: string | null;\n  };\n}\n\ninterface Saved {\n  /** Whether the entry was longer than the threshold in force when a user last saved it. */\n  readonly long: boolean;\n  readonly description: string;\n  readonly start: string;\n  readonly end: string;\n}\n\n/** What the steps did in one run: the threshold the admin set, what users last saved and the day the run began. */\nconst runs = new WeakMap<\n  object,\n  {\n    threshold: number;\n    saved: Map<string, Saved>;\n    before: Set<string>;\n    slots: number;\n    day: number;\n  }\n>();\nfunction run(world: InvariantWorld) {\n  let state = runs.get(world.clock);\n  if (!state)\n    runs.set(\n      world.clock,\n      (state = {\n        threshold: DEFAULT_THRESHOLD,\n        saved: new Map(),\n        before: new Set(),\n        slots: 0,\n        day: Math.floor(world.now() / DAY) * DAY,\n      }),\n    );\n  return state;\n}\n\n/** The threshold in whole seconds: 8.2 * 3600 is 29519.999999999996. With a threshold of 0 no entry is long. */\nconst limit = (world: InvariantWorld) =>\n  Math.round(run(world).threshold * 3600) || Infinity;\n\n/** Monday 00:00 UTC of the week that holds an instant, computed here rather than by the add-on. */\nfunction weekOf(instant: number) {\n  const day = Math.floor(instant / DAY);\n  // 1970-01-01 was a Thursday: day 0 is three days after a Monday.\n  return (day - ((day + 3) % 7)) * DAY;\n}\n\n/** An instant as the page shows it: the UTC date and minute. */\nconst minute = (instant: string) =>\n  new Date(Date.parse(instant)).toISOString().slice(0, 16).replace(\"T\", \" \");\n\nconst secondsOf = ({ timeInterval: { start, end } }: TwinEntry) =>\n  Math.round((Date.parse(end!) - Date.parse(start)) / 1000);\n\nfunction twinEntries(world: InvariantWorld): Map<string, TwinEntry> {\n  return new Map(\n    (world.clock.state.entries as TwinEntry[])\n      .filter((entry) => entry.workspaceId === world.workspaceId)\n      .map((entry) => [entry.id, entry]),\n  );\n}\n\nfunction flagTags(world: InvariantWorld) {\n  return (\n    world.clock.state.tags as {\n      id: string;\n      name: string;\n      workspaceId?: string;\n    }[]\n  ).filter(\n    (tag) =>\n      tag.name === TAG &&\n      (tag.workspaceId === undefined || tag.workspaceId === world.workspaceId),\n  );\n}\n\nconst flagged = (world: InvariantWorld, entry: TwinEntry) => {\n  const ids = new Set(flagTags(world).map((tag) => tag.id));\n  return (entry.tagIds ?? []).some((id) => ids.has(id));\n};\n\n/** The rows the page lists from, for every week. */\nasync function listed(world: InvariantWorld) {\n  const rows = await world.db.run(\n    sql(\n      \"SELECT entry_id, user_id, start_at, seconds FROM flagged_entries WHERE workspace_id = ?\",\n      [world.workspaceId],\n    ),\n  );\n  return rows.map((row) => ({\n    id: String(row.entry_id),\n    userId: String(row.user_id),\n    start: String(row.start_at),\n    seconds: Number(row.seconds),\n  }));\n}\n\nasync function send(\n  world: InvariantWorld,\n  userId: string,\n  method: string,\n  path: string,\n  body?: unknown,\n) {\n  const response = await world.userFetch(userId)(\n    new Request(`${world.clock.url}/workspaces/${world.workspaceId}${path}`, {\n      method,\n      headers: { \"x-api-key\": \"local\", \"content-type\": \"application/json\" },\n      ...(body !== undefined && { body: JSON.stringify(body) }),\n    }),\n  );\n  if (!response.ok)\n    throw new Error(`${method} ${path} returned ${response.status}.`);\n  return response;\n}\n\n/**\n * A length in seconds, most often at the threshold in force. An entry of exactly the threshold is not long, and one that\n * is a second longer is, so a threshold or a length that is rounded shows.\n */\nfunction seconds(world: InvariantWorld) {\n  const at = limit(world);\n  const lengths = [3600, 26 * 3600];\n  if (at < Infinity) lengths.push(at, at + 1);\n  return world.random.pick(lengths)!;\n}\n\n/** Save a finished entry as a user would, and remember whether it is long under the current threshold. */\nfunction remember(\n  world: InvariantWorld,\n  id: string,\n  start: number,\n  length: number,\n  description: string,\n) {\n  run(world).saved.set(id, {\n    long: length > limit(world),\n    description,\n    start: new Date(start).toISOString(),\n    end: new Date(start + length * SECOND).toISOString(),\n  });\n}\n\n/**\n * Remember what people saved in the steps of the harness. The rules are checked after each step, and only a step of this\n * file changes the threshold, so the threshold now is the one that was in force at the save.\n */\nfunction rememberEveryday(world: InvariantWorld) {\n  const { saved, before } = run(world);\n  for (const [id, { description, timeInterval }] of twinEntries(world)) {\n    const { start, end } = timeInterval;\n    if (!end || before.has(id) || !world.everyday(id)) continue;\n    const known = saved.get(id);\n    if (\n      known?.description === (description ?? \"\") &&\n      same(known.start, start) &&\n      same(known.end, end)\n    )\n      continue;\n    const length = (Date.parse(end) - Date.parse(start)) / SECOND;\n    remember(world, id, Date.parse(start), length, description ?? \"\");\n  }\n}\n\nconst same = (a: string, b: string) => Date.parse(a) === Date.parse(b);\n\n/** The entries that the steps of this file saved. */\nconst ownSaved = (world: InvariantWorld) =>\n  [...run(world).saved.keys()].filter((id) => !world.everyday(id));\n\nexport const invariants = defineInvariants({\n  setup(world) {\n    run(world).before = new Set(twinEntries(world).keys());\n  },\n  invariants: [\n    {\n      name: \"an entry carries the long-entry tag exactly when it was longer than the threshold\",\n      description:\n        \"Each entry a user saved carries the long-entry tag if and only if it was longer than the threshold in force when the user last saved it. With a threshold of 0, which Clockify sends for an empty field, no entry gets the tag.\",\n      check(world) {\n        rememberEveryday(world);\n        const entries = twinEntries(world);\n        for (const [id, saved] of run(world).saved) {\n          const entry = entries.get(id);\n          if (!entry) continue;\n          world.compared(\n            Number(saved.long),\n            \"an entry longer than the threshold\",\n          );\n          if (flagged(world, entry) !== saved.long)\n            return `Entry ${id} (${secondsOf(entry) / 3600} h) ${saved.long ? \"lacks\" : \"carries\"} the ${TAG} tag.`;\n        }\n      },\n    },\n    {\n      name: \"flagging changes nothing else on the entry\",\n      description:\n        \"The description, start and end of each entry are what the user last saved.\",\n      check(world) {\n        const entries = twinEntries(world);\n        for (const [id, saved] of run(world).saved) {\n          const entry = entries.get(id);\n          if (!entry) continue;\n          world.compared(\n            Number(flagged(world, entry)),\n            \"an entry that the add-on flagged\",\n          );\n          if ((entry.description ?? \"\") !== saved.description)\n            return `Entry ${id} has description ${JSON.stringify(entry.description)}, not ${JSON.stringify(saved.description)}.`;\n          if (\n            !same(entry.timeInterval.start, saved.start) ||\n            !same(entry.timeInterval.end ?? \"\", saved.end)\n          )\n            return `Entry ${id} moved to ${entry.timeInterval.start} - ${entry.timeInterval.end}.`;\n        }\n      },\n    },\n    {\n      name: \"the workspace has at most one long-entry tag\",\n      description:\n        \"Repeated or concurrent deliveries never create a second tag named long-entry.\",\n      check(world) {\n        const count = flagTags(world).length;\n        world.compared(count, \"a tag named long-entry\");\n        if (count > 1) return `${count} tags are named ${TAG}.`;\n      },\n    },\n    {\n      name: \"the admin page lists exactly the flagged entries\",\n      description:\n        \"The add-on's list holds every existing entry that carries the long-entry tag, with its user, start and length, and nothing else.\",\n      async check(world) {\n        const entries = twinEntries(world);\n        const rows = await listed(world);\n        const ids = new Set(rows.map((row) => row.id));\n        world.compared(rows.length, \"a flagged entry\");\n        for (const row of rows) {\n          const entry = entries.get(row.id);\n          if (!entry) return `Entry ${row.id} is listed but was deleted.`;\n          if (!flagged(world, entry))\n            return `Entry ${row.id} is listed without the ${TAG} tag.`;\n          if (\n            row.userId !== entry.userId ||\n            !same(row.start, entry.timeInterval.start) ||\n            row.seconds !== secondsOf(entry)\n          )\n            return `Entry ${row.id} is listed as ${JSON.stringify(row)}, but Clockify has ${entry.userId}, ${entry.timeInterval.start}, ${secondsOf(entry)} s.`;\n        }\n        for (const id of run(world).saved.keys()) {\n          const entry = entries.get(id);\n          if (entry && flagged(world, entry) && !ids.has(id))\n            return `Flagged entry ${id} is not listed.`;\n        }\n      },\n    },\n    {\n      name: \"the admin page shows the flagged entries of the current week\",\n      description:\n        \"The page names the week (Monday to Sunday, UTC) that holds the current time, and lists exactly the flagged entries that start in that week, each with the name of its person.\",\n      async check(world) {\n        const week = weekOf(world.now());\n        const response = await world.clock.sendComponent(\"/components/flagged\");\n        // The week changed while the page was made: the next check compares it.\n        if (weekOf(world.now()) !== week) return;\n        if (!response.ok) return `The page answered ${response.status}.`;\n        const texts = (await response.text())\n          .split(/<[^>]+>/)\n          .map((text) => text.replace(/\\s+/g, \" \").trim());\n        const monday = new Date(week).toISOString().slice(0, 10);\n        const named = /start in the week of (\\S+) \\(UTC\\)/.exec(\n          texts.join(\" \"),\n        )?.[1];\n        if (named !== monday)\n          return `The page names the week of ${named}, but the current time is in the week of ${monday}.`;\n        const shown = texts\n          .flatMap((text) => {\n            const [, person, start] =\n              /^(.+) · (\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d) UTC · /.exec(text) ?? [];\n            return person ? [`${person} at ${start}`] : [];\n          })\n          .sort();\n        const people = new Map(\n          (world.clock.state.users as { id: string; name: string }[]).map(\n            ({ id, name }) => [id, name],\n          ),\n        );\n        const expected = [...twinEntries(world).values()]\n          .filter((entry) => {\n            const start = Date.parse(entry.timeInterval.start);\n            return (\n              flagged(world, entry) && start >= week && start < week + 7 * DAY\n            );\n          })\n          .map(\n            (entry) =>\n              `${people.get(entry.userId)} at ${minute(entry.timeInterval.start)}`,\n          )\n          .sort();\n        world.compared(\n          expected.length,\n          \"a flagged entry that starts in the current week\",\n        );\n        if (shown.join(\"; \") !== expected.join(\"; \"))\n          return `The page of the week of ${monday} shows [${shown.join(\"; \")}], but the flagged entries that start in it are [${expected.join(\"; \")}].`;\n      },\n    },\n  ],\n  steps: [\n    {\n      name: \"a user saves a finished entry\",\n      weight: 4,\n      async run(world) {\n        const userId = world.random.pick(world.people())!;\n        // Each new entry gets its own two-day slot, so no two entries overlap, whatever their lengths. The slots\n        // lie around the day the run began (0, -2, +2, -4, +4 days and so on), so some entries start in the\n        // current week and some in the weeks beside it.\n        const slot = run(world).slots++;\n        const days = (slot % 2 ? -1 : 1) * Math.ceil(slot / 2) * 2;\n        const start = run(world).day + days * DAY + world.random.int(12) * HOUR;\n        const length = seconds(world);\n        // The twin answers a create only with a description, as its recordings have one.\n        const description = world.random.pick([\n          \"Night shift\",\n          \"Travel\",\n          \"Support\",\n        ])!;\n        const response = await send(world, userId, \"POST\", \"/time-entries\", {\n          start: new Date(start).toISOString(),\n          end: new Date(start + length * SECOND).toISOString(),\n          description,\n        });\n        const created = (await response.json()) as TwinEntry;\n        remember(world, created.id, start, length, description);\n        world.note(`${userId} saved ${created.id} (${length} s)`);\n      },\n    },\n    {\n      name: \"a user changes the length of an entry\",\n      weight: 2,\n      async run(world) {\n        const id = world.random.pick(ownSaved(world));\n        const entry = id && twinEntries(world).get(id);\n        if (!entry) return;\n        const saved = run(world).saved.get(entry.id)!;\n        const start = Date.parse(entry.timeInterval.start);\n        const length = seconds(world);\n        // A user's PUT without tagIds clears the entry's tags, as Clockify does.\n        await send(world, entry.userId, \"PUT\", `/time-entries/${entry.id}`, {\n          start: entry.timeInterval.start,\n          end: new Date(start + length * SECOND).toISOString(),\n          description: saved.description,\n        });\n        remember(world, entry.id, start, length, saved.description);\n        world.note(`${entry.id} now ${length} s`);\n      },\n    },\n    {\n      name: \"a user deletes an entry\",\n      async run(world) {\n        const id = world.random.pick(ownSaved(world));\n        const entry = id && twinEntries(world).get(id);\n        if (!entry) return;\n        await send(world, entry.userId, \"DELETE\", `/time-entries/${entry.id}`);\n        run(world).saved.delete(entry.id);\n        world.note(`deleted ${entry.id}`);\n      },\n    },\n    {\n      name: \"a delivery arrives twice\",\n      async run(world) {\n        world.repeatWebhooks();\n        world.note(\"the next delivery repeats\");\n      },\n    },\n    {\n      name: \"an admin changes the threshold\",\n      async run(world) {\n        // The setting takes fractions, and 0 flags nothing.\n        const value = world.random.pick([0, 7.5, 8.2, 12])!;\n        const response = await world.clock.sendLifecycle(\"SETTINGS_UPDATED\", {\n          settings: [\n            {\n              id: \"thresholdHours\",\n              name: \"Flag entries longer than this many hours\",\n              value,\n            },\n          ],\n        });\n        if (!response.ok)\n          throw new Error(`SETTINGS_UPDATED returned ${response.status}.`);\n        run(world).threshold = value;\n        world.note(`threshold ${value} h`);\n      },\n    },\n  ],\n  faults: [{ kind: \"webhook-repeat\" }],\n});\n",
+    "effects": [
+      {
+        "operation": "tags.create",
+        "request": "POST /workspaces/{workspaceId}/tags",
+        "effect": "create",
+        "write": true,
+        "evidence": "documented",
+        "scope": "TAG_WRITE",
+        "scopeEvidence": "recorded",
+        "repeat": "safe",
+        "repeatEvidence": "observed",
+        "unnamed": false,
+        "callers": ["webhooks.entries"]
+      },
+      {
+        "operation": "tags.list",
+        "request": "GET /workspaces/{workspaceId}/tags",
+        "effect": "read",
+        "write": false,
+        "evidence": "documented",
+        "scope": "TAG_READ",
+        "scopeEvidence": "recorded",
+        "repeat": "safe",
+        "repeatEvidence": "inferred",
+        "unnamed": false,
+        "callers": ["webhooks.entries"]
+      },
+      {
+        "operation": "timeEntries.get",
+        "request": "GET /workspaces/{workspaceId}/time-entries/{timeEntryId}",
+        "effect": "read",
+        "write": false,
+        "evidence": "documented",
+        "scope": "TIME_ENTRY_READ",
+        "scopeEvidence": "recorded",
+        "repeat": "safe",
+        "repeatEvidence": "inferred",
+        "unnamed": false,
+        "callers": ["webhooks.entries"]
+      },
+      {
+        "operation": "timeEntries.update",
+        "request": "PUT /workspaces/{workspaceId}/time-entries/{timeEntryId}",
+        "effect": "update",
+        "write": true,
+        "evidence": "documented",
+        "scope": "TIME_ENTRY_WRITE",
+        "scopeEvidence": "recorded",
+        "repeat": "safe",
+        "repeatEvidence": "observed",
+        "unnamed": false,
+        "callers": ["webhooks.entries"]
+      }
+    ],
+    "handlers": ["components.flagged", "webhooks.entries"]
+  },
+  "seal": "d57e7194fd7c8ce0c955caa62a273db54ca4270bf4a3fa826e03c72e1b152382"
 }

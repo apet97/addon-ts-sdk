@@ -1,12 +1,137 @@
 {
-  "approvedBy": "Your Name",
-  "approvedAt": "2026-12-19T21:12:28.880Z",
-  "mode": "attended",
-  "digest": "23e96fbe8cb15b99c934709a4de774bb7472a6d83708d2ab5f4625ca09faf7d1",
+  "approvedBy": "repository owner, in chat on 2026-12-23, recorded by agent",
+  "approvedAt": "2026-12-23T01:40:20.162Z",
+  "mode": "unattended",
+  "digest": "b5e9e95faaaf188b3ec05360b16ebc707bcf12baba2cdcdb009a30843a306464",
   "files": {
     "workflow/request.md": "d37a197b2f6c7b22c2c73d25927ae25b21e66ce0177963895f88c2449475fff5",
-    "addon.spec.json": "ea2e179b2552feee44aa3b8dd56e15be590c26b1bfc165450b869a12527283b2",
-    "workflow/invariants.ts": "81d94931e96cd4137fec957270cf260a3c2a8be550402fce9564a678b15bf023",
-    "workflow/PROPOSAL.md": "52130815754bafc3793a604089304e1d4b9ae74b55a37efa7405b1b2da3270cd"
-  }
+    "addon.spec.json": "d46d4548c8f2e71b1b37b04f81baa969640fe564eb2e45aff10e563d8ffd71e0",
+    "workflow/invariants.ts": "98c602a829e3f7a348ba7dfce0fa23b21777e402a42888fccf1e87fcf0a0ac48",
+    "workflow/PROPOSAL.md": "8c225eba629307cf723c76be9cec48341153d4f4058f5f799d571e28084cf362"
+  },
+  "changes": [
+    "The approval by Your Name on 2026-12-19T21:12:28.880Z keeps no intact copy of what it approved, so the changes are unknown. Review the whole proposal."
+  ],
+  "approved": {
+    "spec": {
+      "specVersion": 2,
+      "key": "short-entries",
+      "name": "Short entries",
+      "description": "Lists finished time entries shorter than an admin-set minimum on an admin sidebar page. It keeps the length of each finished entry, so a changed minimum applies at once.",
+      "runtime": "node",
+      "store": "sqlite",
+      "components": {
+        "review": {
+          "type": "sidebar",
+          "label": "Short entries",
+          "accessLevel": "ADMINS",
+          "uses": ["workspaces.get"]
+        }
+      },
+      "settings": {
+        "kind": "managed",
+        "tabs": [
+          {
+            "id": "general",
+            "name": "General",
+            "settings": [
+              {
+                "id": "minimumMinutes",
+                "name": "Shortest real entry, in minutes",
+                "type": "NUMBER",
+                "value": 5,
+                "fractions": true
+              }
+            ]
+          }
+        ]
+      },
+      "webhooks": {
+        "entries": {
+          "events": [
+            "NEW_TIME_ENTRY",
+            "TIMER_STOPPED",
+            "TIME_ENTRY_UPDATED",
+            "TIME_ENTRY_SPLIT",
+            "TIME_ENTRY_DELETED",
+            "TIME_ENTRY_RESTORED"
+          ],
+          "mode": "reconcile",
+          "uses": ["timeEntries.get"]
+        }
+      },
+      "migrations": [
+        {
+          "version": 1,
+          "statements": [
+            "CREATE TABLE entry_lengths (workspace_id TEXT NOT NULL, entry_id TEXT NOT NULL, user_id TEXT NOT NULL, seconds BIGINT NOT NULL, PRIMARY KEY (workspace_id, entry_id))"
+          ]
+        },
+        {
+          "version": 2,
+          "statements": [
+            "ALTER TABLE entry_lengths ADD COLUMN user_name TEXT NOT NULL DEFAULT ''"
+          ]
+        }
+      ],
+      "decisions": {
+        "period.runningTimers": {
+          "choice": "skipped",
+          "by": "answered",
+          "reason": "The request asks for finished entries. An entry with no end is not stored."
+        },
+        "period.entryTypes": {
+          "choice": "all",
+          "by": "defaulted",
+          "reason": "The request names no type, so a short break is listed too."
+        },
+        "people.viewers": {
+          "choice": "admins",
+          "by": "answered",
+          "reason": "The request asks for an admin-only page."
+        },
+        "settings.zero": {
+          "choice": "value",
+          "by": "defaulted",
+          "reason": "No entry is shorter than 0 minutes, so with 0 the page lists none."
+        },
+        "records.deletedEntries": {
+          "choice": "follow",
+          "by": "answered",
+          "reason": "The request says to take a deleted entry off the list. A restored entry comes back with its own event."
+        }
+      }
+    },
+    "invariants": "import {\n  defineInvariants,\n  type InvariantWorld,\n} from \"@apet97/clockify-addon-sdk/testing\";\nimport { sql } from \"@apet97/clockify-addon-sdk/stores/sql\";\n\nconst SECOND = 1000;\nconst MINUTE = 60 * SECOND;\nconst DEFAULT_MINIMUM = 5;\n\ninterface TwinEntry {\n  readonly id: string;\n  readonly userId: string;\n  readonly workspaceId: string;\n  readonly timeInterval: {\n    readonly start: string;\n    readonly end?: string | null;\n  };\n}\n\n/** What the steps did in one run: the minimum the admin set, the entries users saved, and those from before. */\nconst runs = new WeakMap<\n  object,\n  { minimum: number; touched: Set<string>; before: Set<string> }\n>();\nfunction run(world: InvariantWorld) {\n  let state = runs.get(world.clock);\n  if (!state)\n    runs.set(\n      world.clock,\n      (state = {\n        minimum: DEFAULT_MINIMUM,\n        touched: new Set(),\n        before: new Set(),\n      }),\n    );\n  return state;\n}\n\nconst secondsOf = ({ timeInterval: { start, end } }: TwinEntry) =>\n  Math.max(0, Math.round((Date.parse(end!) - Date.parse(start)) / 1000));\n\n/** The minimum in whole seconds: 8.3 * 60 is 498.00000000000006. */\nconst limit = (world: InvariantWorld) => Math.round(run(world).minimum * 60);\n\nfunction twin(world: InvariantWorld): Map<string, TwinEntry> {\n  return new Map(\n    (world.clock.state.entries as TwinEntry[])\n      .filter((entry) => entry.workspaceId === world.workspaceId)\n      .map((entry) => [entry.id, entry]),\n  );\n}\n\n/** The entries that the add-on keeps and that are shorter than the minimum the admin last set. */\nasync function listed(world: InvariantWorld) {\n  const rows = await world.db.run(\n    sql(\n      \"SELECT entry_id, seconds FROM entry_lengths WHERE workspace_id = ? AND seconds < ?\",\n      [world.workspaceId, limit(world)],\n    ),\n  );\n  return rows.map((row) => ({\n    id: String(row.entry_id),\n    seconds: Number(row.seconds),\n  }));\n}\n\nasync function send(\n  world: InvariantWorld,\n  userId: string,\n  method: string,\n  path: string,\n  body?: unknown,\n) {\n  const response = await world.userFetch(userId)(\n    new Request(`${world.clock.url}/workspaces/${world.workspaceId}${path}`, {\n      method,\n      headers: { \"x-api-key\": \"local\", \"content-type\": \"application/json\" },\n      ...(body !== undefined && { body: JSON.stringify(body) }),\n    }),\n  );\n  if (!response.ok)\n    throw new Error(`${method} ${path} returned ${response.status}.`);\n  return response;\n}\n\n/** A change that people make in Clockify's own pages, where the public API has no request for it. Returns the record. */\nasync function act(\n  world: InvariantWorld,\n  change: \"timeEntries.restore\" | \"timeEntries.split\",\n  timeEntryId: string,\n) {\n  const clock = world.clock as unknown as {\n    act(\n      change: string,\n      input: { timeEntryId: string },\n    ): Promise<{ record: unknown }>;\n  };\n  return (await clock.act(change, { timeEntryId })).record;\n}\n\n/** A user gives an entry another length. */\nasync function resize(world: InvariantWorld, entry: TwinEntry) {\n  const { start } = entry.timeInterval;\n  const length = seconds(world);\n  await send(world, entry.userId, \"PUT\", `/time-entries/${entry.id}`, {\n    start,\n    end: new Date(Date.parse(start) + length * SECOND).toISOString(),\n  });\n  world.note(`${entry.id} now ${length} s`);\n}\n\n/**\n * A length, most often at the minimum in force. An entry of exactly the minimum is not short, and one that is a second\n * shorter is, so a minimum that is rounded shows. Every entry has a length, also with a minimum of 0.\n */\nfunction seconds(world: InvariantWorld) {\n  const at = Math.max(limit(world), 2);\n  return world.random.pick([at - 1, at, 5400])!;\n}\n\nfunction finishedTouched(world: InvariantWorld) {\n  const entries = twin(world);\n  return [...run(world).touched]\n    .map((id) => entries.get(id))\n    .filter((entry): entry is TwinEntry => Boolean(entry?.timeInterval.end));\n}\n\n/** The finished entries that somebody saved since the installation, in a step of this file or of the harness. */\nfunction finishedSaved(world: InvariantWorld) {\n  const { before, touched } = run(world);\n  return [...twin(world).values()].filter(\n    ({ id, timeInterval }) =>\n      timeInterval.end &&\n      (touched.has(id) || (world.everyday(id) && !before.has(id))),\n  );\n}\n\nexport const invariants = defineInvariants({\n  setup(world) {\n    run(world).before = new Set(twin(world).keys());\n  },\n  invariants: [\n    {\n      name: \"only entries shorter than the minimum are listed\",\n      description:\n        \"Every listed entry still exists in Clockify, is finished, has the listed duration and is shorter than the current minimum.\",\n      async check(world) {\n        const entries = twin(world);\n        const rows = await listed(world);\n        world.compared(rows.length, \"an entry on the list\");\n        for (const row of rows) {\n          const entry = entries.get(row.id);\n          if (!entry)\n            return `Entry ${row.id} is listed but was deleted in Clockify.`;\n          if (!entry.timeInterval.end)\n            return `Entry ${row.id} is listed while its timer runs.`;\n          if (secondsOf(entry) !== row.seconds)\n            return `Entry ${row.id} is listed with ${row.seconds} s, but Clockify has ${secondsOf(entry)} s.`;\n          if (row.seconds >= limit(world))\n            return `Entry ${row.id} (${row.seconds} s) is not shorter than the minimum of ${limit(world)} s.`;\n        }\n      },\n    },\n    {\n      name: \"every short entry a user saved is listed\",\n      description:\n        \"A finished entry saved during the run and shorter than the minimum appears on the page, once.\",\n      async check(world) {\n        const ids = new Set((await listed(world)).map(({ id }) => id));\n        const short = finishedSaved(world).filter(\n          (entry) => secondsOf(entry) < limit(world),\n        );\n        world.compared(\n          short.length,\n          \"a saved entry that is shorter than the minimum\",\n        );\n        const missing = short.filter((entry) => !ids.has(entry.id));\n        if (missing.length)\n          return `${missing.length} short entries are missing from the list, such as ${missing[0]!.id}.`;\n      },\n    },\n    {\n      name: \"the admin page shows the short entries\",\n      description:\n        \"The page names the minimum that the admin last set. It lists exactly the finished entries that users saved during the run and that are shorter, each with its person and its length, the shortest first.\",\n      async check(world) {\n        const response = await world.clock.sendComponent(\"/components/review\");\n        if (!response.ok) return `The page answered ${response.status}.`;\n        const texts = (await response.text())\n          .split(/<[^>]+>/)\n          .map((text) => text.replace(/\\s+/g, \" \").trim());\n        const { minimum } = run(world);\n        const named = /entries shorter than (\\S+) minutes/.exec(\n          texts.join(\" \"),\n        )?.[1];\n        if (Number(named) !== minimum)\n          return `The page names a minimum of ${named} min, not ${minimum} min.`;\n        const shown = texts.filter((text) => / · \\d+ min \\d+ s$/.test(text));\n        const people = world.clock.state.users as {\n          id: string;\n          name: string;\n        }[];\n        const expected = finishedSaved(world)\n          .map((entry) => ({ ...entry, length: secondsOf(entry) }))\n          .filter(({ length }) => length < limit(world))\n          .sort((a, b) => a.length - b.length)\n          .map(({ userId, length }) => {\n            const person = people.find(({ id }) => id === userId)?.name;\n            return `${person} · ${Math.floor(length / 60)} min ${length % 60} s`;\n          });\n        world.compared(expected.length, \"a short entry on the page\");\n        // Entries of the same length have no order among them.\n        const lengths = (rows: string[]) =>\n          rows.map((row) => row.split(\"·\")[1]);\n        if (\n          [...shown].sort().join() !== [...expected].sort().join() ||\n          lengths(shown).join() !== lengths(expected).join()\n        )\n          return `With a minimum of ${minimum} min the page shows [${shown.join(\"; \")}], but the short entries are [${expected.join(\"; \")}].`;\n      },\n    },\n  ],\n  steps: [\n    {\n      name: \"a user saves a finished entry\",\n      weight: 4,\n      async run(world) {\n        const userId = world.random.pick(world.people())!;\n        const start = Date.UTC(\n          2026,\n          0,\n          1 + world.random.int(28),\n          8 + world.random.int(8),\n        );\n        const length = seconds(world);\n        const response = await send(world, userId, \"POST\", \"/time-entries\", {\n          start: new Date(start).toISOString(),\n          end: new Date(start + length * SECOND).toISOString(),\n          description: \"Invariant step\",\n        });\n        const created = (await response.json()) as TwinEntry;\n        run(world).touched.add(created.id);\n        world.note(`${userId} saved ${created.id} (${length} s)`);\n      },\n    },\n    {\n      name: \"a user changes the length of an entry\",\n      weight: 2,\n      async run(world) {\n        const entry = world.random.pick(finishedTouched(world));\n        if (entry) await resize(world, entry);\n      },\n    },\n    {\n      name: \"a user deletes an entry\",\n      async run(world) {\n        const entry = world.random.pick(finishedTouched(world));\n        if (!entry) return;\n        await send(world, entry.userId, \"DELETE\", `/time-entries/${entry.id}`);\n        run(world).touched.delete(entry.id);\n        world.note(`deleted ${entry.id}`);\n      },\n    },\n    {\n      name: \"a user starts a timer and stops it\",\n      async run(world) {\n        const userId = world.random.pick(world.people())!;\n        const length = seconds(world);\n        const end = Math.floor(world.now() / MINUTE) * MINUTE;\n        const response = await send(world, userId, \"POST\", \"/time-entries\", {\n          start: new Date(end - length * SECOND).toISOString(),\n          description: \"Invariant step\",\n        });\n        const started = (await response.json()) as TwinEntry;\n        await send(world, userId, \"PATCH\", `/user/${userId}/time-entries`, {\n          end: new Date(end).toISOString(),\n        });\n        run(world).touched.add(started.id);\n        world.note(`${userId} stopped ${started.id} after ${length} s`);\n      },\n    },\n    {\n      name: \"a user deletes an entry and restores it\",\n      async run(world) {\n        const entry = world.random.pick(finishedTouched(world));\n        if (!entry) return;\n        await send(world, entry.userId, \"DELETE\", `/time-entries/${entry.id}`);\n        await act(world, \"timeEntries.restore\", entry.id);\n        world.note(`deleted and restored ${entry.id}`);\n      },\n    },\n    {\n      name: \"a user splits an entry in half and changes the new half\",\n      async run(world) {\n        const entry = world.random.pick(finishedTouched(world));\n        // The page counts whole seconds, so each half gets whole seconds.\n        if (!entry || !secondsOf(entry) || secondsOf(entry) % 2) return;\n        const parts = await act(world, \"timeEntries.split\", entry.id);\n        world.note(`split ${entry.id}`);\n        const half = (parts as TwinEntry[])[1]!;\n        await resize(world, half);\n        run(world).touched.add(half.id);\n      },\n    },\n    {\n      name: \"a delivery arrives twice\",\n      async run(world) {\n        world.repeatWebhooks();\n        world.note(\"the next delivery repeats\");\n      },\n    },\n    {\n      name: \"an admin changes the minimum\",\n      async run(world) {\n        // The setting takes fractions. Clockify stores an emptied field as 0.\n        const value = world.random.pick([0, 2.5, 8.3, 60])!;\n        const response = await world.clock.sendLifecycle(\"SETTINGS_UPDATED\", {\n          settings: [\n            {\n              id: \"minimumMinutes\",\n              name: \"Shortest real entry, in minutes\",\n              value,\n            },\n          ],\n        });\n        if (!response.ok)\n          throw new Error(`SETTINGS_UPDATED returned ${response.status}.`);\n        run(world).minimum = value;\n        world.note(`minimum ${value} min`);\n      },\n    },\n  ],\n  faults: [{ kind: \"webhook-repeat\" }],\n});\n",
+    "effects": [
+      {
+        "operation": "timeEntries.get",
+        "request": "GET /workspaces/{workspaceId}/time-entries/{timeEntryId}",
+        "effect": "read",
+        "write": false,
+        "evidence": "documented",
+        "scope": "TIME_ENTRY_READ",
+        "scopeEvidence": "recorded",
+        "repeat": "safe",
+        "repeatEvidence": "inferred",
+        "unnamed": false,
+        "callers": ["webhooks.entries"]
+      },
+      {
+        "operation": "workspaces.get",
+        "request": "GET /workspaces/{workspaceId}",
+        "effect": "read",
+        "write": false,
+        "evidence": "documented",
+        "scope": "WORKSPACE_READ",
+        "scopeEvidence": "recorded",
+        "repeat": "safe",
+        "repeatEvidence": "inferred",
+        "unnamed": false,
+        "callers": ["components.review"]
+      }
+    ],
+    "handlers": ["components.review", "webhooks.entries"]
+  },
+  "seal": "31c8b38c76039de3d3c8660970fc2365b3c2f9a3b84272fd3dc8e5a698810e11"
 }

@@ -1,0 +1,403 @@
+{
+  "approvedBy": "repository owner, in chat on 2026-12-23, recorded by agent",
+  "approvedAt": "2026-12-23T01:40:33.392Z",
+  "mode": "unattended",
+  "digest": "4aee29d7d376a7f8447c6d5f2ac8a7e18fd9370e97b1f794bc3aabedb3f99ea5",
+  "files": {
+    "workflow/request.md": "92b75df6744bfc5455d5f0ce2b6ab53ac7d50f0e2f486ab9663a813586ae553b",
+    "addon.spec.json": "82b5098758f7531e8b04e959c2aa58ef7c485e14471f9b1f36eb3a76c8ded354",
+    "workflow/invariants.ts": "83337df815b9c5ea0eb7e83a23a8e41737c749d284d8a17d35a5a2884b1bc0c3",
+    "workflow/PROPOSAL.md": "98aeb25b7fd9942dd0bd47d1e43b018c418158b03501b4d75ff47fbb599ac459"
+  },
+  "approved": {
+    "spec": {
+      "specVersion": 2,
+      "key": "calendar-import",
+      "name": "Calendar import",
+      "description": "Each person brings their own calendar into Clockify: rules choose the project and tags, and one button accepts a checked day or week.",
+      "icon": "icon.svg",
+      "minimalSubscriptionPlan": "BASIC",
+      "runtime": "node",
+      "store": "sqlite",
+      "outside": {
+        "calendar": {
+          "address": { "typedBy": "EVERYONE" },
+          "reads": [
+            "the title, the times and the repeat rules of each event in the person's own calendar"
+          ],
+          "answers": {
+            "": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Example//Calendar//EN\r\nBEGIN:VEVENT\r\nUID:call@example.com\r\nSUMMARY:Acme call\r\nDTSTART:20260105T090000Z\r\nDTEND:20260105T100000Z\r\nRRULE:FREQ=WEEKLY\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+          }
+        }
+      },
+      "components": {
+        "calendar": {
+          "type": "sidebar",
+          "label": "Calendar import",
+          "accessLevel": "EVERYONE",
+          "uses": [
+            "users.getCurrentUser",
+            "workspaces.get",
+            "projects.list",
+            "tags.list",
+            "timeEntries.listForUser",
+            "timeEntries.get"
+          ],
+          "actions": {
+            "connect": {},
+            "addRule": {
+              "uses": ["projects.list", "tags.list", "tasks.list"],
+              "body": {
+                "keyword": "string",
+                "project": "string",
+                "task": "string?",
+                "tags": "string[]?"
+              }
+            },
+            "removeRule": { "body": { "keyword": "string" } },
+            "accept": {
+              "uses": [
+                "users.getCurrentUser",
+                "workspaces.get",
+                "projects.list",
+                "tags.list",
+                "timeEntries.listForUser",
+                "timeEntries.get",
+                "timeEntries.create",
+                "timeEntries.update",
+                "timeEntries.delete"
+              ],
+              "body": { "day": "date", "span": "string", "plan": "string" }
+            },
+            "choose": {
+              "uses": ["timeEntries.get"],
+              "body": { "event": "string", "day": "date", "choice": "string" }
+            }
+          }
+        }
+      },
+      "migrations": [
+        {
+          "version": 1,
+          "statements": [
+            "CREATE TABLE calendar_rules (workspace_id TEXT NOT NULL, user_id TEXT NOT NULL, keyword TEXT NOT NULL, project_id TEXT NOT NULL, task_id TEXT, task_name TEXT, tag_ids TEXT NOT NULL, PRIMARY KEY (workspace_id, user_id, keyword))",
+            "CREATE TABLE calendar_pieces (workspace_id TEXT NOT NULL, user_id TEXT NOT NULL, occurrence TEXT NOT NULL, piece_day TEXT NOT NULL, state TEXT NOT NULL CHECK (state IN ('creating', 'unsure', 'written', 'out')), entry_id TEXT, origin TEXT, written TEXT NOT NULL, next TEXT, changed_at BIGINT NOT NULL, PRIMARY KEY (workspace_id, user_id, occurrence, piece_day))",
+            "CREATE TABLE calendar_people (workspace_id TEXT NOT NULL, user_id TEXT NOT NULL, capacity_ms BIGINT, working_days TEXT, PRIMARY KEY (workspace_id, user_id))"
+          ]
+        }
+      ],
+      "decisions": {
+        "period.timeZone": {
+          "choice": "viewer",
+          "by": "defaulted",
+          "reason": "Each person sees only their own calendar and entries, so a day is a day in their own time zone."
+        },
+        "period.weekStart": {
+          "choice": "profile",
+          "by": "defaulted",
+          "reason": "The week that a person accepts is the week that Clockify shows them."
+        },
+        "period.runningTimers": {
+          "choice": "skipped",
+          "by": "defaulted",
+          "reason": "An event has an end, so a running timer is never equal to one. The entry of an event whose timer a person started again counts as their edit."
+        },
+        "period.entryTypes": {
+          "choice": "all",
+          "by": "defaulted",
+          "reason": "The add-on looks for an entry that is already there, whatever its type. It writes entries of the usual type, REGULAR."
+        },
+        "people.viewers": {
+          "choice": "own",
+          "by": "defaulted",
+          "reason": "A calendar is private. Each person sees and accepts only their own, and an admin sees no other calendar, rule or plan."
+        },
+        "records.archivedProjects": {
+          "choice": "active-only",
+          "by": "defaulted",
+          "reason": "A rule offers active projects only, because Clockify refuses a member's entry on an archived one."
+        },
+        "records.handEdits": {
+          "choice": "keep",
+          "by": "defaulted",
+          "reason": "The person decided last in Clockify, so their edit stays, also when the event changes later. The page says so."
+        },
+        "request.measure": {
+          "choice": "clockify",
+          "by": "defaulted",
+          "reason": "A normal working day starts at the start of the day in the person's profile (09:00 without one) and lasts their daily capacity, on their working days. Clockify shows a member profile to admins only, so an hourly job reads the capacity and the days of each person who connected a calendar."
+        },
+        "settings.change": {
+          "choice": "custom",
+          "by": "defaulted",
+          "reason": "A new rule or a new working day shows its changes in the plan of each day that the person opens, also a past one. No entry changes before the person accepts that plan."
+        },
+        "records.duplicates": {
+          "choice": "all-fields",
+          "by": "defaulted",
+          "reason": "An entry of the person with the same start, end, description, project, task and tags is the entry of the event. The add-on makes no second one, and never changes or deletes theirs."
+        }
+      },
+      "questions": {
+        "allDayBreak": {
+          "question": "Does a normal working day have a break?",
+          "options": {
+            "none": "One entry with the daily capacity, from the start of the day. The profile says 8 hours, so the entry is 09:00 to 17:00.",
+            "half-hour": "Two entries with a break of 30 minutes between them."
+          },
+          "choice": "none",
+          "by": "defaulted",
+          "reason": "The Clockify profile names no break. One entry of the daily capacity gives the right total."
+        },
+        "allDayFreeDay": {
+          "question": "What happens to an all-day event on a day without work, such as a Sunday?",
+          "options": {
+            "nothing": "No entry. The page names the day and says why.",
+            "entry": "An entry of a normal working day."
+          },
+          "choice": "nothing",
+          "by": "defaulted",
+          "reason": "A conference from Friday to Monday is two working days, not four."
+        },
+        "eventWithoutRule": {
+          "question": "What happens to an event without a matching rule?",
+          "options": {
+            "stays": "It stays out of Clockify. The page lists it, so that the person can add a rule.",
+            "no-project": "An entry without a project."
+          },
+          "choice": "stays",
+          "by": "defaulted",
+          "reason": "An admin can read each entry in Clockify, and a visit to the doctor must not get there by itself. An entry that is already there keeps its project when no rule matches a new title."
+        },
+        "eventOverMidnight": {
+          "question": "What happens to an event over midnight?",
+          "options": {
+            "one": "One entry on the day of its start. An event of more than 24 hours counts as whole days.",
+            "split": "One entry for each day."
+          },
+          "choice": "one",
+          "by": "defaulted",
+          "reason": "The entry then looks like the event. More than 24 hours in a row are no working time."
+        },
+        "winningRule": {
+          "question": "Which rule wins when two rules match a title?",
+          "options": {
+            "longest": "The rule with the longest keyword. Of two with the same length, the first in the alphabet.",
+            "newest": "The rule that was added last."
+          },
+          "choice": "longest",
+          "by": "defaulted",
+          "reason": "The longer keyword says more about the event, and the order of the rules then does not matter."
+        },
+        "deletedEvent": {
+          "question": "Does the entry of a deleted event go?",
+          "options": {
+            "goes": "The next accept deletes the entry. The page shows it first. An entry that the person changed stays.",
+            "stays": "The entry stays in Clockify."
+          },
+          "choice": "goes",
+          "by": "defaulted",
+          "reason": "Clockify follows the calendar, and the person sees each deletion before it happens."
+        },
+        "otherCalendar": {
+          "question": "What happens to the entries when a person saves the address of another calendar?",
+          "options": {
+            "stay": "When the new calendar has none of the imported events, the entries stay and the add-on lets go of them.",
+            "go": "The next accept deletes them, because the events are gone."
+          },
+          "choice": "stay",
+          "by": "defaulted",
+          "reason": "A new calendar does not undo the work of last month."
+        },
+        "billable": {
+          "question": "Is an entry from the calendar billable?",
+          "options": {
+            "project": "It is billable when its project is.",
+            "never": "It is never billable."
+          },
+          "choice": "project",
+          "by": "defaulted",
+          "reason": "Clockify does the same when a person picks a project."
+        }
+      },
+      "jobs": {
+        "workdays": {
+          "every": "hour",
+          "uses": ["workspaces.get", "memberProfiles.get"]
+        }
+      }
+    },
+    "invariants": "import {\n  defineInvariants,\n  type InvariantWorld,\n} from \"@apet97/clockify-addon-sdk/testing\";\n\nconst MINUTE = 60_000;\nconst HOUR = 60 * MINUTE;\nconst DAY = 24 * HOUR;\nconst WEEK = 7 * DAY;\nconst PAGE = \"/components/calendar\";\n/** The weeks of the events, counted from the week in which the run begins. A series has one occurrence in each of two. */\nconst WEEKS = [0, 1, 2];\n\ninterface TwinEntry {\n  readonly id: string;\n  readonly userId: string;\n  readonly description?: string | null;\n  readonly projectId?: string | null;\n  readonly timeInterval: {\n    readonly start: string;\n    readonly end?: string | null;\n  };\n}\n\n/** An event in the calendar of a person. `name` is in its title at all times and tells it from every other event. */\ninterface Event {\n  readonly name: string;\n  readonly kind: \"single\" | \"night\" | \"series\" | \"allDay\" | \"private\";\n  title: string;\n  /** The start in UTC, or midnight of an all-day event. */\n  start: number;\n  length: number;\n  gone: boolean;\n}\ninterface Person {\n  readonly id: string;\n  readonly address: string;\n  readonly events: Event[];\n}\ninterface Run {\n  readonly people: Person[];\n  readonly project: string;\n  /** A Tuesday at 00:00 UTC in the first week of the run. */\n  readonly base: number;\n  /** The entries as a person left them in Clockify. Null for a deleted one. */\n  readonly own: Map<string, string | null>;\n  /** The occurrences about which the person decided: an edit, a deletion, or left out. */\n  readonly decided: Set<string>;\n  readonly leftOut: Set<string>;\n  /** What an accept wrote although it had to write nothing. */\n  readonly wrong: string[];\n  stale: number;\n  broken: number;\n  count: number;\n}\nconst runs = new WeakMap<object, Run>();\nconst run = (world: InvariantWorld) => runs.get(world.clock) as Run;\n\nconst entriesOf = (world: InvariantWorld, userId: string) =>\n  (world.clock.state.entries as TwinEntry[]).filter(\n    (entry) => entry.userId === userId,\n  );\nconst contentOf = ({ description, projectId, timeInterval }: TwinEntry) =>\n  JSON.stringify([\n    description,\n    projectId,\n    Date.parse(timeInterval.start),\n    Date.parse(timeInterval.end ?? \"\"),\n  ]);\n/** The entries of an event, whoever changed them. */\nconst named = (world: InvariantWorld, person: Person, { name }: Event) =>\n  entriesOf(world, person.id).filter(({ description }) =>\n    ` ${description} `.includes(` ${name} `),\n  );\n/** Each occurrence stays in its week, so the week tells the occurrences of a series apart. */\nconst occurrenceOf = (world: InvariantWorld, event: Event, start: number) =>\n  event.kind === \"series\"\n    ? `${event.name}/${Math.round((start - run(world).base) / WEEK - 0.2)}`\n    : event.name;\n\nconst compact = (at: number) =>\n  new Date(at).toISOString().slice(0, 19).replace(/[-:]/g, \"\");\nfunction fileOf({ events }: Person) {\n  const lines = events\n    .filter(({ gone }) => !gone)\n    .flatMap(({ name, kind, title, start, length }) => [\n      \"BEGIN:VEVENT\",\n      `UID:${name}@calendar`,\n      `SUMMARY:${title}`,\n      ...(kind === \"allDay\"\n        ? [\n            `DTSTART;VALUE=DATE:${compact(start).slice(0, 8)}`,\n            `DTEND;VALUE=DATE:${compact(start + length).slice(0, 8)}`,\n          ]\n        : [`DTSTART:${compact(start)}Z`, `DTEND:${compact(start + length)}Z`]),\n      ...(kind === \"series\" ? [\"RRULE:FREQ=WEEKLY;COUNT=2\"] : []),\n      \"END:VEVENT\",\n    ]);\n  return [\"BEGIN:VCALENDAR\", ...lines, \"END:VCALENDAR\", \"\"].join(\"\\r\\n\");\n}\n\nconst unescaped = (text: string) =>\n  text.replaceAll(\"&quot;\", '\"').replaceAll(\"&amp;\", \"&\");\n/** Open the page of a person as Clockify does. Undefined when Clockify or the calendar failed. */\nasync function open(world: InvariantWorld, person: Person, day: string) {\n  const response = await world.clock.sendComponent(\n    `${PAGE}?day=${day}&span=week`,\n    { user: person.id } as never,\n  );\n  if (!response.ok) return undefined;\n  const html = await response.text();\n  const rows = [...html.matchAll(/<tr[^>]*>(.*?)<\\/tr>/gs)].map(\n    ([, row = \"\"]) => ({\n      text: row.replace(/<[^>]+>/g, \" \").replace(/\\s+/g, \" \"),\n      event: unescaped(/name=\"event\"[^>]*value=\"([^\"]*)\"/.exec(row)?.[1] ?? \"\"),\n      day: /name=\"day\"[^>]*value=\"([^\"]*)\"/.exec(row)?.[1],\n      choice: /name=\"choice\"[^>]*value=\"([^\"]*)\"/.exec(row)?.[1],\n    }),\n  );\n  return {\n    html,\n    rows,\n    plan: /name=\"plan\"[^>]*value=\"([^\"]*)\"/.exec(html)?.[1],\n  };\n}\nconst dayText = (at: number) => new Date(at).toISOString().slice(0, 10);\nconst dayIn = (world: InvariantWorld, week: number) =>\n  dayText(run(world).base + week * WEEK + DAY);\nconst accept = (\n  world: InvariantWorld,\n  person: Person,\n  day: string,\n  plan: string,\n) =>\n  world.action(\n    \"/actions/accept\",\n    { day, span: \"week\", plan },\n    { user: person.id },\n  );\n\n/** Put an event into the calendar of a person. */\nfunction put(\n  world: InvariantWorld,\n  person: Person,\n  kind: Event[\"kind\"],\n  day: number,\n) {\n  const name = `e${++run(world).count}`;\n  const start = {\n    single: day + (14 + world.random.int(4)) * HOUR,\n    series: day + (14 + world.random.int(4)) * HOUR,\n    private: day + 15 * HOUR,\n    night: day + 22 * HOUR,\n    allDay: day,\n  }[kind];\n  const length = { allDay: DAY, night: 5 * HOUR }[kind as \"night\"] ?? HOUR;\n  const title = `${kind === \"private\" ? \"Doctor\" : \"Acme\"} ${name} ${kind}`;\n  person.events.push({ name, kind, title, start, length, gone: false });\n  world.note(`${title} at ${new Date(start).toISOString()}`);\n}\n\nconst pickPerson = (world: InvariantWorld) =>\n  world.random.pick(run(world).people) as Person;\nconst pickEvent = (world: InvariantWorld, person: Person) =>\n  world.random.pick(person.events.filter(({ gone }) => !gone));\n/** An entry of an event, about which the person has not decided yet. */\nfunction pickEntry(world: InvariantWorld, person: Person) {\n  const found = person.events.flatMap((event) =>\n    named(world, person, event).map((entry) => ({\n      entry,\n      key: occurrenceOf(world, event, Date.parse(entry.timeInterval.start)),\n    })),\n  );\n  return world.random.pick(\n    found.filter(({ key }) => !run(world).decided.has(key)),\n  );\n}\nasync function asUser(\n  world: InvariantWorld,\n  person: Person,\n  method: string,\n  path: string,\n  body?: object,\n) {\n  const response = await world.userFetch(person.id)(\n    new Request(`${world.clock.url}/workspaces/${world.workspaceId}${path}`, {\n      method,\n      headers: { \"x-api-key\": \"local\", \"content-type\": \"application/json\" },\n      ...(body && { body: JSON.stringify(body) }),\n    }),\n  );\n  if (!response.ok)\n    throw new Error(`${method} ${path} returned ${response.status}.`);\n}\n\n/** Do what must write nothing, and note each entry that changed. */\nasync function mustNotWrite(\n  world: InvariantWorld,\n  person: Person,\n  what: string,\n  work: () => Promise<unknown>,\n) {\n  const before = entriesOf(world, person.id).map(contentOf).join();\n  await work();\n  if (entriesOf(world, person.id).map(contentOf).join() !== before)\n    run(world).wrong.push(what);\n}\n\n/** The local hour and minute of an instant for a person. */\nfunction clockOf(world: InvariantWorld, person: Person, instant: string) {\n  const user = (\n    world.clock.state.users as {\n      id: string;\n      settings?: { timeZone?: string };\n    }[]\n  ).find(({ id }) => id === person.id);\n  return new Date(instant).toLocaleTimeString(\"en-GB\", {\n    timeZone: user?.settings?.timeZone ?? \"UTC\",\n    timeStyle: \"short\",\n  });\n}\n\n/** Whether the entry is what the event says now. */\nfunction matches(\n  world: InvariantWorld,\n  person: Person,\n  event: Event,\n  entry: TwinEntry,\n) {\n  const start = Date.parse(entry.timeInterval.start);\n  const length = Date.parse(entry.timeInterval.end ?? \"\") - start;\n  if (\n    entry.description !== event.title ||\n    entry.projectId !== run(world).project\n  )\n    return false;\n  if (event.kind === \"allDay\")\n    return (\n      length === 8 * HOUR &&\n      clockOf(world, person, entry.timeInterval.start) === \"09:00\"\n    );\n  return (\n    length === event.length &&\n    (event.kind === \"series\"\n      ? (start - event.start) % WEEK === 0\n      : start === event.start)\n  );\n}\n\nexport const invariants = defineInvariants({\n  async setup(world) {\n    const { state, userId } = world.clock;\n    const projects = state.projects as { id: string; name: string }[];\n    const users = state.users as { id: string; name: string }[];\n    const ids = [userId, users.find(({ name }) => name === \"Other User\")?.id];\n    const people = ids.flatMap((id, index) =>\n      id\n        ? [\n            {\n              id,\n              address: `https://calendar.example.com/secret-${index}/basic.ics`,\n              events: [],\n            },\n          ]\n        : [],\n    );\n    const today = Math.floor(world.now() / DAY);\n    runs.set(world.clock, {\n      people,\n      project: projects.find(({ name }) => name === \"Public Project\")?.id ?? \"\",\n      // 1970-01-06 was a Tuesday.\n      base: (today - ((((today - 5) % 7) + 7) % 7)) * DAY,\n      own: new Map(),\n      decided: new Set(),\n      leftOut: new Set(),\n      wrong: [],\n      stale: 0,\n      broken: 0,\n      count: 0,\n    });\n    world.outside.answer = ({ path }) => {\n      const person = people.find(({ address }) => address.endsWith(path));\n      return person ? new Response(fileOf(person)) : 404;\n    };\n    for (const { id, address } of people) {\n      for (const [path, body] of [\n        [\"connect\", { address }],\n        [\"addRule\", { keyword: \"Acme\", project: run(world).project }],\n      ] as const) {\n        const response = await world.action(`/actions/${path}`, body, {\n          user: id,\n        });\n        if (!response.ok)\n          throw new Error(`${path} returned ${await response.text()}`);\n      }\n      await world.finished(`workdays-${id}`);\n    }\n    // Everybody has accepted a week before the run begins, so each later change of an event meets an entry.\n    for (const person of people) {\n      for (const [index, kind] of (\n        [\"single\", \"series\", \"allDay\"] as const\n      ).entries())\n        put(world, person, kind, run(world).base + index * DAY);\n      const day = dayIn(world, 0);\n      const page = await open(world, person, day);\n      const answer = await accept(world, person, day, page?.plan ?? \"\");\n      const text = await answer.text();\n      if (!text.includes(\"created\"))\n        throw new Error(`The first accept wrote nothing: ${text}`);\n    }\n  },\n  invariants: [\n    {\n      name: \"no event is in Clockify twice\",\n      description:\n        \"Each occurrence of an event has at most one entry, also after it moved, its series moved, an answer was lost or two people pressed at once.\",\n      check(world) {\n        let compared = 0;\n        for (const person of run(world).people)\n          for (const event of person.events) {\n            const seen = new Set<string>();\n            for (const entry of named(world, person, event)) {\n              compared++;\n              const key = occurrenceOf(\n                world,\n                event,\n                Date.parse(entry.timeInterval.start),\n              );\n              if (seen.has(key))\n                return `${event.title} (${key}) has two entries.`;\n              seen.add(key);\n            }\n          }\n        world.compared(compared, \"an entry of an event\");\n      },\n    },\n    {\n      name: \"an edit in Clockify wins\",\n      description:\n        \"An entry that a person changed stays exactly as they left it. One that they deleted does not come back.\",\n      check(world) {\n        const { own, people } = run(world);\n        world.compared(own.size, \"an entry that a person changed or deleted\");\n        const entries = people.flatMap(({ id }) => entriesOf(world, id));\n        for (const [id, content] of own) {\n          const entry = entries.find((item) => item.id === id);\n          if ((entry ? contentOf(entry) : null) !== content)\n            return `The person left the entry ${id} as ${content}, and it is ${entry ? contentOf(entry) : \"gone\"}.`;\n        }\n      },\n    },\n    {\n      name: \"an event that a person left out stays out\",\n      description: \"No accept writes an entry for it, also after it moved.\",\n      check(world) {\n        const { leftOut, people } = run(world);\n        world.compared(leftOut.size, \"an event that a person left out\");\n        for (const person of people)\n          for (const event of person.events)\n            for (const entry of named(world, person, event)) {\n              const start = Date.parse(entry.timeInterval.start);\n              if (leftOut.has(occurrenceOf(world, event, start)))\n                return `${event.title} was left out and has an entry.`;\n            }\n      },\n    },\n    {\n      name: \"an event without a rule stays out of Clockify\",\n      description: \"Its title is in no entry, where an admin could read it.\",\n      check(world) {\n        let compared = 0;\n        for (const person of run(world).people)\n          for (const event of person.events) {\n            if (event.kind !== \"private\") continue;\n            compared++;\n            if (named(world, person, event).length)\n              return `${event.title} has no rule and has an entry.`;\n          }\n        world.compared(compared, \"an event without a rule\");\n      },\n    },\n    {\n      name: \"an old plan and a broken calendar write nothing\",\n      description:\n        \"An accept writes only the plan that the person saw. A calendar service that fails, answers HTML or gives half a file changes no entry.\",\n      check(world) {\n        const { wrong, stale, broken } = run(world);\n        world.compared(stale, \"an accept of an old plan\");\n        world.compared(broken, \"an accept without a whole calendar\");\n        return wrong[0];\n      },\n    },\n    {\n      name: \"nobody else sees a calendar\",\n      description:\n        \"The page of a person names no event of another person, also when an admin opens it. The database holds no address and no title.\",\n      async check(world) {\n        const { people } = run(world);\n        const events = people.flatMap(({ events }) => events);\n        world.compared(events.length, \"an event of a person\");\n        for (const person of people) {\n          const page = await open(world, person, dayIn(world, 0));\n          for (const other of people) {\n            if (page?.html.includes(other.address))\n              return \"A page shows the address of a calendar.\";\n            const seen =\n              other !== person &&\n              other.events.find(({ name }) => page?.html.includes(`${name} `));\n            if (seen) return `Another person sees ${seen.title}.`;\n          }\n        }\n        for (const table of [\n          \"calendar_pieces\",\n          \"calendar_people\",\n          \"calendar_rules\",\n          \"clockify_addon_data\",\n        ]) {\n          const rows = JSON.stringify(\n            await world.db.run({\n              sql: `SELECT * FROM ${table} WHERE workspace_id = ?`,\n              params: [world.workspaceId],\n            }),\n          );\n          if (\n            rows.includes(\"calendar.example.com\") ||\n            events.some(({ title }) => rows.includes(title))\n          )\n            return `The table ${table} holds an address or a title.`;\n        }\n      },\n    },\n  ],\n  settled: [\n    {\n      name: \"after the accept each event has its one entry\",\n      description:\n        \"When a person accepted every week, each event with a rule has one entry with its title, project and times. An all-day event has a normal working day. A deleted event has none.\",\n      check(world) {\n        let compared = 0;\n        for (const person of run(world).people)\n          for (const event of person.events) {\n            if (event.kind === \"private\") continue;\n            const entries = named(world, person, event);\n            const keys = new Set(\n              event.gone\n                ? []\n                : event.kind === \"series\"\n                  ? [0, 1].map((week) =>\n                      occurrenceOf(world, event, event.start + week * WEEK),\n                    )\n                  : [event.name],\n            );\n            for (const entry of entries) {\n              const start = Date.parse(entry.timeInterval.start);\n              const key = occurrenceOf(world, event, start);\n              if (run(world).decided.has(key)) continue;\n              compared++;\n              if (!keys.has(key))\n                return `${event.title} is not in the calendar and has an entry at ${entry.timeInterval.start}.`;\n              if (!matches(world, person, event, entry))\n                return `The entry of ${event.title} is ${contentOf(entry)}, and the event is ${JSON.stringify(event)}.`;\n              keys.delete(key);\n            }\n            for (const key of keys)\n              if (!run(world).decided.has(key))\n                return `${event.title} (${key}) has no entry.`;\n          }\n        world.compared(compared, \"an entry of an accepted event\");\n      },\n    },\n  ],\n  /** Each person opens every week, looks for entries that Clockify did not confirm, and accepts. */\n  async settle(world) {\n    await world.advance(5 * MINUTE);\n    for (const person of run(world).people)\n      for (const week of WEEKS)\n        // Each round meets at most one of the faults that still wait.\n        for (let round = 0; round < 10; round++) {\n          const day = dayIn(world, week);\n          const page = await open(world, person, day);\n          let again = !page;\n          for (const row of page?.rows ?? []) {\n            if (row.choice !== \"in\" || !row.text.includes(\"did not say\"))\n              continue;\n            const event = person.events.find(({ name }) =>\n              row.text.includes(`${name} `),\n            );\n            const at = Date.parse(row.day ?? day);\n            const there =\n              event &&\n              named(world, person, event).some(\n                (entry) =>\n                  occurrenceOf(\n                    world,\n                    event,\n                    Date.parse(entry.timeInterval.start),\n                  ) === occurrenceOf(world, event, at + 12 * HOUR),\n              );\n            if (event && there)\n              run(world).decided.add(\n                occurrenceOf(world, event, at + 12 * HOUR),\n              );\n            else {\n              again = true;\n              await world.action(\n                \"/actions/choose\",\n                { event: row.event, day: row.day, choice: \"in\" },\n                { user: person.id },\n              );\n            }\n          }\n          if (again) continue;\n          if (!page?.plan) break;\n          await accept(world, person, day, page.plan);\n        }\n  },\n  steps: [\n    {\n      name: \"a person puts an event into their calendar\",\n      weight: 4,\n      run(world) {\n        const person = pickPerson(world);\n        const kind = world.random.pick([\n          \"single\",\n          \"single\",\n          \"night\",\n          \"series\",\n          \"series\",\n          \"allDay\",\n          \"private\",\n        ] as const)!;\n        const day = world.random.int(3) * DAY + world.random.int(2) * WEEK;\n        put(world, person, kind, run(world).base + day);\n      },\n    },\n    {\n      name: \"a person changes an event in their calendar\",\n      weight: 3,\n      run(world) {\n        const event = pickEvent(world, pickPerson(world));\n        if (!event) return;\n        const change = world.random.pick([\n          \"move\",\n          \"move\",\n          \"shorten\",\n          \"rename\",\n          \"delete\",\n        ]);\n        if (change === \"delete\") event.gone = true;\n        else if (change === \"rename\")\n          event.title = event.title.replace(/( new)?$/, \" new\");\n        else if (change === \"shorten\" && event.kind !== \"allDay\")\n          event.length = 30 * MINUTE;\n        else {\n          // A series moves as a whole, so each original start changes. A single event can also go to the next week.\n          const today = Math.floor(event.start / DAY) * DAY;\n          const weekday = (today - run(world).base) % WEEK;\n          const next = event.kind === \"series\" ? 0 : world.random.int(2) * WEEK;\n          event.start += world.random.int(3) * DAY - weekday + next;\n          // Only the weeks of WEEKS are accepted at the end.\n          if (event.start > run(world).base + 2 * WEEK) event.start -= WEEK;\n        }\n        world.note(\n          `${change} ${event.title}: ${new Date(event.start).toISOString()}`,\n        );\n      },\n    },\n    {\n      name: \"a person accepts a week\",\n      weight: 5,\n      async run(world) {\n        const person = pickPerson(world);\n        const day = dayIn(world, world.random.int(3));\n        const page = await open(world, person, day);\n        if (!page?.plan) return;\n        // A second press at the same time must not write a second entry.\n        const presses = world.random.chance(0.2) ? 2 : 1;\n        const answers = await Promise.all(\n          Array.from({ length: presses }, () =>\n            accept(world, person, day, page.plan ?? \"\"),\n          ),\n        );\n        for (const answer of answers) world.note(await answer.text());\n      },\n    },\n    {\n      name: \"a person accepts a plan that is old\",\n      weight: 2,\n      async run(world) {\n        const person = pickPerson(world);\n        const page = await open(world, person, dayIn(world, 0));\n        const name = `e${++run(world).count}`;\n        // The calendar gets a new event in the week that the person looks at.\n        person.events.push({\n          name,\n          kind: \"single\",\n          title: `Acme ${name} late`,\n          start: run(world).base + DAY + 15 * HOUR,\n          length: HOUR,\n          gone: false,\n        });\n        if (!page?.plan) return;\n        run(world).stale++;\n        await mustNotWrite(\n          world,\n          person,\n          \"An accept of an old plan wrote.\",\n          () => accept(world, person, dayIn(world, 0), page.plan ?? \"\"),\n        );\n      },\n    },\n    {\n      name: \"the calendar service does not give a whole calendar\",\n      weight: 2,\n      async run(world) {\n        const person = pickPerson(world);\n        const page = await open(world, person, dayIn(world, 0));\n        const { answer } = world.outside;\n        const half = fileOf(person).slice(0, -20);\n        const broken = world.random.pick([\n          () => new Response(half),\n          () => new Response(\"<!doctype html><title>Sign in</title>\"),\n          () => 503,\n          () => \"broken-body\" as const,\n        ])!;\n        world.outside.answer = broken;\n        try {\n          run(world).broken++;\n          await mustNotWrite(\n            world,\n            person,\n            \"An accept without a whole calendar wrote.\",\n            () =>\n              accept(world, person, dayIn(world, 0), page?.plan ?? \"nothing\"),\n          );\n        } finally {\n          world.outside.answer = answer;\n        }\n      },\n    },\n    {\n      name: \"a person edits or deletes the entry of an event in Clockify\",\n      weight: 3,\n      async run(world) {\n        const person = pickPerson(world);\n        const { entry, key } = pickEntry(world, person) ?? {};\n        if (!entry || !key) return;\n        const { own, decided } = run(world);\n        decided.add(key);\n        if (world.random.chance(0.3)) {\n          await asUser(world, person, \"DELETE\", `/time-entries/${entry.id}`);\n          own.set(entry.id, null);\n          world.note(`deleted ${entry.description}`);\n          return;\n        }\n        const { start, end } = entry.timeInterval;\n        await asUser(world, person, \"PUT\", `/time-entries/${entry.id}`, {\n          start,\n          end,\n          projectId: entry.projectId,\n          description: `${entry.description} by hand`,\n        });\n        const now = entriesOf(world, person.id).find(\n          ({ id }) => id === entry.id,\n        );\n        if (now) own.set(entry.id, contentOf(now));\n        world.note(`edited ${entry.description}`);\n      },\n    },\n    {\n      name: \"a person leaves an event out\",\n      weight: 2,\n      async run(world) {\n        const person = pickPerson(world);\n        const page = await open(\n          world,\n          person,\n          dayIn(world, world.random.int(2)),\n        );\n        const row = world.random.pick(\n          page?.rows.filter(({ choice }) => choice === \"out\") ?? [],\n        );\n        const event = person.events.find(({ name }) =>\n          row?.text.includes(`${name} `),\n        );\n        if (!row?.day || !event) return;\n        const answer = await world.action(\n          \"/actions/choose\",\n          { event: row.event, day: row.day, choice: \"out\" },\n          { user: person.id },\n        );\n        if (!answer.ok) return;\n        const key = occurrenceOf(world, event, Date.parse(row.day) + 12 * HOUR);\n        run(world).leftOut.add(key);\n        run(world).decided.add(key);\n        world.note(`left out ${event.title} (${key})`);\n      },\n    },\n  ],\n  faults: [\n    { kind: \"clockify-429\" },\n    { kind: \"proxy-429\", operation: \"timeEntries.create\" },\n    { kind: \"disconnect-after-write\", operation: \"timeEntries.create\" },\n    { kind: \"timeout-after-write\", operation: \"timeEntries.update\" },\n    { kind: \"after-write\", operation: \"timeEntries.delete\" },\n    { kind: \"before-write\", operation: \"timeEntries.create\" },\n    { kind: \"server-error\", operation: \"timeEntries.listForUser\" },\n  ],\n});\n",
+    "effects": [
+      {
+        "operation": "memberProfiles.get",
+        "request": "GET /workspaces/{workspaceId}/member-profile/{userId}",
+        "effect": "read",
+        "write": false,
+        "evidence": "documented",
+        "scope": "USER_READ",
+        "scopeEvidence": "recorded",
+        "repeat": "safe",
+        "repeatEvidence": "inferred",
+        "unnamed": false,
+        "callers": ["jobs.workdays"]
+      },
+      {
+        "operation": "projects.list",
+        "request": "GET /workspaces/{workspaceId}/projects",
+        "effect": "read",
+        "write": false,
+        "evidence": "documented",
+        "scope": "PROJECT_READ",
+        "scopeEvidence": "recorded",
+        "repeat": "safe",
+        "repeatEvidence": "inferred",
+        "unnamed": false,
+        "callers": [
+          "components.calendar.actions.addRule",
+          "components.calendar.actions.accept",
+          "components.calendar"
+        ]
+      },
+      {
+        "operation": "tags.list",
+        "request": "GET /workspaces/{workspaceId}/tags",
+        "effect": "read",
+        "write": false,
+        "evidence": "documented",
+        "scope": "TAG_READ",
+        "scopeEvidence": "recorded",
+        "repeat": "safe",
+        "repeatEvidence": "inferred",
+        "unnamed": false,
+        "callers": [
+          "components.calendar.actions.addRule",
+          "components.calendar.actions.accept",
+          "components.calendar"
+        ]
+      },
+      {
+        "operation": "tasks.list",
+        "request": "GET /workspaces/{workspaceId}/projects/{projectId}/tasks",
+        "effect": "read",
+        "write": false,
+        "evidence": "documented",
+        "scope": "TASK_READ",
+        "scopeEvidence": "recorded",
+        "repeat": "safe",
+        "repeatEvidence": "inferred",
+        "unnamed": false,
+        "callers": ["components.calendar.actions.addRule"]
+      },
+      {
+        "operation": "timeEntries.create",
+        "request": "POST /workspaces/{workspaceId}/time-entries",
+        "effect": "create",
+        "write": true,
+        "evidence": "documented",
+        "scope": "TIME_ENTRY_WRITE",
+        "scopeEvidence": "recorded",
+        "repeat": "unsafe",
+        "repeatEvidence": "observed",
+        "unnamed": false,
+        "callers": ["components.calendar.actions.accept"]
+      },
+      {
+        "operation": "timeEntries.delete",
+        "request": "DELETE /workspaces/{workspaceId}/time-entries/{timeEntryId}",
+        "effect": "delete",
+        "write": true,
+        "evidence": "documented",
+        "scope": "TIME_ENTRY_WRITE",
+        "scopeEvidence": "recorded",
+        "repeat": "safe",
+        "repeatEvidence": "observed",
+        "unnamed": false,
+        "callers": ["components.calendar.actions.accept"]
+      },
+      {
+        "operation": "timeEntries.get",
+        "request": "GET /workspaces/{workspaceId}/time-entries/{timeEntryId}",
+        "effect": "read",
+        "write": false,
+        "evidence": "documented",
+        "scope": "TIME_ENTRY_READ",
+        "scopeEvidence": "recorded",
+        "repeat": "safe",
+        "repeatEvidence": "inferred",
+        "unnamed": false,
+        "callers": [
+          "components.calendar.actions.accept",
+          "components.calendar.actions.choose",
+          "components.calendar"
+        ]
+      },
+      {
+        "operation": "timeEntries.listForUser",
+        "request": "GET /workspaces/{workspaceId}/user/{userId}/time-entries",
+        "effect": "read",
+        "write": false,
+        "evidence": "documented",
+        "scope": "TIME_ENTRY_READ",
+        "scopeEvidence": "recorded",
+        "repeat": "safe",
+        "repeatEvidence": "inferred",
+        "unnamed": false,
+        "callers": ["components.calendar.actions.accept", "components.calendar"]
+      },
+      {
+        "operation": "timeEntries.update",
+        "request": "PUT /workspaces/{workspaceId}/time-entries/{timeEntryId}",
+        "effect": "update",
+        "write": true,
+        "evidence": "documented",
+        "scope": "TIME_ENTRY_WRITE",
+        "scopeEvidence": "recorded",
+        "repeat": "safe",
+        "repeatEvidence": "observed",
+        "unnamed": false,
+        "callers": ["components.calendar.actions.accept"]
+      },
+      {
+        "operation": "users.getCurrentUser",
+        "request": "GET /user",
+        "effect": "read",
+        "write": false,
+        "evidence": "documented",
+        "scope": "USER_READ",
+        "scopeEvidence": "recorded",
+        "repeat": "safe",
+        "repeatEvidence": "inferred",
+        "unnamed": false,
+        "callers": ["components.calendar.actions.accept", "components.calendar"]
+      },
+      {
+        "operation": "workspaces.get",
+        "request": "GET /workspaces/{workspaceId}",
+        "effect": "read",
+        "write": false,
+        "evidence": "documented",
+        "scope": "WORKSPACE_READ",
+        "scopeEvidence": "recorded",
+        "repeat": "safe",
+        "repeatEvidence": "inferred",
+        "unnamed": false,
+        "callers": [
+          "components.calendar.actions.accept",
+          "components.calendar",
+          "jobs.workdays"
+        ]
+      }
+    ],
+    "handlers": [
+      "components.calendar.actions.connect",
+      "components.calendar.actions.addRule",
+      "components.calendar.actions.removeRule",
+      "components.calendar.actions.accept",
+      "components.calendar.actions.choose",
+      "components.calendar",
+      "jobs.workdays"
+    ]
+  },
+  "seal": "93fa644ba8a6e09d0792cde94ac7dd6d77a68a1be89b6f969849887974f83af7"
+}
