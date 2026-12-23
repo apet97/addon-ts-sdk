@@ -770,8 +770,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - `ClockifyAddonClient` works in Cloudflare Workers without a `fetch` option. Each call failed there with
   "Illegal invocation", and no request left the Worker.
 - The `signal` of `ClockifyAddonClient` and of its `request()` also ends the body that the caller reads. A connection that
-  stalled in the middle of an answer held the caller past the deadline. A signal must now be a real `AbortSignal`, as for
-  `fetch`.
+  stalled in the middle of an answer held the caller past the deadline. Migration: pass a real `AbortSignal`, as for
+  `fetch`. An object that only looks like one is refused.
 - A page that cannot show says why. Somebody whose token expired, who is no admin, or whose add-on is not active saw raw
   JSON or an empty frame. A page opened in Clockify now shows one sentence, with the same status. A request of the
   page's script still gets JSON.
