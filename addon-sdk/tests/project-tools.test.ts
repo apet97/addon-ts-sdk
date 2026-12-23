@@ -80,6 +80,14 @@ describe("the shared tools of the creator", () => {
         .split("\n")
         .map(Number);
       expect(child).toBeGreaterThan(0);
+      // When this test fails, nothing else would end that loop.
+      onTestFinished(() => {
+        try {
+          process.kill(child!, "SIGKILL");
+        } catch {
+          // It has ended.
+        }
+      });
       parent.kill("SIGINT");
       const signal = await new Promise((resolve) =>
         parent.on("close", (_code, name) => resolve(name)),
