@@ -32,6 +32,14 @@ function checkClockifyClaimContext(
   return undefined;
 }
 
+/**
+ * Whether this is the token of a page. Clockify puts it into the address of the page, so each person who opens the page
+ * can read it, and signs it with the key of every other token. Only this kind of token has a role.
+ */
+function isPageToken(claims: ClockifyAddonClaims): boolean {
+  return claims.workspaceRole !== undefined;
+}
+
 function getSingleClockifyHeader<
   Reason extends "ambiguous-signature" | "ambiguous-event-type" | "ambiguous-token",
 >(
@@ -250,11 +258,13 @@ export async function verifyClockifyLifecycleRequest(
     return token;
   }
 
-  return verifyClockifyToken(parser, token.value, {
+  const result = await verifyClockifyToken(parser, token.value, {
     ...options,
 
     requireExpiration: options.requireExpiration ?? false,
   });
+  // A person who opens a page must not be able to install, change or remove the add-on.
+  return result.ok && isPageToken(result.claims) ? { ok: false, reason: "invalid-token" } : result;
 }
 
 /** @deprecated Alias of {@link verifyClockifyComponentRequest}. */

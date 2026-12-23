@@ -265,7 +265,7 @@ export function createExercise(options) {
     return reply?.status === "started";
   }
   const world = personIn(clock, typed);
-  const secrets = watchSecrets(storage.db, typed);
+  const secrets = watchSecrets(storage.db, typed, options.secretPages);
   const actionAt = (path) =>
     slots.find(
       ({ type, route }) => type === "Action" && fits(route.path, path),

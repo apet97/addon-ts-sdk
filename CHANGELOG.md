@@ -118,6 +118,13 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - `create-clockify-addon --check` reports `E_ROWS_UNSCOPED` for a query on a table with a `workspace_id` column that
   does not choose its rows by it. One database holds the rows of all customers, so such a query shows, changes or
   deletes the data of another one. Migration: add `workspace_id = ?` to the `WHERE`, with `ctx.workspaceId`.
+- `create-clockify-addon --check` reports `E_SQL_VALUE` for a query that has a value of a request in its text, or an
+  unknown part between quotes. The person who enters the value could change the query and read the rows of every
+  customer. Migration: write `?` in the query and give the value to `sql(text, params)`. Take the name of a column from
+  a list in your code.
+- `create-clockify-addon --check` reports `E_RAW_CSV` for an answer of the type `text/csv` that the code writes itself. A
+  spreadsheet runs a text that starts with `=`, `+`, `-` or `@` as a formula, and every member can write one in
+  Clockify. Migration: return `csv(header, rows, { filename })`, or give the reason in a `// raw-csv: <reason>` comment.
 - `create-clockify-addon --check` reports `E_BODY_UNDECLARED` for an action whose form has a field that its `body` in
   the spec does not declare, because the kit drops such a field, and for one that reads the body although its page has
   only a button without fields. Migration: declare each field of the form, and leave `body` out for a form with a
@@ -491,6 +498,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   other hour, and it says how many of the 168 it saw.
 - `input.wrong` of `--ready` names the action that accepted a wrong value when a page breaks on that value later. It
   blamed the query of the page before.
+- `secrets.stored` of `--ready` fails also when a page shows a secret again that a person typed, because everybody who
+  can open the page can then read it. Migration: show only whether there is one, with `set` of the `secret` field.
 - `secrets.stored` of `--ready` looks at the forms that the check fills in, so it also covers a form with a list or a
   date that the action needs.
 - `--ready` has the check `work.seen`. It fails when the add-on declares writes to Clockify and neither the run nor a
@@ -725,6 +734,13 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   with an error has its red border, the text of an empty field has enough contrast in the dark theme, a `rowPart` list
   says "Loading…" while its next page loads, and headings keep their order in size.
 - Two dropdowns with different `labels` in one list of fields compile.
+- A lifecycle route refuses the token of a page. Clockify signs all tokens of an add-on with one key and puts the token
+  of a page into its address, so each member who opened a page could send `SETTINGS_UPDATED`, `STATUS_CHANGED`, `DELETED`
+  or `INSTALLED` with it: change the settings of the admins, or remove the installation with its data.
+  `verifyClockifyLifecycleRequest` and every route that uses it now answer 401 to a token with a `workspaceRole`. Update
+  each add-on that runs an earlier version.
+- The log line of an error keeps only the host of an address outside Clockify (`https://hooks.slack.com/…`). The path of a
+  chat webhook or of a private calendar is a secret, and an error text of the add-on could bring it into the log.
 - `jobs.people` of `--ready` starts the jobs at 09:00 UTC of each day first, and goes on with the next hour when a run sends
   more queries than ever before. Before, the 30 seconds could end before the busiest hour. The check warns when they end
   before the seventh day. That stood in a line with `pass`.

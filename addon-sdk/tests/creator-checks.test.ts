@@ -598,3 +598,54 @@ test("the add-on marks a new entry", async (t) => {
     timeoutMs,
   );
 });
+
+describe("a CSV file that the code writes itself", () => {
+  const file = (answer: string) => `import {
+  csv,
+  httpResponse,
+} from "@apet97/clockify-addon-sdk/define";
+import type { ViewHandler } from "../generated/handlers.js";
+
+const handler: ViewHandler<"${view}"> = async (ctx) => {
+  const rows = [["note"], [ctx.request.path]];
+  const body = rows.map((row) => row.join(",")).join("\\n");
+  const headers = new Headers();
+${answer}
+};
+export default handler;
+export const unused = [csv, httpResponse];
+`;
+  const report = async (answer: string) =>
+    checkAddonScopes({ directory: await addon([], file(answer)) });
+
+  it(
+    "is refused, because a text such as =1+1 runs in a spreadsheet, unless a comment gives a reason",
+    async () => {
+      const own =
+        '  return httpResponse({ status: 200, headers: { "content-type": "text/csv" }, body });';
+      for (const answer of [
+        own,
+        '  return new Response(body, { headers: { "Content-Type": `text/csv; charset=utf-8` } });',
+        '  headers.set("content-type", "text/csv; charset=utf-8");\n  return new Response(body, { headers });',
+      ])
+        expect(
+          (await report(answer)).findings.map(({ code }) => code),
+          answer,
+        ).toEqual(["E_RAW_CSV"]);
+      const result = verify(await addon([], file(own)));
+      expect(result.status).toBe(1);
+      expect(result.stderr).toMatch(/E_RAW_CSV .*src\/handlers\/.*csv\(header, rows\)/);
+
+      const reason = "each cell is a number";
+      const accepted = await report(`  // raw-csv: ${reason}\n${own}`);
+      expect(accepted.findings).toEqual([]);
+      expect(accepted.escapes).toMatchObject([{ code: "E_RAW_CSV", reason }]);
+      for (const answer of [
+        '  return csv(["note"], rows);',
+        '  if (ctx.request.headers["content-type"] === "text/csv") return "sent";\n  headers.set("accept", "text/csv");\n  return body;',
+      ])
+        expect((await report(answer)).findings, answer).toEqual([]);
+    },
+    timeoutMs,
+  );
+});

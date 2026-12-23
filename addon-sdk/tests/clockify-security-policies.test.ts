@@ -293,6 +293,8 @@ describe("Clockify error redaction", () => {
     "Cookie: value",
     "https://user:value@a.test",
     "a\nvalue",
+    "POST https://hooks.chat.test/services/T0001/B0001/value failed.",
+    "Calendar https://calendar.test/ical/value/basic.ics?download=1: no answer",
     '{"access_token":"value"}',
     "client_secret value",
     "access_token=value_one",
@@ -311,6 +313,15 @@ describe("Clockify error redaction", () => {
     "The calendar answered API_KEY_INVALID.",
   ])("keeps the code of a service in %s", (message) => {
     expect(redactClockifyError(new Error(message)).message).toBe(message);
+  });
+
+  it("keeps the host of an address, whose path can be a secret", () => {
+    const error = new Error(
+      'POST "https://hooks.chat.test/services/T0001/B0001/value" answered 404.',
+    );
+    expect(redactClockifyError(error).message).toBe(
+      'POST "https://hooks.chat.test/…" answered 404.',
+    );
   });
 
   it("names the route of a failed request with a query also in the line of a copy", () => {

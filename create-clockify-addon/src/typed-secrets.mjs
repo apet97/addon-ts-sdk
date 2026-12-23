@@ -1,10 +1,13 @@
-/** Whether the add-on keeps the secrets that a person types into its forms out of its tables. */
+/** Whether the add-on keeps the secrets that a person types into its forms out of its tables and its pages. */
 import { tableTexts } from "./cleanup.mjs";
 
 const id = "secrets.stored";
 
-/** Watch what becomes of `typed`, the text that the checks write into each field for a secret, in the tables of `db`. */
-export function watchSecrets(db, typed) {
+/**
+ * Watch what becomes of `typed`, the text that the checks write into each field for a secret, in the tables of `db`.
+ * `shown` holds the requests for a page whose answer had it.
+ */
+export function watchSecrets(db, typed, shown) {
   /** The field of each form, with its name and whether the add-on ever took its secret. */
   const fields = new Map();
   const inPlain = new Set();
@@ -30,6 +33,12 @@ export function watchSecrets(db, typed) {
         [...new Set(some.map(({ name }) => name))].join(", ");
       const all = [...fields.values()];
       const refused = all.filter(({ taken }) => !taken);
+      if (shown.size)
+        return {
+          id,
+          status: "fail",
+          message: `A secret that a person types (${namesOf(all)}) is on a page again, so everybody who can open the page can read it: ${[...shown].join(", ")}. Show only whether there is one, with set: true of its secret field.`,
+        };
       if (inPlain.size)
         return {
           id,
@@ -45,7 +54,7 @@ export function watchSecrets(db, typed) {
         : {
             id,
             status: "pass",
-            message: `No table holds a typed secret in plain text (${namesOf(all)}).`,
+            message: `No page and no table holds a typed secret in plain text (${namesOf(all)}).`,
           };
     },
   };
