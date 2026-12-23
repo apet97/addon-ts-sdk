@@ -13,19 +13,22 @@ const PROJECT = "000000000000000000000a03";
 
 const base = { key: "plan-limits", name: "Plan limits", baseUrl: "https://plans.example" };
 /** Each action sends one request, and answers what Clockify said about it. */
-const logs = defineAddon({
-  ...base,
-  actions: (action) => ({
-    send: action({
-      uses: ["timeEntries.create"],
-      async handler(ctx) {
-        const { billable } = ctx.body as { billable: boolean };
-        const body = { start: "2026-11-02T08:00:00Z", end: "2026-11-02T09:00:00Z", billable };
-        return json(await status(ctx.clockify.timeEntries.create({ body })));
-      },
+const logsOn = (minimalSubscriptionPlan: "FREE" | "ENTERPRISE") =>
+  defineAddon({
+    ...base,
+    minimalSubscriptionPlan,
+    actions: (action) => ({
+      send: action({
+        uses: ["timeEntries.create"],
+        async handler(ctx) {
+          const { billable } = ctx.body as { billable: boolean };
+          const body = { start: "2026-11-02T08:00:00Z", end: "2026-11-02T09:00:00Z", billable };
+          return json(await status(ctx.clockify.timeEntries.create({ body })));
+        },
+      }),
     }),
-  }),
-});
+  });
+const logs = logsOn("FREE");
 const hides = defineAddon({
   ...base,
   actions: (action) => ({
@@ -109,9 +112,8 @@ describe("the plan limits in the report of checkInvariants", () => {
   });
 
   it("names nothing when the lowest plan of the add-on has all", async () => {
-    const top = defineAddon({ ...logs.definition, minimalSubscriptionPlan: "ENTERPRISE" });
     const steps = [{ name: "nothing", run: () => undefined }];
-    const report = await checkInvariants({ ...suite, addon: top, steps });
+    const report = await checkInvariants({ ...suite, addon: logsOn("ENTERPRISE"), steps });
     expect(report.unreachedPlanLimits).toEqual([]);
   });
 });

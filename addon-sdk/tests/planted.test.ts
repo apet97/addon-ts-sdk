@@ -1216,6 +1216,7 @@ test("answers", async () => {
       slow: [],
       onlySlow: [],
       skipped: [],
+      unrecorded: false,
       worker: false,
       ms: 0,
     };
