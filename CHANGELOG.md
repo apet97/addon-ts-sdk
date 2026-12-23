@@ -732,6 +732,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- `planImport` no longer takes the next event of a series for the new place of a cancelled one when it knows only one event
+  on each side and a person changed or deleted the entry. The next event was never booked. It is in `held` now, until a
+  later run can tell.
 - `dayOff` counts approved leave in hours that starts or ends on the day of a clock change by the hours on the clock. It
   counted an hour too little or too much on each day of that leave, so somebody on leave could count as at work.
 - `replayWebhooks` answers `failed` and keeps the delivery when the handler refuses it with a 4xx, such as 429. Before, the

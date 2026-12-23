@@ -622,6 +622,36 @@ describe("the plan of an import", () => {
         create: [standup(8)],
       });
   });
+  it("holds the only new event of a series when the only old one is gone and a person touched its entry", () => {
+    // It is the next one of a weekly series, or the old one moved there. With one event on each side nobody can tell.
+    for (const [current, by] of [
+      [{}, "deleted"],
+      [{ "standup#2026-11-02T09": "mine" }, "changed"],
+    ] as const) {
+      const left = { ...booked(2), by };
+      expect(plan([standup(8)], [booked(2)], current)).toEqual({
+        ...nothing,
+        left: [left],
+        held: [standup(8)],
+      });
+      // Another hour of the same day is no later event of the series.
+      expect(plan([standup(2, "10")], [booked(2)], current)).toEqual({
+        ...nothing,
+        left: [{ ...left, moved: standup(2, "10") }],
+      });
+      // The event after it shows the step of the series.
+      expect(plan([standup(5), standup(8)], [booked(2)], current)).toEqual({
+        ...nothing,
+        create: [standup(5), standup(8)],
+        left: [left],
+      });
+    }
+    // Nobody touched the entry, so it can follow in both cases.
+    expect(plan([standup(8)], [booked(2)], stays(2))).toEqual({
+      ...nothing,
+      update: [moves(2, standup(8))],
+    });
+  });
   it("does not take an event of another series, or one that does not repeat, for a moved one", () => {
     const other = piece("review#2026-11-03T09", "review", day(3));
     expect(plan([other, piece("call", "call", day(3))], [booked(2)], {})).toEqual({

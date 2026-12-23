@@ -39,6 +39,7 @@ For each piece, store the occurrence, the day, the entry ID, a fingerprint of wh
 | A person deleted the entry in Clockify                         | `left`, by `deleted`. Keep the stored row, or the next run creates the entry again.                                    |
 | The event moved, and a person changed or deleted its entry     | `left` with `moved`, the new place. Store the row there and write no entry. A second entry would book the event twice. |
 | The event moved here from a day before the window              | `held`. The old entry stays, so write no second one.                                                                   |
+| A series lost its only stored event and has one new one        | `left` and `held`, when a person touched the entry: it can be a move or the next event. A later run tells.             |
 | A stored piece is outside the window                           | Nothing.                                                                                                               |
 | An event has two pieces on one day                             | It throws. The occurrence lacks the original start.                                                                    |
 
