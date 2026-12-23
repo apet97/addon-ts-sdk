@@ -44,8 +44,38 @@ const checkEnvironment = (extra) => ({
   ...extra,
 });
 
+/** How long a child has to clean up, such as its schema in PostgreSQL. One that is stuck in a loop reads no signal. */
+const graceMs = 5_000;
+/** The children of `run` that still work, each with the function that ends it after the grace time. */
+const children = new Map();
+let ending;
+
+/** A signal that ends this process ends the children first: nobody would stop one that is stuck. */
+function endChildren(signal) {
+  ending = signal;
+  for (const [child, endSoon] of children) {
+    // The terminal gives the other signals to the children too, and a second one would end their cleaning.
+    if (signal === "SIGTERM") child.kill(signal);
+    endSoon();
+  }
+}
+
+function watch(child, endSoon) {
+  if (!children.size)
+    for (const signal of stopSignals) process.on(signal, endChildren);
+  children.set(child, endSoon);
+}
+
+function unwatch(child) {
+  if (!children.delete(child) || children.size) return;
+  for (const signal of stopSignals) process.off(signal, endChildren);
+  if (ending && !process.listenerCount(ending))
+    process.kill(process.pid, ending);
+}
+
 /**
- * Run a command in a project. `status` says in words how it ended, `code` is -1 when it did not start, and `output` has
+ * Run a command in a project. A child that has not ended some seconds after `timeout`, after `signal` or after a signal
+ * to this process is killed. `status` says in words how it ended, `code` is -1 when it did not start, and `output` has
  * stdout and stderr in the order in which they came.
  */
 export function run(command, args, cwd, { env, timeout, signal } = {}) {
@@ -58,6 +88,19 @@ export function run(command, args, cwd, { env, timeout, signal } = {}) {
       env: checkEnvironment(env),
       stdio: ["ignore", "pipe", "pipe"],
     });
+    let last;
+    const endSoon = () => {
+      last ??= setTimeout(() => child.kill("SIGKILL"), graceMs);
+    };
+    const limit = timeout && setTimeout(endSoon, timeout);
+    signal?.addEventListener("abort", endSoon, { once: true });
+    const ended = () => {
+      clearTimeout(limit);
+      clearTimeout(last);
+      signal?.removeEventListener("abort", endSoon);
+      unwatch(child);
+    };
+    if (child.pid !== undefined) watch(child, endSoon);
     const text = { stdout: "", stderr: "", output: "" };
     for (const name of ["stdout", "stderr"])
       child[name].on("data", (chunk) => {
@@ -65,16 +108,18 @@ export function run(command, args, cwd, { env, timeout, signal } = {}) {
         text.output += chunk;
       });
     child.on("error", ({ message }) => {
-      if (child.pid === undefined)
-        done({
-          code: -1,
-          status: "did not start",
-          stdout: "",
-          stderr: message,
-          output: message,
-        });
+      if (child.pid !== undefined) return;
+      ended();
+      done({
+        code: -1,
+        status: "did not start",
+        stdout: "",
+        stderr: message,
+        output: message,
+      });
     });
-    child.on("close", (code, stopped) =>
+    child.on("close", (code, stopped) => {
+      ended();
       done({
         code,
         status:
@@ -84,8 +129,8 @@ export function run(command, args, cwd, { env, timeout, signal } = {}) {
               ? `ran longer than ${timeout / 1000} seconds`
               : `was stopped by ${stopped}`,
         ...text,
-      }),
-    );
+      });
+    });
   });
 }
 
