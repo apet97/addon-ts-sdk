@@ -592,6 +592,51 @@ test("When Clockify's answer lacks an entry, no report is sent, and the full rep
   assert.equal(app.receiver.calls.length, 1);
 });
 
+test("An amount without a currency makes only the sums that hold it unknown, and the report still goes out", async () => {
+  await using app = await lab({
+    store: "sqlite",
+    transport: (clock) => async (input, init) => {
+      const request = new Request(input, init);
+      const response = await clock.fetch(request);
+      if (!isReport(request)) return response;
+      // Each recorded row has a currency. This row lost it, and so did the total.
+      const report = (await response.json()) as {
+        timeentries: { projectName?: string; currency: string | null }[];
+        totals: {
+          numOfCurrencies?: number;
+          amounts?: { amountByCurrency?: unknown }[];
+        }[];
+      };
+      for (const row of report.timeentries)
+        if (row.projectName === "Hidden Project") row.currency = null;
+      for (const { amounts = [] } of report.totals)
+        for (const amount of amounts)
+          amount.amountByCurrency = [{ currency: null, amount: 1000 }];
+      return Response.json(report, { headers: response.headers });
+    },
+  });
+  await save(app);
+  await app.run();
+  const [sent] = app.receiver.calls;
+  assert.ok(sent);
+  const { totals, projects } = JSON.parse(sent.body) as {
+    totals: { billableAmount: unknown };
+    projects: { subject: { name?: string }; billableAmount: unknown }[];
+  };
+  const amountOf = (name: string) =>
+    projects.find(({ subject }) => subject.name === name)?.billableAmount;
+  assert.deepEqual(totals.billableAmount, { kind: "unknown" });
+  assert.deepEqual(amountOf("Hidden Project"), { kind: "unknown" });
+  assert.deepEqual(amountOf("Joined Project"), {
+    kind: "known",
+    byCurrency: [{ currency: "USD", minor: 35000 }],
+  });
+  assert.deepEqual(
+    table(await app.page(), "Weekly reports").map((row) => row.slice(1)),
+    [["Ready", "7.00 h", "5.50 h", "Unknown", "Delivered"]],
+  );
+});
+
 test("A member and a manager cannot open the reports or the settings, or save", async () => {
   await using app = await lab({ store: "sqlite" });
   await save(app);
