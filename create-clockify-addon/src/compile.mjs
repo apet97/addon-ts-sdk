@@ -551,6 +551,9 @@ const seen = [
 const notes = {
   "timeEntries.delete": seen,
   "timeEntries.deleteMany": seen,
+  "invoiceItems.import": [
+    `  Clockify reads the digits of from and to on the clock of the user whose token sends them, and ignores the zone. An installation token stands for the user who installed the add-on. For a localPeriod in that user's zone send \`\${period.from}T00:00:00Z\`, and for to the day after period.through. With period.start and period.end, the invoice takes hours of the month before or after.`,
+  ],
   "reports.summary": [
     `  The groups are in groupOne, and those below in children. The ID of a group is String(group._id ?? ""), empty for the group without a client, project or task. group.id compiles too, but Clockify never sends it.`,
   ],

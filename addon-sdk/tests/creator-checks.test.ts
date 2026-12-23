@@ -496,6 +496,15 @@ describe("the generated handler stub", () => {
     expect(stub).toContain("ctx.clockify.workspaces.get()");
   });
 
+  it("says where a report has its IDs, and on whose clock an invoice takes its hours", async () => {
+    const stub = await stubOf(["reports.summary", "invoiceItems.import", "invoices.get"]);
+    expect(stub).toContain('The ID of a group is String(group._id ?? "")');
+    expect(stub).toContain(
+      "Clockify reads the digits of from and to on the clock of the user whose token",
+    );
+    expect(stub).toContain("`${period.from}T00:00:00Z`");
+  });
+
   it("says at the call that the amount of an expense is in major units, and nowhere that all amounts are in minor units", async () => {
     const lines = (await stubOf(["expenses.create", "expenses.update", "workspaces.get"])).split(
       "\n",
