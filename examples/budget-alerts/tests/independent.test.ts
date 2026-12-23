@@ -122,11 +122,13 @@ async function office(
   t: TestContext,
   entries: readonly Entry[] = [],
   values: Readonly<Record<string, string>> | false = {},
+  transport?: NonNullable<Parameters<typeof startTwin>[1]>["transport"],
 ) {
   t.mock.timers.enable({ apis: ["Date"], now: Date.parse(NOW) });
   const seed = { projects, entries: entries.map(record) };
   const twin = await startTwin(t, {
     now: NOW,
+    transport,
     settings: emulatorSettings(),
     seed: seed as never,
   });
@@ -1020,6 +1022,25 @@ for (const [first, monday] of [
       "2026-11-09T05:00 UTC",
     ]);
   });
+
+test("Work that is planned for later today counts in no budget before it starts", async (t) => {
+  const inbox = receiver(t);
+  const o = await office(
+    t,
+    [{ project: APP, start: at(4, "14:00"), end: at(4, "15:00"), rate: 30000 }],
+    { destination: inbox.url, secret: SECRET },
+  );
+  o.plan(APP, { hourlyRate: { amount: 30000, currency: "USD" } });
+  // 18:00 to 21:00 in New York.
+  await o.track({ project: APP, start: at(4, "23:00"), end: at(5, "02:00") });
+  await o.pass(HOUR);
+  assert.equal(await o.used("App"), "$300.00 (30 %)");
+  assert.deepEqual(await o.settled(), []);
+  assert.equal(inbox.received.length, 0);
+  await o.until(4, "23:05");
+  assert.equal(await o.used("App"), "$1,200.00 (120 %)");
+  assert.equal((await o.settled()).length, 3);
+});
 
 test("A timer that runs over the end of its week counts in it at each recompute", async (t) => {
   const { track, until, budgets, settled } = await office(t);
