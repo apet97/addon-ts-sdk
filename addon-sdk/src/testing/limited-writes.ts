@@ -120,7 +120,7 @@ export function limitedSettings(clock: TwinEmulator, settings: unknown): Limited
       } finally {
         refusals = undefined;
       }
-      const [first] = found;
+      const first = found.at(0);
       // Clockify delivers a webhook some time after the change, and that time is not the add-on's.
       return first ? { write: first.write, ms: clock.now() - first.at } : { ms: 0 };
     },
