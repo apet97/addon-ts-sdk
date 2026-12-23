@@ -8,7 +8,7 @@ import { errorReporter } from "../define/context";
 import { JobAdmissionTimeoutError } from "../jobs/lifecycle";
 import { DEFAULT_JOB_SHUTDOWN_WAIT_MS } from "../jobs/options";
 import { SCHEDULE_TICK_MS } from "../define/schedules";
-import { Addon, reportAddonError } from "../shared/addon";
+import { Addon, reportAddonError, type AddonErrorReporter } from "../shared/addon";
 import type { AddonRequest } from "../shared/request";
 import { addStrictTransportSecurity, withResponseHeaders } from "../shared/response-headers";
 import { createPostgresDatabase, type PgPoolLike } from "../stores/postgres";
@@ -55,6 +55,7 @@ function database(
   addon: CompiledAddon,
   options: ServeOptions,
   env: Bindings,
+  onError: AddonErrorReporter,
 ): (() => Promise<SqlDatabase>) | undefined {
   const configured = configuredStore(addon, options, "node");
   if (options.db || options.stores) return;
@@ -68,6 +69,9 @@ function database(
     return async () => {
       const { Pool } = await import("pg");
       const pool = new Pool({ connectionString: url });
+      // An idle connection that the database ends is an `error` of the pool, which stops the process when nobody listens.
+      // The pool drops that connection and opens another one for the next query.
+      pool.on("error", (error) => reportAddonError(onError, error, { source: "storage" }));
       return { ...createPostgresDatabase(pool), close: () => pool.end() };
     };
   }
@@ -160,7 +164,7 @@ export async function serve(
     const url = "http://" + (host.includes(":") ? "[" + host + "]" : host) + ":" + port;
     const { publicOrigin, parent, open, codec, variables } = readAll({
       ...origins(compiled, options, env, url),
-      open: () => database(compiled, options, env),
+      open: () => database(compiled, options, env, onError),
       ...secrets(compiled, options, env),
     });
     addStrictTransportSecurity(router, publicOrigin);

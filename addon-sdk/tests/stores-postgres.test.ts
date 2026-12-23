@@ -4,6 +4,7 @@ import { stalledReconciliationTests } from "./reconcile-stalls";
 import { createJobStore, migrateJobs } from "../src/jobs";
 import { leaseGuard } from "../src/jobs/leases";
 import { translatePostgresPlaceholders } from "../src/stores/sql";
+import { EventEmitter } from "node:events";
 import pg from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import {
@@ -293,6 +294,29 @@ describe("PostgreSQL with independent sessions", () => {
     ]);
     expect(() => createPostgresDatabase(pool, { schema: "invalid,public" })).toThrow(/schema/);
   });
+
+  it.each(["run", "atomic"] as const)(
+    "rejects %s and goes on when PostgreSQL ends the connection during a statement",
+    async (method) => {
+      const own = new pg.Pool({ ...config, application_name: `ended-${method}` });
+      onTestFinished(() => own.end());
+      own.on("error", () => {});
+      const ended = createPostgresDatabase(own, method === "atomic" ? { schema } : {});
+      const statement = sql("SELECT pg_sleep(10)");
+      const running = method === "run" ? ended.run(statement) : ended.atomic([statement]);
+      const rejected = expect(running).rejects.toThrow();
+      await vi.waitFor(async () => {
+        const { rowCount } = await pool.query(
+          `SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+           WHERE application_name = $1 AND wait_event = 'PgSleep'`,
+          [`ended-${method}`],
+        );
+        expect(rowCount).toBe(1);
+      });
+      await rejected;
+      expect(await ended.run(sql("SELECT 1 AS one"))).toEqual([{ one: 1 }]);
+    },
+  );
 
   it("serializes initial ledger creation across different namespaces", async () => {
     const fresh = "test_" + crypto.randomUUID().replaceAll("-", "");
@@ -601,4 +625,24 @@ it("discards a connection if BEGIN fails before the transaction opens", async ()
   await expect(db.atomic([])).rejects.toThrow("begin failed");
   expect(query).toHaveBeenCalledTimes(1);
   expect(release).toHaveBeenCalledExactlyOnceWith(true);
+});
+
+it("listens to the errors of a client while it has the client, and only then", async () => {
+  // A lost connection is an `error` of the client. Nobody else listens to one in use, and the process would end.
+  for (const method of ["run", "atomic"] as const) {
+    const client = Object.assign(new EventEmitter(), {
+      release: vi.fn(() => expect(client.listenerCount("error")).toBe(0)),
+      query: vi.fn(async (text: string) => {
+        if (text !== "SELECT 1") return { rows: [] };
+        expect(client.listenerCount("error")).toBe(1);
+        throw new Error("Connection terminated unexpectedly");
+      }),
+    });
+    const db = createPostgresDatabase({ connect: async () => client });
+    const statement = sql("SELECT 1");
+    await expect(method === "run" ? db.run(statement) : db.atomic([statement])).rejects.toThrow(
+      "Connection terminated unexpectedly",
+    );
+    expect(client.release).toHaveBeenCalledOnce();
+  }
 });
