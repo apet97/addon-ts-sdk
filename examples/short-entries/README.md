@@ -33,4 +33,4 @@ request workflow made it from [`workflow/request.md`](workflow/request.md); its 
 - [`tests/invariants.test.ts`](tests/invariants.test.ts) runs the invariants against the Clockify twin with repeated
   deliveries.
 - [`tests/planted.json`](tests/planted.json) lists mistakes, such as a rounded minimum. `npm run planted` makes each
-  in a copy of the add-on and warns when no test notices it.
+  in a copy of the add-on and fails when no test notices it.
