@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { sql } from "@apet97/clockify-addon-sdk/stores/sql";
 import { MAX_PROJECTS } from "../src/lib/settings.js";
 import type { Summary } from "../src/lib/summary.js";
-import { lab, PROJECTS, secretOf, stores, TOKYO } from "./lab.js";
+import { lab, PROJECTS, secretOf, stores, TOKYO, type Lab } from "./lab.js";
 
 const TWIN = {
   id: "000000000000000000000a04",
@@ -14,6 +14,14 @@ const TWIN = {
   archived: false,
   memberships: [],
 };
+
+/** The IDs of the projects that the reports include. */
+async function includedProjects({ db }: Lab) {
+  const [row] = await db.run(sql("SELECT projects FROM report_settings"));
+  return (JSON.parse(String(row!.projects)) as { id: string }[]).map(
+    ({ id }) => id,
+  );
+}
 
 for (const store of stores) {
   test(`${store}: refuses settings that the add-on cannot use, with one message for each field`, async () => {
@@ -236,6 +244,55 @@ for (const store of stores) {
         },
       },
     );
+  });
+
+  test(`${store}: a second save of the unchanged form keeps two projects with one name`, async () => {
+    await using run = await lab({ store, projects: [TWIN] });
+    const both = { ...TOKYO, destination: "" };
+    await run.save({ ...both, projects: `${PROJECTS.public}\n${TWIN.id}` });
+    const [, lines] = /<textarea[^>]*>\n([^<]*)</.exec(
+      await run.page("/settings"),
+    )!;
+    const again = await run.save({ ...both, hour: 8, projects: lines });
+    assert.deepEqual(again, {
+      code: 200,
+      body: {
+        message: "The settings are saved. Each report includes 2 projects.",
+      },
+    });
+    assert.deepEqual(await includedProjects(run), [PROJECTS.public, TWIN.id]);
+  });
+
+  test(`${store}: a saved name that another project has now needs an ID`, async () => {
+    await using run = await lab({ store });
+    const settings = {
+      ...TOKYO,
+      destination: "",
+      projects: "Joined Project",
+    };
+    await run.save(settings);
+    const { projects } = run.clock.state as unknown as {
+      projects: { id: string; name: string }[];
+    };
+    const old = projects.find(({ id }) => id === PROJECTS.joined)!;
+    old.name = "Joined Project 2025";
+    // Without another project of this name, the saved one stays.
+    assert.equal((await run.save(settings)).code, 200);
+    const next = { ...old, ...TWIN, name: "Joined Project" };
+    projects.push(next);
+    assert.deepEqual(await run.save(settings), {
+      code: 400,
+      body: {
+        errors: {
+          projects: `The saved settings have the project ${old.id} as Joined Project, and the project ${next.id} has this name now. Enter the ID of the one to include.`,
+        },
+      },
+    });
+    assert.equal(
+      (await run.save({ ...settings, projects: next.id })).code,
+      200,
+    );
+    assert.deepEqual(await includedProjects(run), [next.id]);
   });
 
   test(`${store}: saves the settings, keeps the secret and reports only the chosen projects`, async () => {

@@ -168,8 +168,16 @@ const handler: ComponentHandler<"components.reports"> = async (ctx) => {
   const db = database(ctx.db);
   const installation = { workspaceId: ctx.workspaceId, addonId: ctx.addonId };
   const stored = await reports(db, installation, REPORTS_SHOWN);
+  const saved = await readSettings(db, installation);
   const body = [
-    schedule(await readSettings(db, installation)),
+    schedule(saved),
+    saved?.readProblem
+      ? html`<p>
+          <strong
+            >${saved.readProblem} The add-on tries again in one hour.</strong
+          >
+        </p>`
+      : "",
     reportsTable(stored, await reportCount(db, installation), ctx.now()),
   ];
   const latest = stored.find(({ outcome }) => outcome.status === "ready");

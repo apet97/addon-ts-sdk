@@ -10,7 +10,17 @@ import {
   settingsFields,
   type SettingsValues,
 } from "../lib/settings.js";
-import { database, readSettings } from "../lib/store.js";
+import { database, readSettings, type Project } from "../lib/store.js";
+
+/** One line for each saved project: its name, or its ID when another saved project has the same name. */
+const projectLines = (projects: readonly Project[]) =>
+  projects
+    .map(({ id, name }) =>
+      projects.some((other) => other.id !== id && other.name === name)
+        ? id
+        : name,
+    )
+    .join("\n");
 
 const handler: ComponentHandler<"settings"> = async (ctx) => {
   const saved = await readSettings(database(ctx.db), {
@@ -24,7 +34,7 @@ const handler: ComponentHandler<"settings"> = async (ctx) => {
         day: dayName(saved.day),
         hour: saved.hour,
         timeZone: saved.timeZone,
-        projects: saved.projects.map(({ name }) => name).join("\n"),
+        projects: projectLines(saved.projects),
         secret: (await signingSecret(ctx)) ?? "",
       }
     : {

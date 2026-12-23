@@ -20,7 +20,9 @@ Only an owner or admin can open the reports and the settings.
 
 **Which week.** A week starts on the first day of the week in the workspace settings, at midnight in the chosen time
 zone. Its report is due from the first chosen day and hour after the week ends, on the wall clock of that time zone.
-After a stop of more than one week, the add-on builds only the newest week.
+After a stop of more than one week, the add-on builds only the newest week. When an owner changes the first day of the
+week, the next report starts on the new day and can share up to six days with the report before it. The dates in each
+report show it.
 
 **What counts.** An entry counts whole in the week in which it starts, also when it ends in the next one. A running timer
 does not count. With projects in the settings, only their time counts. Deactivated users and archived projects count.
@@ -30,7 +32,8 @@ exact amounts of its entries, rounded once. Each currency has its own amount, an
 Clockify hides amounts from the add-on, the report says so and shows no number.
 
 **When a read fails.** The add-on stores no numbers from a read that failed, was not complete or changed on the way. It
-tries again in the next hour, at most 24 times, and the page shows the problem. When Clockify refuses the
+tries again in the next hour, at most 24 times, and the page shows the problem. When it cannot even read the workspace,
+it tries again each hour without an end, so the report still comes after a long outage. When Clockify refuses the
 report, for example because of the plan, the page says so and the add-on does not try that week again.
 
 | Answer of the receiver                                           | What happens                                     |
@@ -47,7 +50,8 @@ A receiver can get a report twice when its answer is lost. It can drop the repea
 ## What it does not do
 
 - It does not send to a URL that is not https on a public host.
-- It does not report a week that is not over, or a week before the last full one.
+- It does not report a week that is not over. When the first save is before the chosen day and hour, the first report is
+  of the week before the last full one, because the last full week is not due yet.
 - It does not build a week with more than 50,000 time entries.
 - It does not send a report of more than 1 MiB, which is about 5,000 projects and users together. The page shows the
   numbers and says that the message is too large. Projects chosen in the settings make it smaller.

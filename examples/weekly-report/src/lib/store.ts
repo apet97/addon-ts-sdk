@@ -47,6 +47,8 @@ export interface Settings {
 export interface Saved extends Settings {
   /** How many times an admin saved the settings. */
   readonly saves: number;
+  /** Why the last run could not read the workspace. The next good read clears it. */
+  readonly readProblem?: string;
 }
 
 const OF_INSTALLATION = "workspace_id = ? AND addon_id = ?";
@@ -60,7 +62,7 @@ export async function readSettings(
   const row = await firstRow(
     db,
     sql(
-      `SELECT destination, saves, send_day, send_hour, time_zone, projects FROM report_settings WHERE ${OF_INSTALLATION}`,
+      `SELECT destination, saves, send_day, send_hour, time_zone, projects, read_problem FROM report_settings WHERE ${OF_INSTALLATION}`,
       ids(installation),
     ),
   );
@@ -69,6 +71,7 @@ export async function readSettings(
   return {
     destination: url === undefined ? { kind: "none" } : { kind: "url", url },
     saves: sqlInt(row.saves, "saves"),
+    readProblem: sqlOptionalText(row.read_problem, "read_problem"),
     day: sqlText(row.send_day, "send_day") as Weekday,
     hour: sqlInt(row.send_hour, "send_hour"),
     timeZone: sqlText(row.time_zone, "time_zone"),
@@ -93,6 +96,20 @@ export async function saveSettings(
         settings.timeZone,
         JSON.stringify(settings.projects),
       ],
+    ),
+  );
+}
+
+/** Keep why the workspace could not be read, or clear it. */
+export async function recordRead(
+  db: SqlDatabase,
+  installation: Installation,
+  problem: string | undefined,
+): Promise<void> {
+  await db.run(
+    sql(
+      `UPDATE report_settings SET read_problem = ? WHERE ${OF_INSTALLATION}`,
+      [problem ?? null, ...ids(installation)],
     ),
   );
 }
