@@ -226,8 +226,9 @@ type Delivery<E extends WebhookEventName> = {
   /** The event from the verified `clockify-webhook-event-type` header. */
   readonly event: E;
   /**
-   * When the delivery arrived, on the clock of `now()`. Clockify sends a refused delivery again for up to 24 hours. When
-   * this handler failed for it before, this is the time of the first attempt that failed.
+   * When the delivery arrived, on the clock of `now()`. Clockify documents that it sends a refused delivery again
+   * up to four times, the last one 72 hours later. When this handler failed for it before, this is the time of the first
+   * attempt that failed.
    */
   readonly receivedAt: number;
 };

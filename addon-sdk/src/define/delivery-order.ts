@@ -6,7 +6,11 @@ import type { JsonValue } from "./common";
 import type { WorkspaceData } from "./kit";
 import { KIT_COLLECTIONS } from "./kit-collections";
 
-/** Clockify sends a refused delivery again for up to 24 hours. A stored delivery that fails is tried for as long. */
+/**
+ * How long a stored delivery that fails is tried with the later deliveries of its record. The limit is the kit's own:
+ * Clockify documents four repeats of a refused delivery, the last one 72 hours later. While the kit tries, each later
+ * delivery of the record answers 503.
+ */
 const SENT_AGAIN_MS = 86_400_000;
 
 /** One verified delivery, as the kit stores it. */
