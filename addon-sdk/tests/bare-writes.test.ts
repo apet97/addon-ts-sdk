@@ -222,7 +222,7 @@ export default handler;
         message:
           `${id} sends expenses.create at ${at} without writeOnce, and Clockify applies this write again each time that ` +
           "it comes. Clockify sends a failed delivery again, so a lost answer or a later error makes the change twice. " +
-          "Insert a row with a unique key (ON CONFLICT DO NOTHING) and start a job: then a delivery that comes again, or a " +
+          "Insert a row with a unique key made of the ID of the record (ON CONFLICT DO NOTHING) and start a job: then a delivery that comes again, or a " +
           `second one at the same time, adds no second write. In the job: ${newRecord} This check also accepts writeOnce ` +
           "in the handler, but that helps only when an answer is lost. If a repeat does no harm here, write a " +
           `// bare-write: <reason> comment above the line. ${sameValues}`,
