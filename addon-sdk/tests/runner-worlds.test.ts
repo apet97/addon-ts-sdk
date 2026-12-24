@@ -302,6 +302,110 @@ describe("the people of a run", { timeout: 120_000 }, () => {
     expect(seen).toEqual([expect.arrayContaining(["Lea"])]);
   });
 
+  describe("whose time an admin closes", () => {
+    const remover = defineAddon({
+      ...base,
+      store: "sqlite",
+      actions: (action) => ({
+        remove: action({
+          body: { id: "string" },
+          uses: ["timeEntries.delete"],
+          async handler(ctx) {
+            try {
+              await ctx.clockify.timeEntries.delete({ timeEntryId: ctx.body.id });
+              return json({ gone: true });
+            } catch (error) {
+              const { statusCode, body } = error as { statusCode: number; body: { code: number } };
+              return json({ status: statusCode, code: body.code });
+            }
+          },
+        }),
+      }),
+    });
+    /** What a member gets for the deletion of an own entry after `close`, and what `close` said. */
+    const answersAfter = async (
+      close: (world: InvariantWorld, userId: string, start: number) => unknown,
+      plan = "PRO",
+    ) => {
+      const seen: unknown[] = [];
+      const report = await checkInvariants({
+        addon: remover,
+        invariants: [],
+        setting: { plan, weekStart: "MONDAY" },
+        runs: 1,
+        length: 1,
+        faultRate: 0,
+        steps: [
+          {
+            name: "a member removes an entry",
+            async run(world) {
+              const entry = world.clock.state.entries.find(
+                ({ userId, timeInterval }) =>
+                  timeInterval.end &&
+                  userId !== world.clock.userId &&
+                  world.people().includes(userId),
+              )!;
+              const start = Date.parse(entry.timeInterval.start);
+              const closed = await close(world, entry.userId, start);
+              const removed = await world.action(
+                "/actions/remove",
+                { id: entry.id },
+                { user: entry.userId },
+              );
+              seen.push(closed, await removed.json());
+            },
+          },
+        ],
+      });
+      expect(report.failures, formatInvariantReport(report)).toEqual([]);
+      return seen;
+    };
+
+    it("cannot change the entries of an approved week", async () => {
+      const approve = (world: InvariantWorld, userId: string, start: number) =>
+        world.approve(userId, start);
+      expect(await answersAfter(approve)).toEqual([true, { status: 403, code: 4005 }]);
+      expect(await answersAfter(approve, "BASIC")).toEqual([false, { gone: true }]);
+      const twice = async (world: InvariantWorld, userId: string, start: number) => [
+        await approve(world, userId, start),
+        await approve(world, userId, start),
+      ];
+      expect(await answersAfter(twice)).toEqual([[true, false], { status: 403, code: 4005 }]);
+    });
+
+    it("cannot change an entry before the lock date", async () => {
+      const lock = (after: number) => (world: InvariantWorld, _userId: string, start: number) =>
+        world.lock(start + after);
+      expect(await answersAfter(lock(1_000))).toEqual([true, { status: 403, code: 1003 }]);
+      expect(await answersAfter(lock(-1_000))).toEqual([true, { gone: true }]);
+      expect(await answersAfter(lock(1_000), "FREE")).toEqual([false, { gone: true }]);
+      const undone = (world: InvariantWorld, _userId: string, start: number) =>
+        world.lock(start + 1_000) && world.lock();
+      expect(await answersAfter(undone)).toEqual([true, { gone: true }]);
+    });
+
+    it("stays so beside the steps of the harness", async () => {
+      const report = await checkInvariants({
+        addon: remover,
+        invariants: [],
+        runs: 6,
+        length: 8,
+        steps: [
+          {
+            name: "an admin closes the time so far",
+            async run(world) {
+              const person = world.random.pick(world.people());
+              if (person) await world.approve(person, world.now());
+              world.lock(world.now());
+            },
+          },
+        ],
+        untriedWrites: { "actions.remove timeEntries.delete": "This suite is about the steps" },
+      });
+      expect(report.failures, formatInvariantReport(report)).toEqual([]);
+    });
+  });
+
   it("make the suite fail when their record lets the emulator refuse each read", async () => {
     const half = (always: boolean): InvariantStep => ({
       name: "a half person joins",

@@ -768,6 +768,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- A step of `checkInvariants` can close time without a cast: `world.approve(userId, at)` approves a person's week, and
+  `world.lock(until)` sets the lock date of the workspace. A cast on `isLocked` gave a world in which Clockify still
+  changed the entry.
 - `checkInvariants` passed a job that never sends when something else called the same outside service, such as the
   connection test of a settings page or a GET before the message. When the add-on sends with `ctx.deliver`, only a
   message of a job counts in `report.writes` as `outside.mail request`. With several such services, a write with

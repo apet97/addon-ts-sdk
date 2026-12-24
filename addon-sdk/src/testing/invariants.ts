@@ -325,6 +325,19 @@ export interface InvariantWorld {
    */
   addPerson(person?: NewPerson): string;
   /**
+   * The person submits the week (or the other approval period of the workspace) that holds the instant `at`, and an
+   * admin approves it. From then on Clockify refuses a change of its entries with 403, code 4005. The result is `false`
+   * when nothing was approved: the plan is below STANDARD, the week has a request already, or the emulator has no
+   * recording of it, as for a person whose week starts on Sunday. Then return from the step.
+   */
+  approve(userId: string, at: number): Promise<boolean>;
+  /**
+   * An admin sets the lock date of the workspace. From then on Clockify refuses a member's change of an entry that
+   * starts before it with 403, code 1003. An admin and the owner can still change it. Without a date, the lock goes. The
+   * result is `false` on a plan below STANDARD, which has no lock.
+   */
+  lock(until?: number): boolean;
+  /**
    * Whether the harness made the record, for its default steps or as an ordinary record of a workspace. A rule about
    * the records that the add-on or the suite made leaves these out.
    */
@@ -1390,6 +1403,10 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
         }),
       });
     const identity = { workspaceId: clock.workspaceId, addonId: clock.addonId };
+    const userOf = (userId: string) =>
+      (clock.state.users as Record<string, unknown>[]).find(({ id }) => id === userId);
+    /** The plans FREE and BASIC have no approvals and no lock date. */
+    const hasApprovalsAndLock = () => !["FREE", "BASIC"].includes(clock.environment().plan);
     const world: InvariantWorld = {
       get app() {
         if (!app) throw new Error("The add-on is not running.");
@@ -1407,9 +1424,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       events,
       note: (line) => trace.push(line),
       userFetch(userId = clock.userId) {
-        const user = (clock.state.users as Record<string, unknown>[]).find(
-          ({ id }) => id === userId,
-        );
+        const user = userOf(userId);
         if (user && !isPresent(user))
           throw new TypeError(
             `${String(user.name)} (${userId}) has left the workspace and sends no request. Choose from world.people().`,
@@ -1437,6 +1452,33 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       addPerson(person) {
         knownOptions("world.addPerson", person, ["name", "role", "manages", "left"]);
         return addPerson(clock, person);
+      },
+      async approve(userId, at) {
+        if (!userOf(userId))
+          throw new TypeError(
+            `world.approve: no person of this workspace has the ID ${JSON.stringify(userId)}.`,
+          );
+        if (!hasApprovalsAndLock()) return false;
+        const { act } = clock as unknown as {
+          act(change: string, input: object): Promise<{ record: unknown }>;
+        };
+        try {
+          const start = new Date(at).toISOString();
+          const { record } = await act("approvals.submit", { userId, start });
+          const { id } = record as { id: string };
+          await act("approvals.updateStatus", { approvalRequestId: id, state: "APPROVED" });
+          return true;
+        } catch (error) {
+          if (!(error instanceof TypeError)) throw error;
+          trace.push(`world.approve approved nothing: ${error.message}`);
+          return false;
+        }
+      },
+      lock(until) {
+        if (!hasApprovalsAndLock()) return false;
+        (clock.settings as { lockTimeEntries: string | null }).lockTimeEntries =
+          until === undefined ? null : new Date(until).toISOString();
+        return true;
       },
       everyday: (recordId) => people.owns(recordId),
       async runSchedules() {
