@@ -14,6 +14,7 @@ import {
   type CompiledAddon,
 } from "../src/define";
 import { worker } from "../src/runtime/worker";
+import { DAY, repairable, workspaceOf } from "./failed-webhooks";
 import { buildInstalledPayload, generateTestKeys, signTestToken } from "../src/testing";
 
 const root = resolve(__dirname, "..");
@@ -208,6 +209,54 @@ describe("Worker runtime", { timeout: 20000 }, () => {
     expect(addon.instantiate).toHaveBeenCalledTimes(5);
     expect((await runtime.fetch(health(), { ...env, DB: db })).status).toBe(503);
     expect((await runtime.fetch(health(), { ...env, DATA: {} })).status).toBe(503);
+  });
+
+  it("gives the operator the add-on of a cron run, to run the failed webhooks again", async () => {
+    const mf = miniflare();
+    const own = repairable("d1");
+    const clock = { now: 1_800_000_000_000 };
+    const vars = {
+      ...env,
+      DB: await mf.getD1Database("DB"),
+      ADDON_KEY: "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
+      PUBLIC_BASE_URL: "https://failed.example",
+    };
+    const app = {} as ReturnType<typeof worker>;
+    const first = await workspaceOf(own, "0000000000000000000000a1", (request) =>
+      app.fetch(request, vars),
+    );
+    onTestFinished(() => first.emulator.close());
+    Object.assign(
+      app,
+      worker(own.addon, {
+        publicKey: first.emulator.publicKeyPem,
+        now: () => clock.now,
+        onError: () => undefined,
+      }),
+    );
+    await first.install();
+    expect(await first.send("late")).toBe(500);
+    own.state.broken = false;
+    clock.now += 4 * DAY;
+
+    const tasks: Promise<unknown>[] = [];
+    const ctx = { waitUntil: (task: Promise<unknown>) => void tasks.push(task) };
+    // The lines that the deployment guide gives.
+    const temporary = {
+      async scheduled(event: { scheduledTime?: number }, bindings: object, context: typeof ctx) {
+        await app.scheduled(event, bindings, context);
+        const instance = await app.instance(bindings);
+        const waitUntil = (task: Promise<unknown>) => context.waitUntil(task);
+        await instance.replayWebhooks(first.ids, { waitUntil });
+      },
+    };
+    await temporary.scheduled({ scheduledTime: clock.now }, vars, ctx);
+    await Promise.all(tasks);
+    expect(own.state).toMatchObject({
+      seen: ["0000000000000000000000a1 late"],
+      ran: ["0000000000000000000000a1"],
+    });
+    expect(await (await app.instance(vars)).failedWebhooks(first.ids)).toEqual([]);
   });
 
   it("delivers an alert that onError sends with waitUntil, after a page and after a scheduled job", async () => {

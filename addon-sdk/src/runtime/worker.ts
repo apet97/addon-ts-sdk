@@ -125,6 +125,11 @@ export function worker(compiled: CompiledAddon, options: WorkerOptions = {}) {
   }
 
   return {
+    /**
+     * The add-on for these bindings, the one that `scheduled` uses. For what an operator does by hand on a deployed
+     * add-on, such as `replayWebhooks`.
+     */
+    instance: (env: object = {}): Promise<AddonInstance> => start(undefined, env as Bindings),
     async fetch(request: Request, env: object = {}, ctx?: WorkerContext): Promise<Response> {
       const early = {};
       const waitUntil: WaitUntil | undefined = ctx && ((task) => ctx.waitUntil(task));

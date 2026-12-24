@@ -304,6 +304,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Changed
 
+- A failed webhook is kept for 30 days. Its row holds the whole content of the webhook, and it stayed until the handler
+  accepted it or the add-on was uninstalled. The first start after this update deletes the older rows of all
+  installations. If you still need them, run `replayWebhooks` before you update.
 - `create-clockify-addon` formats with Prettier 3.10.3 (before: 3.10.1), and a new project pins the same version. Both
   versions format the files of the examples the same way.
 - The SDK needs `jose` 6.3.1 or later (before: 6.2.12). It copies the header and the payload that it gives to a key
@@ -1723,6 +1726,9 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 
 ### Added
 
+- `worker()` also returns `instance(env)`, the add-on that its `scheduled` uses. A deployed Worker had no way to call
+  `replayWebhooks`, so the deliveries of an outage that was longer than Clockify's own repeats stayed in the database.
+  `replayWebhooks(identity, { waitUntil })` gives the jobs that a handler starts to the invocation, as `runSchedules` does.
 - `ctx.deliver` takes `notReceived: true` when a person looked at the receiver and the message is not there. With a higher
   `attempt`, a message with the status `unknown` then goes out once more under its ID, also when the spec says `leave`.
   Before, only a new ID could send it, which a receiver cannot recognize as a repeat. The add-on itself still never sends
