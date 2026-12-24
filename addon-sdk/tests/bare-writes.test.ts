@@ -31,6 +31,9 @@ void [writeOnce, resendRefusedWrite, runWrite];`,
 const give = `const giveBack = (clockify: Clockify) =>
   clockify.balances.update({ policyId: "${policyId}", userIds: ["${person}"], value: 5 });`;
 
+/** Two projects of a benchmark skipped a write because another entry of the person had the same times. */
+const sameValues =
+  "Another record with the same values, such as an entry with the same times, does not show that yours was sent.";
 /** What the check advises for a write that makes a record, here an expense. */
 const newRecord =
   "Send a new record with ctx.processRow({ rowKey, marker, send, readBack }), which stores the key before the send and " +
@@ -58,7 +61,7 @@ describe("the check of a write that is not safe to repeat", { timeout: 300_000 }
           'it with writeOnce(() => ctx.clockify.balances.update(…), { readBack }) from "@apet97/clockify-addon-sdk/define", ' +
           "in the function where the write is or in one that you give it by name. Store which writes were sent, so that " +
           "the next run leaves them out. If a repeat does no harm here, write a // bare-write: <reason> comment above " +
-          "the line.",
+          `the line. ${sameValues}`,
       },
     ]);
   });
@@ -222,7 +225,7 @@ export default handler;
           "Insert a row with a unique key (ON CONFLICT DO NOTHING) and start a job: then a delivery that comes again, or a " +
           `second one at the same time, adds no second write. In the job: ${newRecord} This check also accepts writeOnce ` +
           "in the handler, but that helps only when an answer is lost. If a repeat does no harm here, write a " +
-          "// bare-write: <reason> comment above the line.",
+          `// bare-write: <reason> comment above the line. ${sameValues}`,
       },
     ]);
     // Clockify refuses a second tag or task of the same name, so a repeat of these changes nothing.
@@ -309,7 +312,7 @@ export default handler;
           "error makes the change twice. Insert a row with a unique key (ON CONFLICT DO NOTHING) and start a job: then a call " +
           `that comes again, or a second one at the same time, adds no second write. In the job: ${newRecord} This check also ` +
           "accepts writeOnce in the handler, but that helps only when an answer is lost. If a repeat does no harm here, write " +
-          "a // bare-write: <reason> comment above the line.",
+          `a // bare-write: <reason> comment above the line. ${sameValues}`,
       },
     ]);
     expect(await found("links.deals.submit", "await writeOnce(book);")).toEqual([]);

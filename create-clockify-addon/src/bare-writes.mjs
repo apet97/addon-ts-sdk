@@ -162,7 +162,7 @@ export function writeChecks(analysis) {
         const how = again
           ? `${again}, so a lost answer or a later error makes the change twice. Insert a row with a unique key (ON CONFLICT DO NOTHING) and start a job: then a ${call} that comes again, or a second one at the same time, adds no second write. In the job: ${send} This check also accepts writeOnce in the handler, but that helps only when an answer is lost.`
           : `A job runs again after an error, so a lost answer or a later error makes the change twice. ${send}`;
-        return `${how} If a repeat does no harm here, write a // bare-write: <reason> comment above the line.`;
+        return `${how} If a repeat does no harm here, write a // bare-write: <reason> comment above the line. Another record with the same values, such as an entry with the same times, does not show that yours was sent.`;
       },
     };
   }

@@ -10,7 +10,7 @@ Use a job for work that is too long for one request, or that runs on a schedule.
 
 - **Make each run safe to repeat.** Call `ctx.fence()` before each write outside the database. Write the rows of a page in one transaction. Give every loop, page walk and retry a named bound.
 - **Send a new record with `ctx.processRow`**, such as an expense or an entry. It stores the row key and a marker before the send, and sends at most once for each key of one `subjectId`. Its `send` makes the create with `runWrite`. After a lost answer, its `readBack` looks for the record. `src/handlers/jobs.import.ts` of the shape `import` and of `examples/csv-time-import` shows this.
-- **Send a change of a record with `writeOnce`** from `@apet97/clockify-addon-sdk/define`. `ctx.clockify` never repeats a write itself. `npm run verify` rejects a bare write when Clockify applies each repeat (`E_BARE_WRITE`), because a job runs again after an error. A `// bare-write: <reason>` comment accepts a write whose repeat does no harm.
+- **Send a change of a record with `writeOnce`** from `@apet97/clockify-addon-sdk/define`. `ctx.clockify` never repeats a write itself. `npm run verify` rejects a bare write when Clockify applies each repeat (`E_BARE_WRITE`), because a job runs again after an error. A `// bare-write: <reason>` comment accepts a write whose repeat does no harm. Another record with the same values, such as an entry with the same times, does not show that yours was sent.
 - **Read the answer of `ctx.jobs.start`.** `--check` reports `E_START_UNREAD` when nobody reads it.
 
 ## A start that is refused

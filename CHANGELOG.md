@@ -769,6 +769,11 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- `npm run planted` gave `E_PLANTED_UNSTABLE` by chance for an add-on that sends several new records at once, because the
+  emulator counts its new IDs and either record could get the first one. The check now names a new record by what the
+  add-on sent. A row that stores the ID of the wrong record still counts as an effect.
+- The message of `E_BARE_WRITE` says that another record with the same values does not show that yours was sent. Two
+  add-ons that skipped a write for that reason lost working hours.
 - The generated `tests/addon.e2e.test.ts` of a Node project passes on a busy machine. It failed with `fetch failed` and
   `ECONNRESET` when the machine held the test up for more than some seconds: the server had closed the resting
   connection that the next request took. Each request now has a connection of its own. Run `npm run regenerate`. A test

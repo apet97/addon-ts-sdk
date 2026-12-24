@@ -26,7 +26,7 @@ import {
   visibleDifference,
   withoutRandomIds,
 } from "../../create-clockify-addon/src/planted/run.mjs";
-import { steady } from "../../create-clockify-addon/src/planted/steady.mjs";
+import { createdRecords, steady } from "../../create-clockify-addon/src/planted/steady.mjs";
 import { bundleAddon } from "../../create-clockify-addon/src/workflow.mjs";
 import { noWorker } from "./node-needs";
 
@@ -235,6 +235,21 @@ describe("whether a bug has an effect", () => {
     const ends = (ms: number) => signed(ms + 100 * 365 * 86_400_000);
     expect(ends(now)).toBe(ends(now - 130_000));
     expect(ends(now - 900_000)).not.toBe(ends(now + 900_000));
+  });
+
+  it("names a new record by what the add-on sent, because two records sent at once can swap their IDs", () => {
+    const [first, second] = ["1", "2"].map((end) => "e9".padEnd(23, "0") + end) as [string, string];
+    const stored = (ids: Readonly<Record<string, string>>, row: string) => {
+      const records = createdRecords();
+      for (const [text, id] of Object.entries(ids))
+        records.add(id, `POST /time-entries {"description":"${text}"}`);
+      return records.name(`["row 1","${ids[row]}","5e4117fe8c625f38930d57b7"]`);
+    };
+    const right = stored({ a: first, b: second }, "a");
+    expect(stored({ a: second, b: first }, "a")).toBe(right);
+    expect(right).toContain("5e4117fe8c625f38930d57b7");
+    // A row with the ID of the other record is still wrong.
+    expect(stored({ a: first, b: second }, "b")).not.toBe(right);
   });
 
   it("hides a random secret whatever it starts with", () => {

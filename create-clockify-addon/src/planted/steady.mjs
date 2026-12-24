@@ -30,6 +30,28 @@ export const steady = (text, now) =>
     // Seconds, as the signature of a delivery holds them and the kit stores them: when it was made, and when it ends.
     // The one of a webhook ends after 100 years.
     .replace(/\b(?:1[6-9]|4[7-9]|5[01])\d{8}\b/g, fromNow(now, 1_000));
+/**
+ * Names for the records that an add-on creates. The emulator counts its new IDs, so of two records that an add-on sends
+ * at once, either one can get the first ID. Such an ID gets a name from what the add-on sent: it stays the same in each
+ * run, and another record still has another name.
+ */
+export function createdRecords() {
+  const names = new Map();
+  const name = (text) =>
+    names.size
+      ? text.replace(/\b[0-9a-f]{24}\b/g, (id) => names.get(id) ?? id)
+      : text;
+  return {
+    name,
+    /** Clockify answered with this ID when the add-on sent `what`. */
+    add(id, what) {
+      let hash = 0;
+      for (const letter of name(what))
+        hash = (Math.imul(hash, 31) + letter.codePointAt(0)) >>> 0;
+      names.set(id, `~new-${hash.toString(36)}`);
+    },
+  };
+}
 /** The same for a path. A long text can hold slashes, so a whole path with the IDs of two records would look like one. */
 export const steadyPath = (path, now) =>
   `${path}`

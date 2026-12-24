@@ -3,7 +3,7 @@
 // this file imports nothing of Node. In a Worker the bug works, and nothing is recorded.
 import planted from "./bug.mjs";
 import { cloneOf } from "./clone.mjs";
-import { steady, steadyPath } from "./steady.mjs";
+import { createdRecords, steady, steadyPath } from "./steady.mjs";
 
 const record = globalThis.process?.env?.CLOCKIFY_PLANTED_RECORD;
 const HOUR = 3_600_000;
@@ -78,11 +78,12 @@ const asText = (body) =>
         ? new TextDecoder().decode(body)
         : JSON.stringify(body);
 
-function saw(what, body, now) {
+function saw(what, body, now, name = (text) => text) {
   if (!record) return;
-  let bodies = seen.get(what);
-  if (!bodies) seen.set(what, (bodies = new Set()));
-  bodies.add(steady(asText(body), now));
+  const place = name(what);
+  let bodies = seen.get(place);
+  if (!bodies) seen.set(place, (bodies = new Set()));
+  bodies.add(name(steady(asText(body), now)));
 }
 
 function remember(token) {
@@ -99,17 +100,24 @@ function remember(token) {
   }
 }
 
-function watchedFetch(now, send = globalThis.fetch) {
+function watchedFetch(now, records, send = globalThis.fetch) {
   return async (input, init) => {
     const request = new Request(input, init);
     const { pathname } = new URL(request.url);
-    if (request.method !== "GET")
-      saw(
-        `${request.method} ${steadyPath(pathname, now())}`,
-        await cloneOf(request).text(),
-        now(),
-      );
+    const what = `${request.method} ${steadyPath(pathname, now())}`;
+    let body = "";
+    if (request.method !== "GET") {
+      body = await cloneOf(request).text();
+      saw(what, body, now(), records.name);
+    }
     const response = await send(request);
+    if (record && request.method === "POST" && response.ok) {
+      const answer = await cloneOf(response)
+        .json()
+        .catch(() => undefined);
+      if (/^[0-9a-f]{24}$/.test(answer?.id))
+        records.add(answer.id, `${what} ${steady(body, now())}`);
+    }
     if (request.method === "GET" && pathname.endsWith("/users") && response.ok)
       for (const { id } of await cloneOf(response)
         .json()
@@ -144,14 +152,19 @@ function watchOutside(now) {
   };
 }
 
-function watchedDatabase(now, db, tables) {
+function watchedDatabase(now, records, db, tables) {
   const watch = (statements) => {
     for (const { sql, params } of statements)
       if (
         /^\s*(?:INSERT|UPDATE|DELETE|REPLACE|WITH)\b/i.test(sql) &&
         tables.some((table) => sql.includes(table))
       )
-        saw(steady(sql.replace(/\s+/g, " ").trim(), now()), params, now());
+        saw(
+          steady(sql.replace(/\s+/g, " ").trim(), now()),
+          params,
+          now(),
+          records.name,
+        );
   };
   return {
     dialect: db.dialect,
@@ -218,6 +231,14 @@ function watched(addon) {
     ...projections.map(({ name }) => name),
   ];
   const environments = new WeakMap();
+  // Two processes of one add-on have the clock of their emulator in common, and two emulators count the same IDs.
+  const created = new WeakMap();
+  const recordsOf = (env) => {
+    const emulator =
+      env.now && env.now !== Date.now ? env.now : (env.db ?? env);
+    if (!created.has(emulator)) created.set(emulator, createdRecords());
+    return created.get(emulator);
+  };
   const environment = (env = {}) => {
     const now = env.now ?? Date.now;
     if (outside) watchOutside(now);
@@ -227,14 +248,17 @@ function watched(addon) {
         env,
         (own = {
           ...env,
-          fetch: watchedFetch(now, env.fetch),
-          ...(env.db && { db: watchedDatabase(now, env.db, tables) }),
+          fetch: watchedFetch(now, recordsOf(env), env.fetch),
+          ...(env.db && {
+            db: watchedDatabase(now, recordsOf(env), env.db, tables),
+          }),
         }),
       );
     return own;
   };
   const known = new WeakSet();
-  const watch = (instance, { now = Date.now } = {}) => {
+  const watch = (instance, env = {}) => {
+    const { now = Date.now } = env;
     if (known.has(instance)) return instance;
     known.add(instance);
     const handle = instance.handle.bind(instance);
@@ -247,6 +271,7 @@ function watched(addon) {
         `${request.method} ${steadyPath(request.path, now())} answered ${response.status ?? 200}`,
         response.body,
         now(),
+        recordsOf(env).name,
       );
       return response;
     };

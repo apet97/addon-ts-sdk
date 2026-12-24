@@ -497,9 +497,9 @@ write to its store, `ctx.storage` included. To be sure of a change, the check ru
 times without the bug and with it, in turn. All runs without the bug must agree, and all runs with it must
 show the same change. When each run with the bug shows something new, but the runs of one side differ among
 themselves, the bug gets `warning E_PLANTED_UNSTABLE`. What comes and goes from run to run is no effect of
-the bug: an ID that the emulator draws at random, the order of two rows that only such an ID decides, or one
-more state of a page that a test reads until a job ends. A bug without an effect is printed as a `note`,
-because the changed code can mean the same. A run without `--part` in which no test notices any
+the bug: an ID that the emulator draws at random or gives to one of two records sent at once, the order
+of two rows that only such an ID decides, or one more state of a page that a test reads until a job ends.
+A bug without an effect is printed as a `note`, because the changed code can mean the same. A run without `--part` in which no test notices any
 bug gives `warning E_PLANTED_NONE`. `npm run verify` passes with a warning, because the time limit or chance
 can cause it. All warnings except `E_PLANTED_TEST` and `E_PLANTED_TIME` fail `npm run ready`.
 
