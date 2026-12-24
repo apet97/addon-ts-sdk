@@ -15,7 +15,10 @@ exports[`POST /actions/create 1`] = `
     }
   },
   "member": {
-    "status": 403
+    "status": 403,
+    "body": {
+      "error": "Only an owner or admin of the workspace can use this."
+    }
   }
 }
 `;
@@ -31,7 +34,10 @@ exports[`POST /actions/revoke 1`] = `
     }
   },
   "member": {
-    "status": 403
+    "status": 403,
+    "body": {
+      "error": "Only an owner or admin of the workspace can use this."
+    }
   }
 }
 `;
@@ -47,7 +53,10 @@ exports[`POST /actions/rotate 1`] = `
     }
   },
   "member": {
-    "status": 403
+    "status": 403,
+    "body": {
+      "error": "Only an owner or admin of the workspace can use this."
+    }
   }
 }
 `;
@@ -116,7 +125,7 @@ exports[`page /components/feeds 1`] = `
     "body": [
       "Data feeds",
       "Data feeds",
-      "Only an owner or admin of the workspace can open this page."
+      "Only an owner or admin of the workspace can use this."
     ]
   }
 }

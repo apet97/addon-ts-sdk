@@ -15,7 +15,7 @@ exports[`page /components/flagged 1`] = `
     "body": [
       "Long entries",
       "Long entries",
-      "Only an owner or admin of the workspace can open this page."
+      "Only an owner or admin of the workspace can use this."
     ]
   }
 }

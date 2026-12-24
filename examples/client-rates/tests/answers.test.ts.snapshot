@@ -7,7 +7,10 @@ exports[`POST /actions/remove 1`] = `
     }
   },
   "member": {
-    "status": 403
+    "status": 403,
+    "body": {
+      "error": "Only an owner or admin of the workspace can use this."
+    }
   }
 }
 `;
@@ -23,7 +26,10 @@ exports[`POST /actions/save 1`] = `
     }
   },
   "member": {
-    "status": 403
+    "status": 403,
+    "body": {
+      "error": "Only an owner or admin of the workspace can use this."
+    }
   }
 }
 `;
@@ -37,7 +43,10 @@ exports[`POST /actions/use 1`] = `
     }
   },
   "member": {
-    "status": 403
+    "status": 403,
+    "body": {
+      "error": "Only an owner or admin of the workspace can use this."
+    }
   }
 }
 `;
@@ -77,7 +86,7 @@ exports[`page /components/rates 1`] = `
     "body": [
       "Client rates",
       "Client rates",
-      "Only an owner or admin of the workspace can open this page."
+      "Only an owner or admin of the workspace can use this."
     ]
   }
 }

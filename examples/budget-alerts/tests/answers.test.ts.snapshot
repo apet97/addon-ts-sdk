@@ -8,7 +8,10 @@ exports[`POST /actions/acknowledge 1`] = `
     }
   },
   "member": {
-    "status": 403
+    "status": 403,
+    "body": {
+      "error": "Only an owner or admin of the workspace can use this."
+    }
   }
 }
 `;
@@ -25,7 +28,10 @@ exports[`POST /actions/configure 1`] = `
     }
   },
   "member": {
-    "status": 403
+    "status": 403,
+    "body": {
+      "error": "Only an owner or admin of the workspace can use this."
+    }
   }
 }
 `;
@@ -43,7 +49,10 @@ exports[`POST /actions/recompute 1`] = `
     ]
   },
   "member": {
-    "status": 403
+    "status": 403,
+    "body": {
+      "error": "Only an owner or admin of the workspace can use this."
+    }
   }
 }
 `;
@@ -64,7 +73,7 @@ exports[`page /components/alerts 1`] = `
     "body": [
       "Budget alerts",
       "Budget alerts",
-      "Only an owner or admin of the workspace can open this page."
+      "Only an owner or admin of the workspace can use this."
     ]
   }
 }
@@ -98,7 +107,7 @@ exports[`page /settings 1`] = `
     "body": [
       "Budget alerts",
       "Budget alerts",
-      "Only an owner or admin of the workspace can open this page."
+      "Only an owner or admin of the workspace can use this."
     ]
   }
 }
