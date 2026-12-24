@@ -1435,7 +1435,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   also when they reach the call through a class, an options object, a pattern or a list. Before, such an add-on could send
   data to an address that its proposal does not name. `{ ...shared, method: "GET" }` is no `E_RAW_SEND` any more.
 - `E_FIELD_EMPTY` of `--check` also finds a `readOnly` field that the body of the action needs: the page does not send such
-  a field, so the action refused the form each time. It accepts a short `dropdown` whose first option is always selected.
+  a field, so the action refused the form each time. It accepts a `dropdown` of at most seven options that starts with one
+  of them, because one is always selected.
 
 ### Maintainer tools
 
