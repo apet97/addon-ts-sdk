@@ -920,6 +920,49 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   more queries than ever before. Before, the 30 seconds could end before the busiest hour. The check warns when they end
   before the seventh day. That stood in a line with `pass`.
 - `--deploy` warns when nobody has approved the proposal, as `--ready` does.
+- `updates.kept` of `--ready` also looks at the updates of a job or an action that got a form value which the check
+  made up. Before, an Apply button after a preview could reset the project of each entry, and the report said that the
+  add-on sent no update.
+- `npm run deploy` reads `[vars]` in `wrangler.toml` as a person writes it: with single quotes, indented lines and
+  comments. Before, such values counted as missing, so a production add-on went out in developer mode with another
+  address. It refuses before its first change when it cannot read a value, and says when it deploys for a developer
+  workspace.
+- A project that starts from a request alone names a command for the shapes that works in a checkout of the kit: `npm
+  run local:new`. Before, it named an `npx` command for packages that npm does not have.
+- `npm run spec:check -- --strict`, and so `npm run verify`, fails when an operation needs a higher plan than
+  `minimalSubscriptionPlan`. Before, only `npm run ready` said so.
+- `source.logging` finds a log call that goes over more than one line, and `source.hosts` accepts the addresses of the
+  documentation and the help pages of Clockify.
+- A command of a project that is stuck in a loop ends: `verify`, `planted` and `ready` kill a child that still runs 5
+  seconds after its time limit, after a stop or after Ctrl-C.
+- The check of the queries sees a statement that names `workspace_id` without limiting it: in `ORDER BY`, `GROUP BY`
+  or `RETURNING`, in a join of two tables, and in `INSERT … SELECT`.
+- `E_EXPENSE_UNITS` finds a division or a product by 100 also behind a constant, a unary plus, `toFixed` and
+  `parseFloat`.
+- The planted bugs are judged by more of what an add-on does: `npm run planted` tells two records in the path of a
+  write apart, sees the messages to outside services, and leaves the kit its count of the queries of D1.
+- The strict check no longer takes the `timeZone` of a `WorkingPerson`, or of another object that the add-on fills,
+  for the time zone of the viewer.
+- `routes.success` counts a success for the route that answered it: a route with `:id` no longer passes through
+  another one, such as `/api/notes/new`, that fits its path.
+- `npm run ready` warns about a job that starts every 15 minutes or more often and asks Clockify more than twice for
+  each of 300 people (`jobs.requests`).
+- The proposal names `projections.<name>` when the installation starts the job of a projection. Before, it named
+  `jobs.projection.<name>`, which no spec has.
+- `pages.outage` of `npm run ready` opens the links and feeds that the add-on made too, and warns about a page or view
+  with `uses` that did not call Clockify while it failed. `components.managers` is new: a page for everyone that
+  answers an error only to a team manager fails.
+- The generated end-to-end test of a Worker with D1 waits for the job of an action before the next action, as the one
+  for Node does. Before, it failed for a correct add-on with two buttons whose jobs share one open run.
+- The generated end-to-end test and `components.access` say what a page for everyone has to do when only some people
+  can use it: answer 200, and name them in the page.
+- The advice for `period.weekStart` in a job or a webhook handler names `memberProfiles.get`. The settings in
+  `users.list`, which it named before, say `MONDAY` for everybody.
+- The decision `people.viewers` has the answer `owner`: the owner of the workspace alone, and an admin is refused.
+  `decisions.tested` asks for a test with an admin then.
+- The local host waits for the jobs that an event started before it reports the event, and `--host` waits for all of
+  them before it uninstalls. So an error of a job no longer counts for the next event, or gets lost. `host.settled()`
+  does the same in a test.
 - `checkInvariants` no longer blames a job that makes one total of all people and stops when the requests of one of them
   fail. A total without this person would be wrong.
 - `ctx.deliver` reads the messages that wait with one query for many. Before, 850 messages to addresses that fail used up

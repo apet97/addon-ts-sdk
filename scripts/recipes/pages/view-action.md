@@ -14,7 +14,8 @@ Let the SDK check the request. Do not parse it in the handler.
 ## Who can call it
 
 - A request without a token answers 401. A request from another origin, or without the same-origin headers of the page (`Origin` on a POST, `Sec-Fetch-Site: same-origin` on a GET), answers 403. So a plain `curl` with a token gets 403: test the route as `offline-test.md` shows.
-- `accessLevel: "ADMINS"` answers 403 to others. Do not check `ctx.claims.workspaceRole` (`OWNER`, `ADMIN`, `REGULAR_USER`) again. `people.md` shows a view for team managers.
+- `accessLevel: "ADMINS"` lets the owner and the admins in and answers 403 to others. Do not check `ctx.claims.workspaceRole` (`OWNER`, `ADMIN`, `REGULAR_USER`) again. For the owner alone, set `ADMINS` and answer 403 unless `ctx.claims.workspaceRole === "OWNER"`. `people.md` shows a view for team managers.
+- A page with `accessLevel: "EVERYONE"` answers 200 to each person, because Clockify shows its tab to everybody. When only some people can use it, the page says who, and its views and actions answer 403.
 
 ## Errors
 

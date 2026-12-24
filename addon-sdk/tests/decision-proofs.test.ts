@@ -116,6 +116,13 @@ describe("the answers that nothing tries", { timeout: 300_000 }, () => {
     ["period.rounding", "clockify", `{ round: "UP" }`, `Math.round(hours)`],
     ["period.billable", "billable-only", `{ billable: index !== 4 }`, `{ billable: true }`],
     ["people.viewers", "own", `call("/list", { role: "member" })`, `call("/list")`],
+    // The access level of a page refuses a member too, so only an admin shows who may see it.
+    [
+      "people.viewers",
+      "owner",
+      `call("/list", { role: "admin" })`,
+      `call("/list", { role: "member" })`,
+    ],
     ["people.inactiveUsers", "active-only", `{ status: "INACTIVE" }`, `{ status: "ACTIVE" }`],
     ["money.amount", "cost", `{ costRate: 30 }`, `{ hours: 30 }`],
     ["money.currency", "each", `["USD", "EUR"]`, `["USD", "PUT"]`],

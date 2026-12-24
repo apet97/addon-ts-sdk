@@ -1,5 +1,6 @@
 /** What the creator writes about the services in `outside` of a spec. The kit checks the block and makes the calls. */
 import { peer, sdk } from "./compile.mjs";
+import { setsName } from "./wrangler-toml.mjs";
 
 const code = (value) => "`" + value + "`";
 const list = (items) =>
@@ -162,7 +163,7 @@ export function outsideCheck({ outside, variables: own }, directory, wrangler) {
   const wrong = [
     ...variables.filter(isWorkerSecret).map(({ name }) => name),
     "OUTSIDE_LOCAL_ORIGIN",
-  ].filter((name) => new RegExp(`^${name}\\s*=`, "m").test(wrangler));
+  ].filter((name) => setsName(wrangler, name));
   return [
     wrong.length
       ? {

@@ -1,8 +1,9 @@
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { access, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { promisify } from "node:util";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { load, removeFolder, run } from "../../create-clockify-addon/src/project-tools.mjs";
 
@@ -57,6 +58,44 @@ describe("the shared tools of the creator", () => {
     expect(missing).toMatchObject({ code: -1, status: "did not start" });
     expect(missing.output).toContain("ENOENT");
   });
+
+  // Its handler of the signal waits for an event loop that never comes round.
+  const stuck = 'process.on("SIGTERM", () => {}); process.on("SIGINT", () => {}); for (;;);';
+
+  it.skipIf(process.platform === "win32")(
+    "ends a child that is stuck in a loop, after the time limit and when a signal ends its parent",
+    async () => {
+      const late = await run(process.execPath, ["-e", stuck], process.cwd(), { timeout: 300 });
+      expect(late.status).toBe("ran longer than 0.3 seconds");
+      const parent = spawn(process.execPath, [
+        "--input-type=module",
+        "-e",
+        `import { run } from ${JSON.stringify(module)};
+        void run(process.execPath, ["-e", ${JSON.stringify(stuck)}], ".");
+        setTimeout(() => console.log("ready"), 500);`,
+      ]);
+      await new Promise((resolve) => parent.stdout.once("data", resolve));
+      const [child] = (await promisify(execFile)("pgrep", ["-P", String(parent.pid)])).stdout
+        .trim()
+        .split("\n")
+        .map(Number);
+      expect(child).toBeGreaterThan(0);
+      // When this test fails, nothing else would end that loop.
+      onTestFinished(() => {
+        try {
+          process.kill(child!, "SIGKILL");
+        } catch {
+          // It has ended.
+        }
+      });
+      parent.kill("SIGINT");
+      const signal = await new Promise((resolve) =>
+        parent.on("close", (_code, name) => resolve(name)),
+      );
+      expect(signal).toBe("SIGINT");
+      expect(() => process.kill(child!, 0)).toThrow("ESRCH");
+    },
+  );
 
   it.skipIf(process.platform === "win32")(
     "cleans up when a signal ends the process, and not after the watch has ended",

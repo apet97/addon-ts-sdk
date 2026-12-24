@@ -13,6 +13,15 @@ export const fits = (pattern, path) => {
 };
 
 /**
+ * The route that takes a request to `path`. One without a parameter is its own route, also where another route would take
+ * its last part as an ID. `pathOf` gives the path of a route.
+ */
+export function routeAt(routes, path, pathOf = (route) => route.path) {
+  const fitting = routes.filter((route) => fits(pathOf(route), path));
+  return fitting.find((route) => !pathOf(route).includes("/:")) ?? fitting[0];
+}
+
+/**
  * The names of the routes that answered a test of the project with success. `answered` holds each request with the file
  * of its test, and `routes` every route of the add-on. The generated test of a route accepts every answer below 500, so
  * it shows nothing.
@@ -20,11 +29,10 @@ export const fits = (pattern, path) => {
 export function routesShown(answered, routes) {
   const names = new Set();
   for (const { test, method, path } of answered) {
-    const asked = routes.filter(
-      (route) => route.method === method && fits(route.path, path),
+    const route = routeAt(
+      routes.filter((one) => one.method === method),
+      path,
     );
-    // A path without a parameter is its own route, also where another route would take its last part as an ID.
-    const route = asked.find((one) => !one.path.includes("/:")) ?? asked[0];
     if (route && !(route.generated && basename(test ?? "") === generatedTests))
       names.add(`${route.method} ${route.path}`);
   }

@@ -12,7 +12,7 @@ export const decisionAdvice = {
   "period.weekStart": {
     monday: 'Pass weekStart: "MONDAY".',
     sunday: 'Pass weekStart: "SUNDAY".',
-    profile: `Take the day from viewerCalendar(ctx.clockify, ctx.claims) of ${sdk}/define, or from the settings of the person in users.list, and pass it as weekStart.`,
+    profile: `Take the day from viewerCalendar(ctx.clockify, ctx.claims) of ${sdk}/define, and pass it as weekStart. A job or a webhook handler takes it from ctx.clockify.memberProfiles.get({ userId }), because users.list says MONDAY for everybody.`,
     workspace:
       "Take the day from workspaceSettings.weekStart of ctx.clockify.workspaces.get(), and pass it as weekStart. Clockify starts a week on Monday when the settings name no day.",
     setting:
@@ -60,13 +60,19 @@ export function zoneSources({ ts, checker, packageOf, bare }) {
     if (!declaration) return;
     if (symbol.name === "timezone")
       return { reading: "token", how: "the timezone claim" };
-    const calendar = declaration.parent.name?.text === "ViewerCalendar";
+    const owner = ts.findAncestor(
+      declaration,
+      (node) =>
+        ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node),
+    )?.name.text;
+    const calendar = owner === "ViewerCalendar";
     if (symbol.name === "weekStart" && calendar)
       return { reading: "profile", how: "viewerCalendar" };
     if (symbol.name !== "timeZone") return;
-    return calendar
-      ? { reading: "viewer", how: "viewerCalendar" }
-      : { reading: "token", how: "ctx.timeZone" };
+    if (calendar) return { reading: "viewer", how: "viewerCalendar" };
+    // Other types of the kit, such as WorkingPerson, hold the zone that the author gave them.
+    if (owner === "ComponentContext")
+      return { reading: "token", how: "ctx.timeZone" };
   }
   /** The source that a property access or a destructured name reads, or undefined. */
   function readSource(node) {

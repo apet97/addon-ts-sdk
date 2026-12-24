@@ -506,14 +506,17 @@ that a tool can read. The checks are:
 
 - `spec`: the spec, handlers and generated files agree, as in `spec:check`.
 - `source.*`: files in `src/`, except `src/generated/`, have no fixed Clockify
-  hosts, tokens, private keys, fixed IDs or log calls that name a token.
+  hosts, tokens, private keys, fixed IDs or log calls that name a token. An address
+  of the documentation (`docs.clockify.me`) or of the help pages
+  (`clockify.me/help`) is no such host.
 - `plan`: each operation in a `uses` list is available on
   `minimalSubscriptionPlan`, from the recorded plan evidence in
   `@apet97/clockify115-sdk`. Some operations need a higher plan only for another
   person's record: Clockify has adding and changing other people's time from
   BASIC. The check fails when a webhook, a job, a lifecycle hook or a link page
   uses one, because these act for the whole workspace. In a page or an action it
-  is a warning, because the spec does not say whose record it is.
+  is a warning, because the spec does not say whose record it is. The strict
+  `spec:check` of `npm run verify` fails for the same reasons, without the warning.
 - `storage` and `deployment`: the store keeps installations, `.gitignore`
   excludes `.env` and `.dev.vars`, and a D1 project has a cron trigger that keeps the period of
   each scheduled job and no `ADDON_KEY` in `wrangler.toml`. When the installation starts a job, a
@@ -643,6 +646,9 @@ that a tool can read. The checks are:
   action. When the spec does not declare them, it sends the forms that the owner
   sees on the pages. An action is a warning when no page has a form for it, or
   when it refuses every value that the check enters.
+- `components.managers`: each page and view for everyone opens for the owner, a
+  member and a team manager. One that answers an error only to the team manager
+  fails: such a person reads other records than a plain member.
 - `links.open`: the check opens the links that the add-on made during the run as a
   person who has only the link, without a login, and fills in and sends the form of
   the page. A link page or a form that answers HTTP 500 fails. A link page to which
@@ -686,6 +692,10 @@ that a tool can read. The checks are:
   take at 50 requests a second, the limit of Clockify. One report holds the time
   of everybody, and a job can store the numbers that a page shows. A page that
   opens with a few people and breaks with 300 fails.
+- `jobs.requests`, for an add-on with a job that starts every 15 minutes or more
+  often: such a job runs in that workspace too. One that sends more than two
+  requests for each person in a run is a warning, because the pages wait for the
+  same 50 requests a second.
 - `jobs.people`, for a Worker only: the check runs the jobs once more in that
   workspace with 300 people. Then it runs the schedules at the hours of a week,
   first at 09:00 UTC on each day from Monday on, because a job can have more to do
@@ -735,7 +745,9 @@ that a tool can read. The checks are:
   without them, and a person believes that there are none. So does a view that
   answers so. A time or a number that changes on each request does not count. A
   page that says that Clockify did not answer passes, and so does one that shows
-  what it stored before.
+  what it stored before. The check opens the links and feeds that the add-on made
+  too, and a feed may break off. A page or a view with `uses` that called Clockify
+  in no such visit is a warning, because nothing shows what it says then.
 - `settings.limited`: an admin saves other values of the managed settings while
   Clockify refuses the first write of each kind for its rate limit, and each
   refused write comes again. The generated end-to-end test checks it too, unless

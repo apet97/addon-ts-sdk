@@ -190,7 +190,7 @@ export function addonLines(spec, { manifest, slots }, stored) {
     ),
     ...slotsOf("lifecycle.").map(
       (slot) =>
-        `- Lifecycle ${code(slot.id)}${slot.start ? `, starts ${code("jobs." + slot.start.job)}` : ""}${calls(slot.uses)}.`,
+        `- Lifecycle ${code(slot.id)}${slot.start ? `, starts ${code(partOf(slot.start.job))}` : ""}${calls(slot.uses)}.`,
     ),
     tables.length
       ? `- Stored tables: ${tables.map(([name]) => code(name)).join(", ")}. Uninstall deletes the workspace's rows from ${swept.length === tables.length ? "each" : swept.map(code).join(", ") || "none of them"}.`

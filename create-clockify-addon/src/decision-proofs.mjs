@@ -29,7 +29,7 @@ function hasZero(code, { settings }) {
  * For each decision the record that tells its answers apart, and how the code of a test names one. The code comes as
  * its tokens, one on each line and without comments, so a pattern has \s* between two of them. `except` are the
  * answers that a test can try without a word about them: a rule that adds up every record of the workspace expects the
- * breaks too. A decision without a line here depends on the add-on, so nothing is said about it.
+ * breaks too. `choices` are the answers that need another record. A decision without a line here depends on the add-on, so nothing is said about it.
  */
 const records = {
   "period.timeZone": {
@@ -67,6 +67,13 @@ const records = {
     needs: "a person who may not see all of it",
     except: ["admins", "recipients", "everyone"],
     named: /\brole|_MANAGER\b|\bMEMBER\b/,
+    // The access level ADMINS of a page lets an admin in, so only the code can refuse one.
+    choices: {
+      owner: {
+        needs: "an admin, who may not see it",
+        named: /["'`](?:admin|ADMIN)["'`]/,
+      },
+    },
   },
   "people.inactiveUsers": {
     needs: "a deactivated person",
@@ -127,7 +134,8 @@ export function untestedDecisions(ts, spec, texts) {
   const code = texts.map((text) => tokens(ts, parse(ts, text))).join("\n");
   return Object.entries(spec.decisions ?? {}).flatMap(
     ([id, { choice, by }]) => {
-      const { needs, except, named } = records[id] ?? {};
+      const { choices, ...record } = records[id] ?? {};
+      const { needs, except, named } = { ...record, ...choices?.[choice] };
       if (
         !named ||
         by === "open" ||

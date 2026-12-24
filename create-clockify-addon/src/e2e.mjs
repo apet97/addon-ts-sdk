@@ -85,7 +85,10 @@ function node(postgres, memory, local, installJob) {
       function dispatch(request:Request): Promise<Response> {return fetch(server.url+request.url.slice(manifest.baseUrl.length),request);}
       ${observe}`,
     constants: memory ? "" : "const jobPolls = 500; const pollMs = 10;",
-    finished: !memory,
+    finished: memory
+      ? ""
+      : "await finished(String(reply.subjectId),start.succeeded);",
+    settled: "settled()",
     installed: installJob
       ? `
       // The installation starts this job.
@@ -169,7 +172,11 @@ function worker(d1, local, installJob, week) {
         : ""
     }`,
     constants: d1 ? "const jobPolls = 500; const pollMs = 10;" : "",
-    finished: false,
+    // The next route may start a job that has to wait for this one.
+    finished: d1
+      ? 'assert.equal((await settled(ended=>ended.has(start.job))).get(start.job),"succeeded",path);'
+      : "",
+    settled: "settled(()=>true)",
     installed: installJob
       ? `
       // The installation starts this job.
@@ -229,7 +236,7 @@ export function e2e({ spec, kept, slots }) {
   /** The settings event may have started a job. A database has the table of the job runs only when the add-on has one. */
   const wait =
     !memory && (kept.length || slots.some(({ type }) => type === "Job"))
-      ? `{settled:()=>settled(${local.finished ? "" : "()=>true"})}`
+      ? `{settled:()=>${local.settled}}`
       : "";
   const uses = own.length
     ? `[...Object.values(operations).flat(),${own.join(",")}]`
@@ -277,7 +284,9 @@ export function e2e({ spec, kept, slots }) {
         const page = await clock.sendComponent(path);
         assert.equal(page.status,200,path);
         assert.ok(page.headers.get("content-type")?.startsWith("text/html"),path);
-        assert.equal((await clock.sendComponent(path,{role:"member"})).status,accessLevel==="ADMINS" ? 403 : 200,path);
+        // Clockify shows the tab of a page for everyone to each person. A page that only some can use says who they are.
+        assert.equal((await clock.sendComponent(path,{role:"member"})).status,accessLevel==="ADMINS" ? 403 : 200,
+          path+(accessLevel==="ADMINS" ? " is for admins." : " is for everyone: answer 200, and say in the page who can use it."));
       }
       for (const [path,{body}] of Object.entries(assets)) {
         const asset = await get(path);
@@ -296,7 +305,7 @@ export function e2e({ spec, kept, slots }) {
         if (!json) await response.body?.cancel();
         if (start) {
           assert.equal(reply.status,"started",path);
-          ${local.finished ? "await finished(String(reply.subjectId),start.succeeded);" : ""}
+          ${local.finished}
         }
         if (admin) assert.equal((await clock.sendFromComponent(url,{method,body,role:"member"})).status,403,path);
       }

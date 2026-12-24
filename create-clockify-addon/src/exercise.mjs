@@ -1,15 +1,16 @@
 import { actionsScript } from "./compile.mjs";
 import { minutesOf } from "./cron.mjs";
-import { openLinks } from "./link-pages.mjs";
+import { jobsEnded } from "./job-runs.mjs";
+import { linkRequest, newestLinks, openLinks } from "./link-pages.mjs";
 import { memberAccess } from "./member-access.mjs";
 import { hiddenFailure, withHidden } from "./outage-pages.mjs";
 import { asks } from "./page-forms.mjs";
-import { pagesCheck } from "./page-load.mjs";
+import { oftenCheck, oftenMinutes, pagesCheck } from "./page-load.mjs";
 import { pageUse, personIn, recordNames } from "./page-use.mjs";
 import { cloneOf } from "./planted/clone.mjs";
 import { handlerFile } from "./scopes.mjs";
 import { untouchedRoutes } from "./stubs.mjs";
-import { fits, routesCheck } from "./tested-routes.mjs";
+import { routeAt, routesCheck } from "./tested-routes.mjs";
 import { listsCheck, unmet } from "./traffic.mjs";
 import { watchSecrets } from "./typed-secrets.mjs";
 import { verdict } from "./verdict.mjs";
@@ -17,7 +18,6 @@ import { peopleCheck, weekHours, weekStep, workDone } from "./worker-load.mjs";
 import { jobsCheck, workSeen } from "./work-seen.mjs";
 import { readsBody, wrongQueries, wrongRequests } from "./wrong-input.mjs";
 
-const settleMs = 15_000;
 /** Longer than any schedule waits, so that every scheduled job is due again. */
 const nextScheduleMs = 8 * 24 * 3_600_000;
 /** After this time each job that runs every hour or more often is due again. Links and viewers last longer. */
@@ -29,7 +29,6 @@ const otherTimeMs = nextHourMs + 1_000;
 const nextCheckMs = 5 * 60_000;
 /** How often the check presses the buttons that the last ones and the jobs left on the pages. */
 const maxRounds = 4;
-const pollMs = 20;
 /** The time that the kit gives an event of Clockify and a person for the answer: see request-time.ts of the SDK. */
 const eventMs = 7_000;
 const personMs = 25_000;
@@ -161,18 +160,7 @@ const urlOf = (path, query) => {
  */
 function jobRuns(db, traffic, workspaceId) {
   /** Wait until no job runs. It gives false when one still does. */
-  async function settle() {
-    if (!db) return true;
-    const until = performance.now() + settleMs;
-    for (;;) {
-      const running = await db.run({
-        sql: "SELECT id FROM clockify_job_receipts WHERE status = 'running'",
-        params: [],
-      });
-      if (!running.length || performance.now() > until) return !running.length;
-      await new Promise((done) => setTimeout(done, pollMs));
-    }
-  }
+  const settle = async () => !db || jobsEnded(db);
   return {
     settle,
     /** Run `act` under `label` and wait for the jobs that it started. */
@@ -250,7 +238,8 @@ export function createExercise(options) {
         raw,
       }),
     );
-  const visit = (path) => answered(() => clock.sendComponent(path));
+  const visit = (path, person) =>
+    answered(() => clock.sendComponent(path, person));
   /** How each page, view and action answers a correct request, by its name. A wrong one is compared with it. */
   const usual = new Map();
   async function visitPages() {
@@ -277,8 +266,10 @@ export function createExercise(options) {
   const world = personIn(clock, typed);
   const secrets = watchSecrets(storage.db, typed, options.secretPages);
   const actionAt = (path) =>
-    slots.find(
-      ({ type, route }) => type === "Action" && fits(route.path, path),
+    routeAt(
+      slots.filter(({ type }) => type === "Action"),
+      path,
+      ({ route }) => route.path,
     );
   const owner = {
     pages,
@@ -761,63 +752,139 @@ export function createExercise(options) {
     );
   }
 
-  async function outage() {
-    const failures = [];
-    const hidden = [];
-    let reading = 0;
+  /** What the pages, views and links did while Clockify failed. */
+  const outages = { failures: [], hidden: [], silent: [], reading: 0 };
+  /**
+   * Open one of them while every call to Clockify fails. `mayBreak` is set for one whose reader keeps what it has after
+   * an error, such as a feed, or shows the error, as a page does for its view. `uses` holds the operations that the spec
+   * declares for it.
+   */
+  async function whileFailing(name, open, { uses = [], mayBreak } = {}) {
     const quietly = async (act) =>
       (await expecting(() => traffic.withoutTime(act))).value;
-    const isPage = (name) => pages.some(({ path }) => name === `GET ${path}`);
-    await openAll(async (name, open) => {
-      const silent = { name, statuses: [], emptied: [] };
-      const { response, calls } = usual.get(name) ?? {};
-      if (
-        !response ||
-        broke(response) ||
-        !calls.some(({ operation }) => operation)
-      )
-        return;
-      reading++;
-      for (const status of [500, 429]) {
-        const { value: opened, caused } = await expecting(() =>
-          traffic.withoutTime(() =>
-            traffic.withOutage(status, () => traffic.during(name, open)),
-          ),
-        );
-        const page = opened.value;
-        // A page that kept what it read before sent nothing that Clockify could refuse.
-        const emptied =
-          opened.calls.length &&
-          (await hiddenFailure(page, {
-            empty: () => quietly(() => traffic.withoutRecords(open)),
-            usual: () => quietly(open),
-            later: () => clock.advance(otherTimeMs),
-          }));
-        if (emptied) {
-          silent.statuses.push(status);
-          silent.emptied = emptied;
-        }
-        // The kit answers for a page that did not catch Clockify's error, with a document that says what to do.
-        if (!isPage(name) || !broke(page)) continue;
-        if (isDocument(page) && !(await crashed(page))) continue;
-        const why = late.has(page) ? "no answer in time" : caused[0]?.summary;
-        failures.push(
-          `${name.replace("GET ", "")} while Clockify answers ${status}${why ? ` (${why})` : ""}`,
-        );
+    const asks = ({ calls }) => calls.some(({ operation }) => operation);
+    let before = usual.get(name);
+    // Since the last visit, a job can have stored what makes the page ask Clockify.
+    if (!before || !asks(before)) {
+      const { value: response, calls } = await quietly(() =>
+        runs.during(name, open),
+      );
+      before = { response, calls };
+    }
+    if (broke(before.response)) return;
+    if (!asks(before)) {
+      if (uses.length && before.response.ok) outages.silent.push(name);
+      return;
+    }
+    outages.reading++;
+    const hiding = { name, statuses: [], emptied: [] };
+    for (const status of [500, 429]) {
+      const { value: opened, caused } = await expecting(() =>
+        traffic.withoutTime(() =>
+          traffic.withOutage(status, () => traffic.during(name, open)),
+        ),
+      );
+      const page = opened.value;
+      // A page that kept what it read before sent nothing that Clockify could refuse.
+      const emptied =
+        opened.calls.length &&
+        (await hiddenFailure(page, {
+          empty: () => quietly(() => traffic.withoutRecords(open)),
+          usual: () => quietly(open),
+          later: () => clock.advance(otherTimeMs),
+        }));
+      if (emptied) {
+        hiding.statuses.push(status);
+        hiding.emptied = emptied;
       }
-      if (silent.statuses.length) hidden.push(silent);
-    });
+      // The kit answers for a page that did not catch Clockify's error, with a document that says what to do.
+      if (mayBreak || !broke(page)) continue;
+      if (isDocument(page) && !(await crashed(page))) continue;
+      const why = late.has(page) ? "no answer in time" : caused[0]?.summary;
+      outages.failures.push(
+        `${name.replace("GET ", "")} while Clockify answers ${status}${why ? ` (${why})` : ""}`,
+      );
+    }
+    if (hiding.statuses.length) outages.hidden.push(hiding);
+  }
+
+  async function outage() {
+    await openAll((name, open, { uses, isView }) =>
+      whileFailing(name, open, { uses, mayBreak: isView }),
+    );
+    const { failures, hidden, silent, reading } = outages;
     const check = verdict("pages.outage", {
-      none: reading
-        ? undefined
-        : "No page or view calls Clockify while it opens.",
+      none:
+        reading || silent.length
+          ? undefined
+          : "No page, view or link calls Clockify while it opens.",
       failures,
       failed:
         "These pages break when a call to Clockify fails. Show the rest of the page, or do not catch Clockify's error: the kit then answers with a page that says what happened. Pages:",
+      warnings: silent,
+      warned:
+        "These have `uses` and did not call Clockify when this check made it fail, so nothing shows what they say then. Open them in a test with the records that make them ask, while Clockify answers 500:",
       passed:
-        "Every page answers while Clockify fails, and no page or view answers as if the workspace had no records.",
+        "Every page answers while Clockify fails, and no page, view or link answers as if the workspace had no records.",
     });
     checks.push(withHidden(check, hidden));
+  }
+
+  /**
+   * Open the pages and views that are for everyone as each kind of person. Clockify refuses some reads to a team manager
+   * that it allows a plain member, such as the profile of another person, and the token does not tell the two apart.
+   */
+  async function managers() {
+    const failures = [];
+    const warnings = [];
+    const answers = new Map();
+    for (const role of ["owner", "member", "team_manager"])
+      await openAll(
+        async (name, open, about) => {
+          const { value } = await expecting(() => runs.during(name, open));
+          const { value: response, calls } = value;
+          if (role !== "team_manager") {
+            answers.set(name, [...(answers.get(name) ?? []), response.ok]);
+            return;
+          }
+          if (response.ok) {
+            const known = new Set(
+              usual.get(name)?.calls.map(({ operation }) => operation),
+            );
+            // What only a team manager makes the page read can fail too.
+            if (
+              calls.some(({ operation }) => operation && !known.has(operation))
+            )
+              await whileFailing(`${name} as a team manager`, open, {
+                mayBreak: about.isView,
+              });
+            return;
+          }
+          if (!answers.get(name).every(Boolean)) return;
+          const missing = unmet(calls);
+          if (missing) warnings.push(`${name}: ${missing}`);
+          else
+            failures.push(
+              `${name} (${response.status} ${await reason(response)})`,
+            );
+        },
+        { role },
+      );
+    checks.push(
+      verdict("components.managers", {
+        none: answers.size
+          ? undefined
+          : "The add-on has no page or view for everyone.",
+        failures,
+        failed:
+          "The owner and a plain member can open these, and a team manager gets an error. Clockify refuses some reads to a team manager, such as memberProfiles.get about another person. Leave such a read out for a team manager, or let a job with the add-on's own rights store what the page shows:",
+        warnings,
+        warned:
+          "This check has no answer for a call of these for a team manager, so they are not shown:",
+        passed:
+          "A team manager can open each page and view that the owner and a plain member can open.",
+      }),
+    );
   }
 
   /** An admin saves other settings while Clockify limits the rate. */
@@ -959,39 +1026,53 @@ export function createExercise(options) {
     checks.push(verdict("actions.access", found));
   }
 
-  /** Open the links that the add-on made in this run, as a person who has no login. */
+  /** Open the links that the add-on made in this run, as a person who has no login, also while Clockify fails. */
   async function linkPages() {
     const links = plan.slots.filter(({ type }) => type === "Link");
     if (!links.length) return;
     const { made, header, origin } = options.links;
-    checks.push(
-      await openLinks(
-        links.map(({ id, link, descriptor }) => ({
-          id: id.replace(/^links\./, ""),
-          path: link.path,
-          feed: descriptor.feed,
-        })),
-        made,
-        {
+    const { workspaceId } = clock;
+    const known = links.map(({ id, link, descriptor, uses }) => ({
+      id: id.replace(/^links\./, ""),
+      path: link.path,
+      feed: descriptor.feed,
+      uses,
+    }));
+    // A link can end when its form is sent, and later in the run each one has.
+    for (const { id, path, feed, uses } of known)
+      for (const { credential } of newestLinks(made, id, workspaceId)) {
+        const { url, headers } = linkRequest(
+          { path, feed, credential },
           header,
-          origin,
-          world,
-          async ask(label, path, init) {
-            const { value: response, calls } = await runs.during(label, () =>
-              answered(() => options.sendStranger(path, init)),
-            );
-            const missing = unmet(calls);
-            const said =
-              (response.status >= 500 && missing) ||
-              (await reason(cloneOf(response)));
-            return {
-              response,
-              text: `${label} (${response.status} ${said})`,
-              broke: response.status >= 500 && !missing,
-            };
-          },
+        );
+        const open = () =>
+          answered(() => options.sendStranger(url, { method: "GET", headers }));
+        const { value: response } = await expecting(open);
+        if (!response.ok) continue;
+        await whileFailing(`GET ${path}`, open, { uses, mayBreak: feed });
+        break;
+      }
+    checks.push(
+      await openLinks(known, made, {
+        workspaceId,
+        header,
+        origin,
+        world,
+        async ask(label, path, init) {
+          const { value: response, calls } = await runs.during(label, () =>
+            answered(() => options.sendStranger(path, init)),
+          );
+          const missing = unmet(calls);
+          const said =
+            (response.status >= 500 && missing) ||
+            (await reason(cloneOf(response)));
+          return {
+            response,
+            text: `${label} (${response.status} ${said})`,
+            broke: response.status >= 500 && !missing,
+          };
         },
-      ),
+      }),
     );
   }
 
@@ -1028,16 +1109,27 @@ export function createExercise(options) {
     await expecting(() => openAll(runs.during));
   }
 
-  /** Open each page and call each view once: `open` gets its name and what sends the request. */
-  async function openAll(open) {
-    for (const { path } of pages) await open(`GET ${path}`, () => visit(path));
-    for (const slot of slots.filter(({ route }) => route.method === "GET"))
-      await open(nameOf(slot), () => call(slot, sampleOf(slot, clock, true)));
+  /**
+   * Open each page and call each view once: `open` gets its name, what sends the request, and what it is. A `person`
+   * opens only what is for everyone.
+   */
+  async function openAll(open, person) {
+    for (const { path, accessLevel } of pages) {
+      if (person && accessLevel === "ADMINS") continue;
+      const { uses } = plan.slots.find(({ page }) => page === path) ?? {};
+      await open(`GET ${path}`, () => visit(path, person), { uses });
+    }
+    for (const slot of slots.filter(({ route }) => route.method === "GET")) {
+      if (person && slot.route.admin) continue;
+      const ask = () => call(slot, sampleOf(slot, clock, true), person);
+      await open(nameOf(slot), ask, { uses: slot.uses, isView: true });
+    }
   }
 
   /** Open each page and view once in a workspace with many people, and let the jobs of a Worker run once more there. */
   async function manyPeople() {
     const seen = new Map(jobs.map(({ job }) => [job, runs.of(job).length]));
+    const earlier = new Map(seen);
     const before = jobs.map(({ job }) => ({
       job,
       worked: runs.of(job).some(({ status }) => status === "succeeded"),
@@ -1061,7 +1153,33 @@ export function createExercise(options) {
       }),
     );
     checks.push(pagesCheck(visits));
-    if (!options.worker || !jobs.length) return;
+    const often = jobs.filter(
+      ({ job }) =>
+        schedules?.includes(job) &&
+        minutesOf(plan.spec?.jobs?.[job]?.every ?? "hour") <= oftenMinutes,
+    );
+    /** What these jobs asked in this workspace: each run since it has many people. */
+    const judgeOften = () => {
+      if (often.length)
+        checks.push(
+          oftenCheck(
+            often.map(({ job }) => ({
+              job,
+              runs: runs.of(job).slice(earlier.get(job)),
+            })),
+          ),
+        );
+    };
+    if (!options.worker || !jobs.length) {
+      if (often.length)
+        await there(async () => {
+          await clock.advance(nextScheduleMs);
+          await runSchedules();
+          await runs.settle();
+        });
+      judgeOften();
+      return;
+    }
     const newRuns = (wanted) =>
       wanted.map(({ job }) => {
         const all = runs.of(job);
@@ -1142,6 +1260,7 @@ export function createExercise(options) {
         done: () => workDone(storage.db, clock, start),
       }),
     );
+    judgeOften();
   }
 
   /** Give the add-on an address and a secret again, so that the next runs of its jobs can send messages. */
@@ -1167,10 +1286,11 @@ export function createExercise(options) {
       }
       // A link lasts for days, and the next schedules are later than that.
       await linkPages();
-      if (taken) await clock.advance(nextScheduleMs);
+      await clock.advance(nextScheduleMs);
       await scheduledJobs();
       work();
       lists();
+      await managers();
       await wrongInput();
       await outage();
       const stored = secrets.check();

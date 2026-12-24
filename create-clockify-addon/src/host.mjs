@@ -6,6 +6,7 @@ import { resolve } from "node:path";
 import { Readable } from "node:stream";
 import { finished, pipeline } from "node:stream/promises";
 import { launchBrowser } from "./browser.mjs";
+import { jobsEnded } from "./job-runs.mjs";
 import { memoryCodec } from "./link-pages.mjs";
 
 export const HOST_ROLES = Object.freeze([
@@ -977,6 +978,8 @@ export async function startLocalHost(options) {
     throw error;
   }
   const secrets = () => [session?.emulator.authToken];
+  const { jobs, projections } = addon.definition;
+  const hasJobs = Object.keys({ ...jobs, ...projections }).length > 0;
   const host = {
     origin,
     manifest,
@@ -1049,9 +1052,13 @@ export async function startLocalHost(options) {
       });
       return { status: response.status, body: await readBody(response) };
     },
+    /** Wait until no job of the add-on runs. It gives false when one still does after 15 seconds. */
+    async settled() {
+      return !db || !hasJobs || jobsEnded(db);
+    },
     /**
      * Make the twin send a webhook event as Clockify would: change its state as the workspace user,
-     * then report each signed delivery to the add-on that the change caused. `status` is
+     * wait for the jobs that this started, then report each signed delivery to the add-on that the change caused. `status` is
      * `delivered` when every delivery answered 2xx and the add-on reported no error, `failed`
      * otherwise, `not-triggered` when the change is not possible for this role and plan, and
      * `not-covered` when the host has no change that sends the event.
@@ -1085,6 +1092,8 @@ export async function startLocalHost(options) {
           reason: gate,
           deliveries: [],
         };
+      // An error of a job that something else started says nothing about this event.
+      await host.settled();
       const seen = new Set(emulator.events.map(({ id }) => id));
       const errorCount = errors.length;
       try {
@@ -1099,6 +1108,7 @@ export async function startLocalHost(options) {
           deliveries: [],
         };
       }
+      await host.settled();
       const deliveries = emulator.events
         .filter(({ id }) => !seen.has(id))
         .map(({ eventType, attempts, status }) => ({

@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { pagesCheck } from "../../create-clockify-addon/src/page-load.mjs";
+import { oftenCheck, pagesCheck } from "../../create-clockify-addon/src/page-load.mjs";
 
 const visit = (name: string, requests: number, broke?: string) => ({
   name,
@@ -37,4 +37,17 @@ it("fails a page that opens with a few people and breaks with 300", () => {
 it("passes pages with few requests, and skips an add-on that has none", () => {
   expect(pagesCheck([visit("GET /components/panel", 12)])).toMatchObject({ status: "pass" });
   expect(pagesCheck([])).toMatchObject({ status: "skip" });
+});
+
+it("warns about a job of every few minutes that asks more than twice for each person", () => {
+  const job = (name: string, ...requests: number[]) => ({
+    job: name,
+    runs: requests.map((count) => visit(name, count)),
+  });
+  // One or two requests for each of the 300 people are often the only way.
+  expect(oftenCheck([job("breaks", 303), job("timers", 600)])).toMatchObject({ status: "pass" });
+  const { status, message } = oftenCheck([job("breaks", 303), job("timers", 4, 1503)]);
+  expect(status).toBe("warn");
+  expect(message).toMatch(/: timers \(1503 requests in one run, at least 30 seconds\)\.$/);
+  expect(oftenCheck([job("breaks")])).toMatchObject({ status: "skip" });
 });

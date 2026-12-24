@@ -46,7 +46,9 @@ const rules = [
   {
     id: "source.hosts",
     status: "fail",
-    pattern: /https?:\/\/[\w.-]*clockify\.me\b/,
+    // The documentation and the help pages have one address for every customer.
+    pattern:
+      /https?:\/\/(?!docs\.clockify\.me\b|(?:www\.)?clockify\.me\/help\b)[\w.-]*clockify\.me\b/g,
     passed: "No fixed Clockify hosts in src.",
     failed: "Use the API URLs from the token claims. Fixed Clockify hosts in",
   },
@@ -54,7 +56,7 @@ const rules = [
     id: "source.secrets",
     status: "fail",
     pattern:
-      /eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY-----/,
+      /eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY-----/g,
     passed: "No tokens or private keys in src.",
     failed: "Move tokens and keys to the host secret store. Found in",
   },
@@ -62,14 +64,14 @@ const rules = [
     id: "source.logging",
     status: "fail",
     pattern:
-      /console\.\w+\([^)]*(?:token|authorization|secret|password|api.?key)/i,
+      /console\.\w+\([^)]*(?:token|authorization|secret|password|api.?key)/gi,
     passed: "No log call names a token or credential.",
     failed: "Do not log tokens or credentials. Check",
   },
   {
     id: "source.ids",
     status: "warn",
-    pattern: /["'`][0-9a-f]{24}["'`]/,
+    pattern: /["'`][0-9a-f]{24}["'`]/g,
     passed: "No fixed Clockify IDs in src.",
     failed:
       "Read workspace, user and entity IDs from the request. Fixed IDs in",
@@ -115,6 +117,8 @@ export const readinessGuidance = {
   "components.render": docs + "build/manifest/components.html",
   "components.headers": publishing + "#application-security",
   "components.access": checklist + "#testing-on-multiple-environments",
+  "components.managers":
+    "local check: a team manager can open what the owner and a member can",
   "tests.routes": "local check: a written test checks each view and action",
   "routes.success": "local check: each view and action answers with success",
   "pages.buttons":
@@ -128,6 +132,8 @@ export const readinessGuidance = {
     "local check: the pages open without a long wait with 300 people",
   "jobs.people":
     "local check: the jobs of a Worker stay below the limits of D1 with 300 people",
+  "jobs.requests":
+    "local check: a job that starts every few minutes leaves requests for the pages with 300 people",
   webhooks: checklist + "#webhooks",
   "jobs.schedules": "local check: scheduled jobs start and succeed",
   "jobs.work": "local check: each job runs and calls Clockify",
@@ -618,13 +624,14 @@ export async function checkAddonReadiness(options = {}) {
   const parsed = JSON.parse(spec);
   const files = await sources(directory);
   for (const { id, status, pattern, passed, failed } of rules) {
-    const found = files.flatMap(([name, text]) =>
-      text
-        .split("\n")
-        .flatMap((line, index) =>
-          pattern.test(line) ? [`${name}:${index + 1}`] : [],
+    // A call can go over more than one line, so the pattern reads the whole file.
+    const found = files.flatMap(([name, text]) => [
+      ...new Set(
+        [...text.matchAll(pattern)].map(
+          ({ index }) => `${name}:${text.slice(0, index).split("\n").length}`,
         ),
-    );
+      ),
+    ]);
     checks.push(result(id, found, passed, failed, status));
   }
   const target = JSON.parse(pkg).clockifyAddon;

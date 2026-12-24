@@ -90,8 +90,8 @@ export function withHidden(check, hidden) {
       `${name} shows no rows of ${emptied.join(", ")}, though Clockify answered ${statuses.join(" and ")}`,
   );
   const message =
-    "These pages and views hide that Clockify did not answer. They read as if the workspace had no such records, and a person " +
-    `believes that: ${pages.join("; ")}. Do not catch Clockify's error: the kit then says what happened. ` +
+    "These pages, views and links hide that Clockify did not answer. They read as if the workspace had no such records, and a person " +
+    `or a calendar that reads the link believes that: ${pages.join("; ")}. Do not catch Clockify's error: the kit then says what happened. ` +
     "Or say on the page that Clockify did not answer, and give a view a field for it.";
   return {
     ...check,

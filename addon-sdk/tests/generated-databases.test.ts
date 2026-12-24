@@ -7,6 +7,7 @@ import { generateFromSpec, type AddonSpec } from "create-clockify-addon";
 import { invariantsTestSource } from "../../create-clockify-addon/src/e2e.mjs";
 import { projectNode } from "../../create-clockify-addon/src/node-version.mjs";
 import { noWorker, tooOldFor } from "./node-needs";
+import { generated, handlerFile } from "./readiness-projects";
 
 // It uses AsyncDisposableStack, which came with Node 24.
 const noPostgres = tooOldFor("The generated test of a PostgreSQL project", projectNode);
@@ -144,6 +145,42 @@ it.for(
     expect(status, stdout + stderr).toBe(0);
   },
 );
+
+it("waits for the job of one action before the next action of a built Worker starts another", async ({
+  skip,
+}) => {
+  if (noWorker) return skip(noWorker);
+  const job = (operation: string) => ({ concurrency: "one-per-workspace", uses: [operation] });
+  const { directory, at } = await generated({
+    specVersion: 2,
+    key: "two-jobs",
+    name: "Two jobs",
+    runtime: "worker",
+    store: "d1",
+    jobs: { tags: job("tags.list"), clients: job("clients.list") },
+    components: {
+      main: {
+        type: "sidebar",
+        actions: { refreshTags: { start: "tags" }, refreshClients: { start: "clients" } },
+      },
+    },
+  } as AddonSpec);
+  for (const list of ["tags", "clients"])
+    await writeFile(
+      at(`src/handlers/jobs.${list}.ts`),
+      handlerFile(
+        "Job",
+        `jobs.${list}`,
+        `for (let read = 0; read < 5; read++) await ctx.clockify.${list}.list({ page: 1 });`,
+      ),
+    );
+  const { status, stdout, stderr } = spawnSync(
+    process.execPath,
+    ["--import", "tsx", "--test", "tests/addon.e2e.test.ts"],
+    { cwd: directory, encoding: "utf8" },
+  );
+  expect(status, stdout + stderr).toBe(0);
+}, 300_000);
 
 it("runs a D1 project's own tests on a local D1", { timeout: 300_000 }, async ({ skip }) => {
   if (noWorker) return skip(noWorker);

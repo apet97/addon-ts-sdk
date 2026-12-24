@@ -98,12 +98,18 @@ export async function writeHandlers(at: (name: string) => string) {
   for (const [name, text] of Object.entries(written)) await writeFile(at(name), text);
 }
 
-export async function generated(spec: object) {
+/** An empty folder that finds the packages, for one test. */
+export async function emptyProject() {
   const directory = await mkdtemp(join(tmpdir(), "ready-built-"));
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
   const at = (name: string) => join(directory, name);
-  await generateFromSpec({ directory, spec });
   await symlink(modules, at("node_modules"), "dir");
+  return { directory, at };
+}
+
+export async function generated(spec: object) {
+  const { directory, at } = await emptyProject();
+  await generateFromSpec({ directory, spec });
   if (spec === project) await writeHandlers(at);
   return { directory, at };
 }

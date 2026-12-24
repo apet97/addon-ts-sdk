@@ -511,6 +511,51 @@ describe("the list of helpers that get a bug", () => {
     expect(tried.toSorted()).toEqual(listed.toSorted());
   });
 
+  it("notes which record a write names and what an outside service gets, and leaves the count of the queries", async () => {
+    const [workspace, first, second] = [..."abc"].map((digit) => digit.repeat(24));
+    const folder = await runtimeFolder({ helper: "none", bug: "none" });
+    const record = join(folder, "record.jsonl");
+    await writeFile(
+      join(folder, "run.mjs"),
+      `import { watchedAddon } from "./runtime.mjs";
+      globalThis.fetch = async () => new Response("{}");
+      const addon = {
+        definition: { outside: { chat: {} } },
+        async instantiate(env) {
+          const send = globalThis.fetch;
+          return {
+            async handle() {
+              const headers = { "x-addon-outside-service": "chat" };
+              await send("http://127.0.0.1/hooks/team", { method: "POST", headers, body: "Ana: 3 h" });
+              await send("http://127.0.0.1/other", { method: "POST", body: "no service" });
+              const entries = "https://api.example/v1/workspaces/${workspace}/time-entries/";
+              await env.fetch(entries + "${first}", { method: "PUT", body: "one" });
+              await env.fetch(entries + "${second}", { method: "PUT", body: "two" });
+              return { status: 200, body: "queries " + env.db.queries() };
+            },
+          };
+        },
+      };
+      const app = await watchedAddon(() => addon)({}).instantiate({
+        fetch: globalThis.fetch,
+        db: { dialect: "sqlite", queries: () => 7 },
+      });
+      await app.handle({ method: "GET", path: "/panel", headers: {} });`,
+    );
+    const { status, stderr } = spawnSync(process.execPath, [join(folder, "run.mjs")], {
+      encoding: "utf8",
+      env: { ...process.env, CLOCKIFY_PLANTED_RECORD: record },
+    });
+    expect(status, stderr).toBe(0);
+    const { seen } = JSON.parse(await readFile(record, "utf8")) as { seen: [string, string[]][] };
+    expect(Object.fromEntries(seen)).toEqual({
+      "POST /hooks/team of outside.chat": ["Ana: 3 h"],
+      [`PUT /v1/workspaces/${workspace}/time-entries/${first}`]: ["one"],
+      [`PUT /v1/workspaces/${workspace}/time-entries/${second}`]: ["two"],
+      "GET /panel answered 200": ["queries 7"],
+    });
+  });
+
   it("loses the deletes that a projection receives", async () => {
     const { watchedAddon } = await runtimeWith({ helper: "defineAddon", bug: "deletes" });
     const entries = kit.defineProjection({ name: "entries", source: "timeEntries", running: true });
@@ -574,12 +619,17 @@ type Planted = {
 };
 /** The runtime that a copy of an add-on gets, with this bug. */
 async function runtimeWith(bug: { readonly helper: string; readonly bug: string }) {
+  const folder = await runtimeFolder(bug);
+  return (await import(/* @vite-ignore */ join(folder, "runtime.mjs"))) as Planted;
+}
+
+async function runtimeFolder(bug: { readonly helper: string; readonly bug: string }) {
   const folder = await mkdtemp(join(tmpdir(), "planted-runtime-"));
   onTestFinished(() => rm(folder, { recursive: true, force: true }));
   for (const name of ["runtime.mjs", "steady.mjs", "clone.mjs"])
     await cp(join(repository, "create-clockify-addon/src/planted", name), join(folder, name));
   await writeFile(join(folder, "bug.mjs"), `export default ${JSON.stringify(bug)};`);
-  return (await import(/* @vite-ignore */ join(folder, "runtime.mjs"))) as Planted;
+  return folder;
 }
 
 /** A project with these files and no add-on: its tests call src directly. */

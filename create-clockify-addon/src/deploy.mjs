@@ -12,6 +12,7 @@ import { placeholderKey } from "./spec-rules.mjs";
 import { refuse } from "./schema.mjs";
 import { ownMigrations } from "./stored-tables.mjs";
 import { bundleAddon, placeholderD1, tail, workerConfig } from "./workflow.mjs";
+import { tomlText, withWorkerVar, workerVar } from "./wrangler-toml.mjs";
 
 const deployFolder = "dist/deploy";
 const developerOrigin = "https://developer.clockify.me";
@@ -19,21 +20,6 @@ const nodeRecipe =
   "npm run deploy deploys Cloudflare Workers projects. For a Node project, follow the Node recipe in docs/guides/deployment-and-operations.md.";
 
 const fail = (reason) => refuse("E_DEPLOY", "deploy", reason);
-
-/** The value of `name = "value"` in wrangler.toml, if set. */
-function tomlValue(text, name) {
-  return new RegExp(`^${name}\\s*=\\s*"([^"]*)"`, "m").exec(text)?.[1];
-}
-
-/** Add or replace one line in the [vars] table of wrangler.toml. */
-function setVar(text, name, value) {
-  const line = `${name} = ${JSON.stringify(value)}`;
-  const existing = new RegExp(`^${name}\\s*=.*$`, "m");
-  if (existing.test(text)) return text.replace(existing, line);
-  return /^\[vars\][ \t]*$/m.test(text)
-    ? text.replace(/^\[vars\][ \t]*$/m, `[vars]\n${line}`)
-    : `${text.trimEnd()}\n\n[vars]\n${line}\n`;
-}
 
 /** The rows in the output of `wrangler d1 execute --json`, which can start with other lines. */
 function readRows(output) {
@@ -161,8 +147,23 @@ export async function deployAddon({
       "Set key in addon.spec.json to the add-on's own key and run npm run regenerate. Clockify tells add-ons apart by key.",
     );
   let wrangler = await read(target, "wrangler.toml");
-  const name = wrangler && tomlValue(wrangler, "name");
+  const name = wrangler && tomlText(wrangler, "name");
   if (!name) fail("wrangler.toml must name the Worker (name = ...).");
+
+  const variable = (key) =>
+    workerVar(wrangler, key, () =>
+      fail(
+        `wrangler.toml sets ${key} in a form that this command cannot read. Nothing was deployed. Write it on a line of its own under [vars]: ${key} = "<value>".`,
+      ),
+    );
+  // Read before the first change: a value that counts as missing would deploy the add-on for another Clockify.
+  const parentOrigin = variable("CLOCKIFY_PARENT_ORIGIN");
+  let url = variable("PUBLIC_BASE_URL")?.replace(/\/+$/, "");
+  // The add-on does not start with a path, a query or a fragment.
+  if (url && !/^https:\/\/[^/?#]+$/.test(url))
+    fail(
+      "PUBLIC_BASE_URL in wrangler.toml must be an https URL without a path.",
+    );
 
   const spec = JSON.parse((await read(target, "addon.spec.json")) ?? "{}");
   const open = openQuestions(spec);
@@ -210,7 +211,7 @@ export async function deployAddon({
   };
 
   // D1: reuse the database named in wrangler.toml, or create it, and keep its ID in wrangler.toml.
-  const database = wrangler && tomlValue(wrangler, "database_name");
+  const database = wrangler && tomlText(wrangler, "database_name");
   if (database && spec.migrations && !wrangler.includes(placeholderD1)) {
     const found = await wranglerRun(
       [
@@ -276,11 +277,15 @@ export async function deployAddon({
 
   // Without a parent origin in wrangler.toml, the add-on is for a developer workspace.
   const vars = [];
-  if (!tomlValue(wrangler, "CLOCKIFY_PARENT_ORIGIN"))
+  if (!parentOrigin) {
     vars.push(
       `CLOCKIFY_PARENT_ORIGIN:${developerOrigin}`,
       "DEVELOPER_MODE:true",
     );
+    log(
+      `Deploying for a developer workspace (${developerOrigin}), because wrangler.toml sets no CLOCKIFY_PARENT_ORIGIN under [vars].`,
+    );
+  }
 
   // ADDON_KEY encrypts stored tokens. Set it only when the Worker has none, so a redeploy keeps it.
   const scratch = await mkdtemp(join(tmpdir(), "clockify-deploy-"));
@@ -300,7 +305,7 @@ export async function deployAddon({
       const values = workerVariables({
         spec,
         directory: target,
-        vars: (variable) => tomlValue(wrangler, variable),
+        vars: variable,
         env: process.env,
         stored,
         fail,
@@ -335,12 +340,6 @@ export async function deployAddon({
       if (result.code !== 0) result.failed();
       return result.output;
     };
-    let url = tomlValue(wrangler, "PUBLIC_BASE_URL")?.replace(/\/+$/, "");
-    // The add-on does not start with a path, a query or a fragment.
-    if (url && !/^https:\/\/[^/?#]+$/.test(url))
-      fail(
-        "PUBLIC_BASE_URL in wrangler.toml must be an https URL without a path.",
-      );
     const output = await deploy(secretArgs);
     if (!url) {
       // The first deploy tells the workers.dev URL; deploy again with it and keep it in wrangler.toml.
@@ -351,7 +350,7 @@ export async function deployAddon({
         fail(
           `wrangler deploy printed no workers.dev URL for ${name}. Set PUBLIC_BASE_URL under [vars] in wrangler.toml and deploy again.`,
         );
-      wrangler = setVar(wrangler, "PUBLIC_BASE_URL", url);
+      wrangler = withWorkerVar(wrangler, "PUBLIC_BASE_URL", url);
       await writeFile(join(target, "wrangler.toml"), wrangler);
       await writeFile(join(target, config), workerConfig(wrangler, entry));
       log(`Wrote PUBLIC_BASE_URL = "${url}" to wrangler.toml.`);

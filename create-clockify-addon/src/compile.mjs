@@ -829,6 +829,7 @@ export function compileSpec(
         );
     } else {
       owners.set(item.id, path);
+      item.page = path;
       if (admin) admins.add(item.id);
     }
   }

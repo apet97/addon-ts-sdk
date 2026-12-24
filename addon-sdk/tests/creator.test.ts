@@ -23,6 +23,7 @@ import { nodeNotice } from "../../create-clockify-addon/src/node-version.mjs";
 import { validateSpec } from "../../create-clockify-addon/src/schema.mjs";
 import { withoutRule } from "../../create-clockify-addon/src/ready.mjs";
 import { shapes } from "../../create-clockify-addon/src/shapes.mjs";
+import { shapeStart } from "../../create-clockify-addon/src/ways-to-start.mjs";
 import { digest } from "../../create-clockify-addon/src/text.mjs";
 import {
   generateFromSpec,
@@ -109,6 +110,13 @@ describe("create-clockify-addon", () => {
     expect(alone.stdout.replaceAll(alone.parent, "")).toBe(step.stdout.replaceAll(step.parent, ""));
     const spec = JSON.parse(await readFile(join(alone.parent, "my-addon/addon.spec.json"), "utf8"));
     expect(spec).toMatchObject({ key: "team-time", name: "Team Time" });
+    // This creator is no npm package yet, so its npx command would fail. A published one has no script beside it.
+    expect(alone.stdout).toContain(
+      `run this in ${resolve(import.meta.dirname, "../..")}: npm run local:new -- `,
+    );
+    const published = shapeStart("my-addon", alone.parent);
+    expect(published).toContain(" npx ");
+    expect(published).not.toContain("local:new");
   });
 
   it.each([
@@ -1597,6 +1605,7 @@ export const invariants = defineInvariants({
         const report = await checkAddonReadiness({ directory, audit: false, planted: false });
         const found = (id: string) => report.checks.find((check) => check.id === id);
         return {
+          directory,
           report,
           found,
           status: Object.fromEntries(report.checks.map((c) => [c.id, c.status])),
@@ -1613,7 +1622,14 @@ export const invariants = defineInvariants({
           await mkdir(at("src/lib"));
           await writeFile(
             at("src/lib/api.ts"),
-            'export const api = "https://api.clockify.me/api";\n',
+            `/** See https://docs.clockify.me/#tag/Client and https://clockify.me/help/reports. */
+export const api = "https://api.clockify.me/api";
+export const note = (token: string) =>
+  console.log(
+    "installed",
+    token,
+  );
+`,
           );
         },
       );
@@ -1622,12 +1638,24 @@ export const invariants = defineInvariants({
         storage: "fail",
         plan: "fail",
         "source.hosts": "fail",
+        "source.logging": "fail",
         runtime: "fail",
       });
       expect(memory.found("plan")?.message).toBe(
         "Raise minimalSubscriptionPlan in addon.spec.json or remove the operation: invoices.list needs STANDARD (invoicing).",
       );
-      expect(memory.found("source.hosts")?.message).toContain("src/lib/api.ts:1.");
+      // The check of npm run verify says it too, not only --ready.
+      const strict = spawnSync(
+        process.execPath,
+        [creatorBin, memory.directory, "--check", "--strict"],
+        { encoding: "utf8" },
+      );
+      expect(strict.status).toBe(1);
+      expect(strict.stderr).toContain(`E_NOT_READY plan: ${memory.found("plan")?.message}`);
+      expect(memory.found("source.hosts")?.message).toContain(
+        "Clockify hosts in src/lib/api.ts:2.",
+      );
+      expect(memory.found("source.logging")?.message).toContain("src/lib/api.ts:4.");
       expect(memory.found("runtime")?.message).toBe(
         "@apet97/clockify-addon-sdk does not load from this project. Run npm install, or npm run build in a linked SDK checkout.",
       );

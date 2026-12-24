@@ -1,8 +1,11 @@
 import { writeFile } from "node:fs/promises";
 import { expect, it } from "vitest";
-import { ready, readinessTimeoutMs } from "./readiness-projects";
+import { handlerFile, ready, readinessTimeoutMs } from "./readiness-projects";
 
-/** Two pages with the hours of a week: one asks for the entries of each person, the other for one report. */
+/**
+ * Two pages with the hours of a week: one asks for the entries of each person, the other for one report. A job reads each
+ * person three times every 5 minutes.
+ */
 const spec = {
   specVersion: 2,
   key: "two-totals",
@@ -23,6 +26,7 @@ const spec = {
       uses: ["reports.summary"],
     },
   },
+  jobs: { watch: { every: "5 minutes", uses: ["users.list", "memberProfiles.get"] } },
 } as const;
 
 const page = (name: string, imports: string, total: string) => `${imports}
@@ -43,9 +47,19 @@ export default handler;
 `;
 
 it(
-  "names a page that asks Clockify once for each of 300 people, and not one that takes a report",
+  "names a page and a job that ask Clockify for each of 300 people, and not a page that takes a report",
   async () => {
     const { report, found } = await ready(spec, async (at) => {
+      await writeFile(
+        at("src/handlers/jobs.watch.ts"),
+        handlerFile(
+          "Job",
+          "jobs.watch",
+          `for (const { id: userId } of await listAll(ctx.clockify.users.list, {}))
+    for (let read = 0; read < 3; read++) await ctx.clockify.memberProfiles.get({ userId });`,
+          'import { listAll } from "@apet97/clockify-addon-sdk/define";\n',
+        ),
+      );
       await writeFile(
         at("src/handlers/components.each.ts"),
         page(
@@ -74,6 +88,12 @@ it(
       );
     });
     expect(report.checks.filter(({ status }) => status === "fail")).toEqual([]);
+    expect(found("jobs.requests")).toMatchObject({
+      status: "warn",
+      message: expect.stringMatching(
+        /: watch \(9\d\d requests in one run, at least 18 seconds\)\.$/,
+      ),
+    });
     expect(found("pages.people")).toMatchObject({
       status: "warn",
       message: expect.stringMatching(

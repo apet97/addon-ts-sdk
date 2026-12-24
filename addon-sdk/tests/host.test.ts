@@ -274,6 +274,45 @@ describe("local Clockify host", { timeout: 300_000 }, () => {
     },
   );
 
+  it(
+    "waits for the job that an event started, so that its error names this event and not the next one",
+    { timeout: 300_000 },
+    async () => {
+      const addon = defineAddon({
+        key: "host-jobs",
+        name: "Host jobs",
+        store: "sqlite",
+        jobs: {
+          count: {
+            concurrency: "parallel",
+            async run() {
+              await new Promise((done) => setTimeout(done, 200));
+              throw new Error("the count broke");
+            },
+          },
+        },
+        webhooks: {
+          entries: webhook({
+            events: ["NEW_TIME_ENTRY"],
+            async handler(ctx) {
+              await ctx.jobs.start("count");
+            },
+          }),
+          tags: webhook({ events: ["NEW_TAG"], handler: () => "ok" }),
+        },
+      });
+      const host = await started({ addon });
+      await host.install();
+      const first = await host.trigger("NEW_TIME_ENTRY");
+      expect(first).toMatchObject({ status: "failed", deliveries: [{ status: 204 }] });
+      expect(host.errors.map(({ message }) => message).join()).toContain("the count broke");
+      const before = host.errors.length;
+      expect(await host.trigger("NEW_TAG")).toMatchObject({ status: "delivered" });
+      expect(host.errors).toHaveLength(before);
+      expect(await host.settled()).toBe(true);
+    },
+  );
+
   it.each([...CLOCKIFY_WEBHOOK_EVENT_NAMES])(
     "makes the twin send %s to a declared handler with a verified, decodable payload",
     { timeout: 300_000 },

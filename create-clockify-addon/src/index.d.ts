@@ -429,6 +429,8 @@ export interface DecisionPoint {
     readonly example: string;
     /** The choice says nothing without a `reason`, also when the requester gave it. */
     readonly needsReason?: true;
+    /** The option is newer than some approvals. A proposal lists it while the question is open, or when it is the answer. */
+    readonly added?: true;
   }[];
   /** The default that an author can take when the requester did not answer, where one is defensible. */
   readonly suggestion?: { readonly choice: string; readonly reason: string };
@@ -1187,6 +1189,8 @@ export interface LocalHost {
       readonly value: unknown;
     }[],
   ): Promise<{ readonly status: number }>;
+  /** Wait until no job of the add-on runs. It gives false when one still does after 15 seconds. */
+  settled(): Promise<boolean>;
   /** Uninstall and count, by table, the rows of any table that still hold the workspace's ID. A clean uninstall leaves none. */
   uninstall(): Promise<{
     readonly status: number;
