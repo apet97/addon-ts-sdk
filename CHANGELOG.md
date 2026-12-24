@@ -913,6 +913,9 @@ values`, a place in the generated manifest.
   "Ready", and the build then deleted `addon-sdk/dist` and stopped.
 - The spec in the skill's recipe for hosted settings declares the operations that its handler calls. The copied recipe did
   not compile, and `--check` refused it. The recipe also says where the file is that the handler imports.
+- The receipt of a job that the kit stopped before the limit of D1, and the check `jobs.people`, say that 1,000 queries are
+  the limit of Cloudflare's free plan and that the kit counts with them on each plan. They gave it as the limit of every
+  Worker, although the paid plan allows 10,000.
 - The planted bugs of a PostgreSQL project name each schema that they could not drop at the end, with the statement that
   drops it and the reason. They said nothing, and one schema that a session still held kept all the others there too.
 - `--workflow verify` removes the folder of its invariants run also when the signal that stops it arrives while the file in

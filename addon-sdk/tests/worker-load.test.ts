@@ -122,7 +122,7 @@ it("fails a job at once when a run does the same rows again, and says how many q
     expect(await verdict([...rounds, run(1_203)], { free: true })).toMatchObject({
       status: "fail",
       message: expect.stringMatching(
-        /too many queries to D1: store \(1,203 queries .*the next runs do not do the rest/,
+        /too many queries to D1: store \(1,203 queries .*\. Cloudflare ends a Worker after 1,000 on the free plan, .*the next runs do not do the rest/,
       ),
     });
 });
@@ -143,7 +143,7 @@ it("ends with a job that does something new in each run and has no end, and says
     expect(await verdict(rounds)).toMatchObject({
       status: "fail",
       message: expect.stringMatching(
-        /these jobs did not end within 20 runs, .*: store \(16,800 queries\)\. /,
+        /these jobs did not end within 20 runs, .*: store \(16,800 queries\)\. .* 1,000 queries that Cloudflare allows on the free plan, /,
       ),
     });
 });
@@ -159,7 +159,7 @@ it("warns about a job that fits with 300 people and never ends with 2,000", asyn
     expect(await verdict([run(318)], { large })).toMatchObject({
       status: "warn",
       message: expect.stringMatching(
-        /^In a workspace with 2,000 people these jobs would not come to their end: store \(318 queries and 0 requests with 300\)\. /,
+        /^In a workspace with 2,000 people these jobs would not come to their end: store \(318 queries and 0 requests with 300\)\. .* 1,000 queries that Cloudflare allows on the free plan, /,
       ),
     });
 });
