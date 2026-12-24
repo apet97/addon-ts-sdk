@@ -753,6 +753,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- The checks of a project with TypeScript 7 end with `E_SPEC_PEER`, which names the version and the command that installs
+  TypeScript 6. Its package has no API for them, so `npm run spec:check` and `npm run verify` ended with a `TypeError`.
 - `npm run deploy` makes no new `ADDON_KEY` for a D1 database that has installations. A Worker with a new name, or one
   that somebody had deleted, got a random key. The add-on then opened no stored token of its customers. The command
   now stops before the deploy and says how to go on. After it makes a random key, it says that only the Worker has it.
