@@ -146,6 +146,38 @@ it.for(
   },
 );
 
+/** Loaded before a test: it stops the process before the second request to a local server, for longer than a connection rests. */
+const heldUp = `const real = fetch;
+let calls = 0;
+globalThis.fetch = async (url, init) => {
+  if (String(url).startsWith("http://127.0.0.1") && ++calls === 2) {
+    // The connection of the first request rests before the process stops.
+    await new Promise((done) => setTimeout(done, 50));
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 7_000);
+    console.log("held up");
+  }
+  return real(url, init);
+};
+`;
+
+it("passes its generated test on a machine that holds it up between two requests", async () => {
+  const { directory, at } = await generated({
+    specVersion: 2,
+    key: "held-up",
+    name: "Held up",
+    runtime: "node",
+    store: "memory",
+  } as AddonSpec);
+  await writeFile(at("held-up.mjs"), heldUp);
+  const { status, stdout, stderr } = spawnSync(
+    process.execPath,
+    ["--import", "tsx", "--import", "./held-up.mjs", "--test", "tests/addon.e2e.test.ts"],
+    { cwd: directory, encoding: "utf8" },
+  );
+  expect(stdout).toContain("held up");
+  expect(status, stdout + stderr).toBe(0);
+}, 300_000);
+
 it("waits for the job of one action before the next action of a built Worker starts another", async ({
   skip,
 }) => {

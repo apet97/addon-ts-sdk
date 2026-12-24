@@ -768,6 +768,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- The generated `tests/addon.e2e.test.ts` of a Node project passes on a busy machine. It failed with `fetch failed` and
+  `ECONNRESET` when the machine held the test up for more than some seconds: the server had closed the resting
+  connection that the next request took. Each request now has a connection of its own. Run `npm run regenerate`. A test
+  that you edited stays as it is: add `request.headers.set("connection", "close");` to its function `dispatch`.
 - The `docker run` command of `--workflow preview` keeps the SQLite file in a volume named after the add-on,
   `<key>-data`. Each add-on got the volume `addon-data`, so two on one Docker host used one database, and the uninstall
   of one deleted the customer's rows of the other. An add-on that runs with `addon-data` alone keeps its data there:
