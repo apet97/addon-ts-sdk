@@ -297,7 +297,7 @@ const CHECKS: Readonly<Record<Cause, Check>> = {
           : []),
         ...(unknown
           ? [
-              "Where the doctor does not know the rate, look in Clockify whether the project, the member or the workspace has one.",
+              "Where the doctor does not know the rate, look in Clockify whether the task, the project, the member or the workspace has one.",
             ]
           : []),
       ].join(" "),

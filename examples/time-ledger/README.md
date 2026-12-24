@@ -26,8 +26,8 @@ entries. [Projections](../../docs/maintainers/projections.md) has the rules.
 
 **The page.** It counts the entries of the copy that are not shorter than the minimum, in one query. So a new minimum
 applies at once, and no stored total can go stale. The sentence names a minimum above 0. Until the hourly job has read
-every person, and after a run that failed, the page says that the total can be incomplete. The minimum can be a fraction: with 8.3 minutes, an entry of 8
-minutes and 18 seconds counts.
+every person, and after a run that failed, the page says that the total can be incomplete. The minimum can be a
+fraction: with 8.3 minutes, an entry of 8 minutes and 18 seconds counts.
 
 **Upgrade.** Migration 4 copies the old ledger, which had no start times, so the count and hours are right before the
 first reconcile. The first reconcile adds the start times.

@@ -149,6 +149,7 @@ test("with task rates on, the doctor does not know the current rate of time on a
   const { diagnosis: unset } = await ask(8000, 0, onTask, taskRates);
   assert.match(unset.answer, /does not know the current rate for this work/);
   assert.doesNotMatch(unset.answer, /80\.00/);
+  assert.match(unset.answer, /look in Clockify whether the task, the project,/);
   // Time without a task, and a workspace without task rates, still have the member's rate.
   const noTask = [{ seconds: 2 * HOUR }];
   for (const [entries, settings] of [

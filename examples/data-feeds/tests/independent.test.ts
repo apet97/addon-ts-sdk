@@ -486,6 +486,24 @@ test("a feed serves only while the admin who defined it is an active admin, whoe
   await served(String(again.url));
 });
 
+test("a new address that fails, because Clockify is down, leaves the old one", async (t) => {
+  const l = await start(t, WORK);
+  const { feed, url } = await l.create(NOVEMBER);
+  l.clock.inject({
+    kind: "server-error",
+    operation: "users.list",
+    caller: "addon",
+    remaining: 1000,
+  });
+  const reply = await l.clock.sendFromComponent("/actions/rotate", {
+    method: "POST",
+    body: { feed },
+  });
+  assert.ok(reply.status >= 500, String(reply.status));
+  l.clock.clearFaults();
+  assert.equal((await csv(l, url)).length, 3);
+});
+
 test("a rotated, revoked or uninstalled URL answers 401 for good, and the other feeds go on", async (t) => {
   const l = await start(t, WORK);
   const first = await l.create({ ...NOVEMBER, name: "First" });

@@ -45,7 +45,7 @@ const handler: ComponentHandler<"components.alerts"> = async (ctx) => {
     ...page("components.alerts"),
     body: [
       settings
-        ? "The add-on checks the hours of this month and of the month before once each hour."
+        ? "The add-on checks the hours of this month and of the month before once each hour. The time of limited accounts, such as people who only use a kiosk, can be missing."
         : "Save the settings to start the checks.",
       job && ["failed", "interrupted"].includes(job.state)
         ? html`<p>

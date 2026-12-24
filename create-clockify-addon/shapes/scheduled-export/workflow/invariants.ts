@@ -19,6 +19,8 @@ interface Done {
   timeZone: string;
   readonly old: string[];
   maker: "an admin" | "a member" | "gone";
+  /** Whether Clockify does not give the add-on its list of people. */
+  down: boolean;
 }
 const runs = new WeakMap<object, Done>();
 const done = (world: InvariantWorld) => runs.get(world.clock)!;
@@ -155,7 +157,13 @@ export const invariants = defineInvariants({
   async transport(request, next, world) {
     const answer = await next(request);
     const { pathname } = new URL(request.url);
-    const maker = runs.get(world.clock)?.maker ?? "an admin";
+    const { maker = "an admin", down } = runs.get(world.clock) ?? {};
+    // The header keeps the pauses short, after which the client reads again.
+    if (pathname.endsWith("/users") && down)
+      return Response.json(
+        { message: "Down" },
+        { status: 503, headers: { "retry-after": "0" } },
+      );
     if (!pathname.endsWith("/users") || maker === "an admin") return answer;
     const users = (await answer.json()) as { id: string }[];
     return Response.json(
@@ -172,6 +180,7 @@ export const invariants = defineInvariants({
       ...(await create(world)),
       old: [],
       maker: "an admin",
+      down: false,
     });
     // One entry starts at the first instant of the days in the file, and one at the instant at which they are over.
     for (const daysAgo of [DAYS, 0]) {
@@ -287,6 +296,20 @@ export const invariants = defineInvariants({
           throw new Error(`The maker is now ${state.maker}: ${message}`);
         state.old.push(state.url);
         state.url = url;
+      },
+    },
+    {
+      name: "Clockify is down while an admin asks for a new address",
+      async run(world) {
+        const state = done(world);
+        if (!state.feed) return;
+        state.down = true;
+        const { ok } = await world.action("/actions/rotate", {
+          feed: state.feed,
+        });
+        state.down = false;
+        // The old address goes on, as the next rule reads.
+        if (ok) throw new Error("The admin got an address.");
       },
     },
     {
