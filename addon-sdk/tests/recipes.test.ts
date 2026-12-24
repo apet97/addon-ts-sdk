@@ -883,6 +883,21 @@ test("a corrected address gets the summary, and the mail goes out once", async (
   };
   await nextRun(24);
   assert.deepEqual(summaries().slice(9), ["/last"]);
+});
+
+test("a run sends every stored message, also when a page of the list is full", async (t) => {
+  const { db, now, outside, runSchedules } = await startTwin(t, { now: "2026-11-02T09:00:00Z" });
+  const [place] = await db!.run({ sql: "SELECT workspace_id, addon_id FROM clockify_installations", params: [] });
+  const texts = Array.from({ length: 150 }, (_, index) => "message-" + String(index).padStart(3, "0"));
+  for (const text of texts)
+    await db!.run({
+      sql: "INSERT INTO clockify_addon_data (workspace_id, addon_id, collection, item_key, value_json, revision, updated_at) VALUES (?, ?, 'messages', ?, ?, 1, 0)",
+      params: [String(place!.workspace_id), String(place!.addon_id), "2026-11-01-" + text, JSON.stringify({ service: "mail", text })],
+    });
+  const runs = await runSchedules({ at: now() + 3_600_000 });
+  assert.deepEqual(runs.map(({ status, error }) => [status, error]), [["succeeded", undefined]]);
+  const sent = outside.calls.map(({ body }) => JSON.parse(body).text).filter((text) => text.startsWith("message-"));
+  assert.deepEqual(sent.sort(), texts);
 });`,
     );
     await passes(directory);

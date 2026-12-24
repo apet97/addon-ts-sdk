@@ -1,6 +1,6 @@
 # Send a message from a job
 
-`ctx.deliver` stores the exact text of a message before the first send, sends the same text again only when that is safe, signs it and follows `Retry-After`. A call sends at most once and never waits. So call it in a scheduled job for each message that is not final. Read the message and its address again directly before each call: a person can change them while the job sends. Note each result and go on: a refusal or an error at one message must not stop the others. Go through all messages in each run: a delivered one is not sent again. With D1, one run sends about 280 messages, and the next schedule check goes on with the rest.
+`ctx.deliver` stores the exact text of a message before the first send, sends the same text again only when that is safe, signs it and follows `Retry-After`. A call sends at most once and never waits. So call it in a scheduled job for each message that is not final. Read the message and its address again directly before each call: a person can change them while the job sends. Note each result and go on: a refusal or an error at one message must not stop the others. Go through all messages in each run: a delivered one is not sent again. With D1, one run of the job below sends about 140 messages, and the next schedule check goes on with the rest.
 
 Make the `id` of a message from the record that it is about, or store it with the record: the same message has the same ID in each call. `npm run spec:check -- --strict` reports an ID with the time or a random part (`E_MESSAGE_ID`), because each call then brings a new message, and a result that the code drops (`E_RESULT_UNREAD`).
 
@@ -36,16 +36,22 @@ const handler: JobHandler<"jobs.summary"> = async (ctx) => {
     await ctx.storage.put("messages", day + "-mail", { service: "mail", text });
   }
   // Every run goes through the messages that are not final, so one that had to wait still arrives.
-  const { items } = await ctx.storage.list<Message>("messages", {
-    after: new Date(ctx.now() - 30 * DAY_MS).toISOString().slice(0, 10),
-  });
+  const open: string[] = [];
+  let after = new Date(ctx.now() - 30 * DAY_MS).toISOString().slice(0, 10);
+  // list gives 100 messages at a time, so read until no more follow.
+  for (;;) {
+    const page = await ctx.storage.list<Message>("messages", { after });
+    for (const { key, value } of page.items)
+      if (!value.result || value.result.status === "waiting") open.push(key);
+    if (!page.next) break;
+    after = page.next;
+  }
   // An error at one message does not stop the others.
-  await forEachRecord(items, async ({ key }) => {
+  await forEachRecord(open, async (key) => {
     // A person can change the message or the address while the job sends, so each send reads both again.
     const message = await ctx.storage.get<Message>("messages", key);
     if (!message) return;
-    const { service, text, result } = message.value;
-    if (result && result.status !== "waiting") return;
+    const { service, text } = message.value;
     const id = "summary-" + key;
     const { MAIL_API_KEY, MAIL_TO } = ctx.outside.mail.variables;
     const address = await ctx.secrets.get("hook");

@@ -732,6 +732,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- The recipe `send-message.md` sends every message. Its job read one page of 100 stored messages, and the delivered ones
+  stay in it: an add-on with a message for each of 150 people sent 100, and never the rest. A copy of
+  `src/handlers/jobs.summary.ts` needs the same loop over `next`.
 - A page that cannot show says why. Somebody whose token expired, who is no admin, or whose add-on is not active saw raw
   JSON or an empty frame. A page opened in Clockify now shows one sentence, with the same status. A request of the
   page's script still gets JSON.
