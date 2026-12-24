@@ -13,6 +13,8 @@ const AHEAD = 14 * HOUR;
 /** The days before and after the asked one, so that the months at both sides of the first day of one have entries at both ends. */
 const BEFORE = 31;
 const AFTER = 31;
+/** An add-on that asks for a month in every time zone at once reads some days more after it. */
+const MARGIN = 3;
 /** Around the asked day the days hold different numbers of entries, for an add-on that counts them. */
 const NEAR = 9;
 
@@ -83,7 +85,10 @@ export interface EdgeWorkspace {
 /** The people of the workspace. The owner installs the add-on. */
 export const people = { owner: records.user, member: colleague } as const;
 
-const iso = (at: number) => new Date(at).toISOString().replace(".000Z", "Z");
+/** The first instant of the day in that zone. */
+export const startOfDay = (at: number) => Math.floor((at + AHEAD) / DAY) * DAY - AHEAD;
+
+export const iso = (at: number) => new Date(at).toISOString().replace(".000Z", "Z");
 
 /**
  * A person without entries, and entries of two people around `day` (YYYY-MM-DD), in a time zone 14 hours ahead of UTC. An entry starts at the first
@@ -145,6 +150,10 @@ export function edgeWorkspace(day: string, hour = 18.5): EdgeWorkspace {
   add(at(16.25), 17, { type: "HOLIDAY", billable: false });
   add(at(16.75), 19, { type: "TIME_OFF", billable: false });
   add(at(hour - 1), null);
+  for (let offset = AFTER + 1; offset <= AFTER + MARGIN; offset++) {
+    add(midnight + offset * DAY, offset + BEFORE + 11);
+    add(midnight + offset * DAY + AHEAD, offset + BEFORE + 12);
+  }
   return {
     now: iso(at(hour)),
     timeZone: TIME_ZONE,

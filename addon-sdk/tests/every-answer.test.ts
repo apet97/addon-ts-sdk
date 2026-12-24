@@ -82,6 +82,11 @@ describe("edgeWorkspace", () => {
     ["the week before", "2026-05-25", "2026-06-01"],
     ["the month", "2026-06-01", "2026-07-01"],
     ["the month before", "2026-05-01", "2026-06-01"],
+    [
+      "the month with three days more on both sides, for a zone far away",
+      "2026-05-29",
+      "2026-07-04",
+    ],
   ])("has an entry at both ends of %s, in both zones", (_, from, until) => {
     for (const day of [from, until]) {
       expect(starts).toContain(`${day}T00:00:00Z`);
@@ -107,6 +112,11 @@ describe("edgeWorkspace", () => {
       expect(start).toBeGreaterThan(Date.parse(`${DAY}T00:00:00Z`));
       expect(start).toBeLessThan(Date.parse(now));
     }
+  });
+
+  it("fits the entries of the owner on one page of 200", () => {
+    const own = seed.entries.filter(({ userId }) => userId === "000000000000000000000002");
+    expect(own.length).toBeLessThanOrEqual(200);
   });
 
   it("has two people with entries and one without", () => {
