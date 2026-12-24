@@ -1,6 +1,6 @@
 import { onSchedule, visitHandler } from "./job-starts.mjs";
 import { isChoice } from "./resource-flow.mjs";
-import { bare, returned } from "./syntax.mjs";
+import { bare, returned, wraps } from "./syntax.mjs";
 
 const decision = "delivery.lostAnswer";
 /** Functions of the language and the kit that give each value of a list to a function, and drop or hand on its answer. */
@@ -107,9 +107,10 @@ function usesOf({ ts, checker }, name) {
 
 /**
  * Where the function that declares a value comes to `node`: the node itself, and for one in a function inside it each
- * place that calls or hands on that function. A function without a name runs where it stands.
+ * place that calls or hands on that function. A function without a name runs where it stands. Code that only keeps a
+ * function can run it later, so with `last` such a node stays where it is, and nothing is known to come after it.
  */
-function reachedAt(analysis, node, value, seen = new Set()) {
+function reachedAt(analysis, node, value, last = false, seen = new Set()) {
   const { ts } = analysis;
   const around = ts.findAncestor(node.parent, ts.isFunctionLike);
   if (
@@ -123,18 +124,17 @@ function reachedAt(analysis, node, value, seen = new Set()) {
   const { name } = ts.isVariableDeclaration(around.parent)
     ? around.parent
     : around;
-  if (!name || !ts.isIdentifier(name))
-    return reachedAt(analysis, around, value, seen);
-  return usesOf(analysis, name).flatMap((use) =>
-    reachedAt(
-      analysis,
-      ts.isCallExpression(use.parent) && use.parent.expression === use
-        ? use.parent
-        : use,
-      value,
-      seen,
-    ),
-  );
+  const uses =
+    name && ts.isIdentifier(name) ? usesOf(analysis, name) : [around];
+  return uses.flatMap((use) => {
+    let at = use;
+    while (wraps(ts, at.parent)) at = at.parent;
+    const call = ts.isCallExpression(at.parent) ? at.parent : undefined;
+    const isCalled = call?.expression === at;
+    if (last && !isCalled && !(call && overEach.has(calledName(ts, call))))
+      return [node];
+    return reachedAt(analysis, isCalled ? call : at, value, last, seen);
+  });
 }
 
 /**
@@ -165,7 +165,12 @@ function inOtherRound({ ts }, use, send, value) {
   for (let part = send; part !== loop.statement; part = part.parent) {
     if (holds(part, use)) return false;
     const { parent } = part;
-    if (ts.isIfStatement(parent) && holds(parent, use)) return true;
+    if (
+      ts.isIfStatement(parent) &&
+      part !== parent.expression &&
+      holds(parent, use)
+    )
+      return true;
     if (ts.isBlock(part) && ends(part.statements.at(-1))) return true;
   }
   return false;
@@ -175,7 +180,7 @@ function inOtherRound({ ts }, use, send, value) {
 function isLate(analysis, use, send, value) {
   const { ts } = analysis;
   const around = (node) => ts.findAncestor(node.parent, ts.isFunctionLike);
-  const sends = reachedAt(analysis, send, value);
+  const sends = reachedAt(analysis, send, value, true);
   return (
     sends.length > 0 &&
     reachedAt(analysis, use, value).every((at) =>

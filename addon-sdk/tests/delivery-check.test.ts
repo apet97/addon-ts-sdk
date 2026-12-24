@@ -484,6 +484,44 @@ export const helper = <M>(message: M) => ({ ...message, headers: { authorization
   }`,
         "E_MESSAGE_ID",
       ],
+      inCondition: [
+        `const id = crypto.randomUUID();
+  for (const to of ["a", "b"]) {
+    if ((await ctx.deliver("chat", { id, to, body: {} })).status === "delivered")
+      await ctx.storage.put("messages", id, {});
+  }`,
+        "E_MESSAGE_ID",
+      ],
+      inEach: [
+        `const id = crypto.randomUUID();
+  const results = await Promise.all(["a", "b"].map((to) => ctx.deliver("chat", { id, to, body: {} })));
+  await ctx.storage.put("messages", id, { sent: results.length });`,
+        "E_MESSAGE_ID",
+      ],
+      // The code keeps a function that sends, stores the ID, and calls the function then.
+      inObject: [
+        `const id = crypto.randomUUID();
+  const chat = { send: () => ctx.deliver("chat", { id, to: "", body: {} }) };
+  await ctx.storage.put("messages", id, {});
+  return chat.send();`,
+        null,
+      ],
+      inShortObject: [
+        `const id = crypto.randomUUID();
+  const send = () => ctx.deliver("chat", { id, to: "", body: {} });
+  const chat = { send };
+  await ctx.storage.put("messages", id, {});
+  return chat.send();`,
+        null,
+      ],
+      inQueue: [
+        `const id = crypto.randomUUID();
+  const queue: (() => Promise<unknown>)[] = [];
+  queue.push(() => ctx.deliver("chat", { id, to: "", body: {} }));
+  await ctx.storage.put("messages", id, {});
+  return Promise.all(queue.map((send) => send()));`,
+        null,
+      ],
     };
     const { findings } = await checked(
       {
