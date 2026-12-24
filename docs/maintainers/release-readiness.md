@@ -30,6 +30,7 @@ Run these commands from the repository root:
 
 ```bash
 npm ci
+npm run local:setup
 npm run release:preflight
 npm run release:verify
 ```
@@ -67,7 +68,7 @@ Before you publish a new version, confirm:
 Publish the packages that have a new version in this order, because generated projects depend on all four. Go on only after the upload before it succeeds, and do not retry a package whose publish succeeded:
 
 1. `@apet97/clockify115-sdk`, from `clockify-ts-sdk`
-2. `@apet97/clockify115-testkit`, from `clockify-ts-sdk`. On 2026-12-22 it is not on npm, and `clockify-ts-sdk` has no release workflow for it.
+2. `@apet97/clockify115-testkit`, from `clockify-ts-sdk`. On 2026-12-22 it is not on npm, and `clockify-ts-sdk` has no release workflow for it. Publish it from the root of that checkout with `npm publish -w @apet97/clockify115-testkit --access public --no-provenance`: npm makes the provenance that its manifest asks for only in CI.
 3. `@apet97/clockify-addon-sdk`
 4. `create-clockify-addon`
 
@@ -83,13 +84,13 @@ npm run verify:registry
 
 - imports the SDK from ESM, CommonJS and TypeScript, and imports the creator API
 - runs the installed creator's help command
-- generates a Node minimal project with the version-pinned `npm create`. The project must resolve the exact SDK version and type-check. It must serve a schema-valid manifest with one component and no lifecycle or webhook descriptors. It must return 404 for an unknown path, reject an unsigned component request and fail closed without a public origin.
+- starts one project from a request and one from the shape `team-report` with the version-pinned `npm create`. The second must resolve the exact SDK version and pass its `verify:fast` and its `test`, which installs the add-on, opens its pages and removes it.
 
 It removes its temporary files. A dry-run publish is not registry installation proof.
 
 ## Expected package shape
 
-The dry-run package of the SDK holds npm's `package.json` and `dist`, `docs`, `schemas/clockify-manifests`, `helper-operations.json`, `THIRD_PARTY_NOTICES.md`, `LICENSE` and `README.md`. That of the creator holds `package.json`, `bin`, `src` (with the programmatic declaration), `addon.spec.schema.json`, `skill`, `LICENSE` and `README.md`. Neither holds `node_modules`, `coverage`, tarballs, workspace root files or proof artifacts.
+The dry-run package of the SDK holds npm's `package.json` and `dist`, `docs`, `schemas/clockify-manifests`, `helper-operations.json`, `THIRD_PARTY_NOTICES.md`, `LICENSE` and `README.md`. That of the creator holds `package.json`, `bin`, `shapes`, `src` (with the programmatic declaration), `addon.spec.schema.json`, `skill`, `LICENSE` and `README.md`. Neither holds `node_modules`, `coverage`, tarballs, workspace root files or proof artifacts.
 
 ## Final-SHA manual checkpoint
 

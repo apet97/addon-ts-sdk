@@ -17,7 +17,7 @@ Clockify request
 - Adapters normalize host input and serialize the final `AddonResponse`.
 - Node and Fetch enforce the SDK body limits. Express leaves parsing and limits to the host.
 - The router selects the route. Then the Clockify wrappers verify signature, event and installation context before application code runs.
-- In a generated project, `src/addon.ts` builds the manifest and registers routes. `src/index.ts` starts Node with `createNodeHttpAddonServer`, or exports the Worker `fetch()` through `handleFetchRequest`.
+- In a generated project, `src/generated/addon.ts` holds the `defineAddon` definition, made from `addon.spec.json`. `src/index.ts` starts it with `serve` of `/runtime/node`, or exports `worker` of `/runtime/worker`.
 
 ## Package subpath boundary
 
@@ -66,7 +66,8 @@ This synchronous API is intentional. Keep the generated files and their root-bar
 - Browser messaging matches the exact trusted origin and source.
 - Body limits: Node and Fetch behave the same for declared and streamed bodies. The host application owns Express body limits. Reject a malformed size before application error handling, and an oversized body before dispatch.
 - A safe read can retry transient failures and a `429` within one budget per call.
-- After Clockify's own rate-limit refusal, `writeOnce`, `ClockifyAddonClient` and the SDK's `runWrite` send the write again after a pause, a bounded number of times, with the fence check before each resend. `writeOnce` and `ClockifyAddonClient` resend a write only then, through the peer SDK's `resendRefusedWrite`.
+- After Clockify's own rate-limit refusal, `writeOnce`, `ClockifyAddonClient` and the SDK's `runWrite` send the write again after a pause, a bounded number of times. `ClockifyAddonClient` resends a write only then. `writeOnce` also resends a request that never left the add-on.
+- A write through a job's `ctx.clockify` checks the job's fence before each send. `writeOnce` and `runWrite` call `beforeResend` when the caller gives it. `ClockifyAddonClient` checks no fence.
 - A caller abort is terminal. Keep the timeout bounds validated.
 - Before backoff, cancel each discarded retry body, so that it cannot replace the intended result.
 - Encode every dynamic path segment. Reject empty and dot-only segments before transport.
