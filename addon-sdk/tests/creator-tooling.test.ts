@@ -366,6 +366,20 @@ export const api: { read: Read } = { read: async (tasks) => tasks.list({ project
 export const literal = (tasks: Tasks) => tasks["list"]({ projectId: "p" });
 export const whole = (client: { tasks: { list(request: { projectId: string }): Promise<unknown> } }) =>
   client.tasks.list({ projectId: "p" });
+interface Shape {
+  tasks: { list(request: { projectId: string }): Promise<unknown> };
+}
+export const context = (ctx: { clockify: Shape }) => ctx.clockify.tasks.list({ projectId: "p" });
+export const contextOf = ({ clockify }: { clockify: Shape }) => clockify.tasks.list({ projectId: "p" });
+export const nested = ({ clockify: { tasks } }: { clockify: Shape }) => tasks.list({ projectId: "p" });
+export class Kept {
+  constructor(private readonly client: Shape) {}
+  go() {
+    return this.client.tasks.list({ projectId: "p" });
+  }
+}
+export const typedInside = (deps: { client: Clockify }) => deps.client.tasks.list({ projectId: "p" });
+export const hidden = (deps: { client: Shape }) => deps.client.tasks.list({ projectId: "p" });
 export const operation = (one: { list: Tasks["list"] }) => one.list({ projectId: "p" });
 export const operationOnly = ({ list }: { list: Tasks["list"] }) => list({ projectId: "p" });
 interface Lister {
@@ -423,6 +437,10 @@ export default handler;
       'const one: { list(request: { projectId: string }): Promise<unknown> } = clockify.tasks; await one.list({ projectId: "p" });',
     ],
     ["with the whole client typed by shape", "await lib.whole(clockify);"],
+    ["with a context typed by shape", "await lib.context({ clockify });"],
+    ["with a destructured context typed by shape", "await lib.contextOf({ clockify });"],
+    ["with the client in a pattern typed by shape", "await lib.nested({ clockify });"],
+    ["with a class that keeps the client", "await new lib.Kept(clockify).go();"],
     [
       "when an object holds only the operation",
       "await lib.operation({ list: clockify.tasks.list });",
@@ -529,6 +547,26 @@ export default handler;
   );
 
   it(
+    "names the place where the whole client goes behind a type of the project, also when uses lists nothing there",
+    async () => {
+      const body = "await lib.hidden({ client: clockify });";
+      const said =
+        "E_CALL_UNFOLLOWED jobs.count hands on ctx.clockify at src/handlers/jobs.count.ts:4 to a place whose type says only its shape, so the check cannot see which operations run there. Give the place the type of ctx.clockify, or pass ctx.clockify to the function itself.";
+      expect(await findings(body)).toEqual([said]);
+      const other = `await lib.whole(clockify); ${body}`;
+      expect(await findings(other)).toEqual([said]);
+      expect(await findings("await lib.typedInside({ client: clockify });")).toEqual([]);
+      expect(await findings("await lib.context({ clockify });", ["tags.list"])).toEqual([
+        expect.stringMatching(/^E_CALL_UNDECLARED jobs\.count calls tasks\.list /),
+        expect.stringMatching(/^E_OPERATION_UNUSED jobs\.count lists tags\.list /),
+        expect.stringMatching(/^E_SCOPE_/),
+        expect.stringMatching(/^E_SCOPE_/),
+      ]);
+    },
+    timeoutMs,
+  );
+
+  it(
     "does not advise to remove an operation that a computed name can call",
     async () => {
       const codes = await findings(
@@ -541,8 +579,8 @@ export default handler;
   );
 
   it.each([
-    ["under another name", "await lib.renamed({ source: clockify.tasks });", "38"],
-    ["in a rest parameter", "lib.spread(clockify.tasks);", "39"],
+    ["under another name", "await lib.renamed({ source: clockify.tasks });", "52"],
+    ["in a rest parameter", "lib.spread(clockify.tasks);", "53"],
   ])(
     "says that it cannot follow a resource %s, and does not advise to remove the operation",
     async (_, body, line) => {

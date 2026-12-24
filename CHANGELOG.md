@@ -1409,6 +1409,16 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - `npm run workflow -- propose` accepts a helper or a loop of `workflow/invariants.ts` that picks the call for each path, as
   in `method === "POST" ? world.action(path) : world.clock.sendFromComponent(path)`. A path that fits nothing in the spec
   is still a finding.
+- A change in a source folder named `coverage`, such as `src/coverage`, ends the record of the last green `npm run verify`,
+  so `--ready` checks the add-on again. The generated `.gitignore` ignores only the folder `coverage` at the top. In an
+  existing project, `npm run regenerate` adds the line `/coverage/`; remove the line `coverage/` yourself when such a folder
+  is in `src`, because Git leaves its files out.
+- `--check` counts the calls in a helper that describes `ctx` or the client by shape, as in
+  `(ctx: { clockify: { tags: { list(…): … } } })`, and in a class that keeps the client in a constructor parameter. Before, it
+  passed an operation or a time window there that it refuses elsewhere. When the client goes into an object or a field
+  whose type says only its shape, the check reports `E_CALL_UNFOLLOWED`.
+- `--check` reads each comment above a call, so two comments such as `// raw-time-window:` and `// first-page:` can stand above
+  one call in any order, and a reason can go on in the next line.
 
 ### Maintainer tools
 
