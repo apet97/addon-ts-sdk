@@ -10,6 +10,7 @@ Do not call Clockify in `lifecycle.installed`: Clockify refuses the new installa
 - The subject ID is the job ID: when Clockify sends the installation again, only one run is open, and a later installation runs the job again. So make the job safe to repeat.
 - A run that returns has finished the set-up. So throw when something is missing, such as a write that `writeOnce` could not apply.
 - Give an admin page an action that calls `ctx.jobs.start("setup", { subjectId: "setup" })`. After a repair, an admin starts the job at once, and its success ends the retries. With `start` in the spec of the action, the job runs, but the retries continue.
+- In a test, the job runs after `startTwin` has returned. Wait for it before the test adds records: `await twin.finished("setup")`.
 
 ## What the SDK does
 

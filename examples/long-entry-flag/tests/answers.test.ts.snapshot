@@ -5,10 +5,8 @@ exports[`page /components/flagged 1`] = `
     "body": [
       "Long entries",
       "Long entries",
-      "Entries longer than 10 hours, tagged",
-      "long-entry, that start in the week of 2026-06-01 (UTC).",
-      "A new threshold decides for each entry when it is next saved. Until",
-      "then, the entry keeps the flag it has.",
+      "Entries longer than 10 hours, tagged long-entry, that start in the week of 2026-06-01 (UTC).",
+      "A new threshold decides for each entry when it is next saved. Until then, the entry keeps the flag it has.",
       "No flagged entries this week."
     ]
   },

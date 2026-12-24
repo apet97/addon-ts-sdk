@@ -96,7 +96,7 @@ export function watchNames() {
       return verdict("names.escaped", {
         none: seen
           ? undefined
-          : "No page and no HTML message showed the name of a client, a project, a task or a person.",
+          : "In this run no page and no HTML message showed the name of a client, a project, a task or a person.",
         failures,
         failed:
           "These put a name from Clockify into HTML as it is, so &lt;b&gt; in a name or in a description becomes <b>, and a quote ends an attribute. Write it with html`…` of @apet97/clockify-addon-sdk/ui/blocks, which escapes each value, and keep unsafeHtml for HTML of your own:",

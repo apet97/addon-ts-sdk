@@ -17,6 +17,9 @@ interface Workspace {
   readonly state: object;
 }
 
+/** The highest number of a person that each workspace had. A removed person leaves the list, and the ID stays theirs. */
+const numbers = new WeakMap<object, number>();
+
 /** Add a person to the emulator's workspace, like its second person but with a role of their own. Returns the ID. */
 export function addPerson(
   { workspaceId, userId, state }: Workspace,
@@ -37,7 +40,8 @@ export function addPerson(
     if (!entities.length) return [];
     return [{ role: code, entities: entities.map((row) => ({ id: row.id, name: row.name })) }];
   };
-  const number = users.length + 1;
+  const number = Math.max(users.length, numbers.get(state) ?? 0) + 1;
+  numbers.set(state, number);
   // A prefix of its own, because tests give their own records IDs such as 5eed…03.
   const id = "5eed9e" + number.toString(16).padStart(18, "0");
   const roles = [

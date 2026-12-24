@@ -513,7 +513,7 @@ export function createExercise(options) {
         id,
         status: "skip",
         message:
-          "No page has a form, a button in a row, or a button that the kit adds for an action without fields.",
+          "In this run no page showed a form, a button in a row, or a button that the kit adds for an action without fields.",
       };
     const did = [
       forms.length && `filled in the forms of ${join(forms)}`,

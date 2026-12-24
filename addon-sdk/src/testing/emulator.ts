@@ -5,7 +5,7 @@ import { isRefusal, TWIN_HEADER } from "./refusals";
 import type { VirtualTime } from "./virtual-time";
 import { cloneOf } from "../shared/clone";
 
-const FAULT_HEADER = "X-Clockify-Emulator-Fault";
+export const FAULT_HEADER = "X-Clockify-Emulator-Fault";
 /** Sends of one request of a person while the emulator's own request limit refuses it. */
 const MAX_SENDS = 5;
 /** Waits before one of them. The emulator's clock stands still while it waits for the add-on to answer a webhook. */

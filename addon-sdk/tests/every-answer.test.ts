@@ -10,6 +10,43 @@ const DAY = "2026-06-01";
 const HOUR = 3_600_000;
 
 describe("edgeWorkspace", () => {
+  it("has time off for half days and for hours, twice on one day", async () => {
+    const clock = emulateAddon({
+      manifest: { key: "off", baseUrl: "https://off.example", scopes: ["TIME_OFF_READ"] },
+      ...edgeWorkspace(DAY),
+      handler: () => new Response(),
+    });
+    onTestFinished(() => clock.close());
+    const response = await clock.fetch(
+      `${clock.url}/workspaces/${clock.workspaceId}/time-off/requests`,
+      {
+        method: "POST",
+        headers: { "x-api-key": "local", "content-type": "application/json" },
+        body: JSON.stringify({ statuses: ["APPROVED"], page: 1, pageSize: 50 }),
+      },
+    );
+    const { requests } = (await response.json()) as {
+      requests: {
+        timeUnit: string;
+        timeOffPeriod: { period: { start: string }; halfDayPeriod: string };
+      }[];
+    };
+    expect(requests.map((row) => row.timeOffPeriod.halfDayPeriod).sort()).toEqual([
+      "FIRST_HALF",
+      "NOT_DEFINED",
+      "NOT_DEFINED",
+      "NOT_DEFINED",
+      "SECOND_HALF",
+    ]);
+    const days = requests
+      .filter(({ timeUnit }) => timeUnit === "HOURS")
+      .map(({ timeOffPeriod: { period } }) =>
+        // The day of a person 14 hours ahead.
+        new Date(Date.parse(period.start) + 14 * HOUR).toISOString().slice(0, 10),
+      );
+    expect([days.length, new Set(days).size]).toEqual([3, 2]);
+  });
+
   const { now, timeZone, seed } = edgeWorkspace(DAY);
   const starts = seed.entries.map(({ timeInterval }) => (timeInterval as { start: string }).start);
   const dayIn = (zone: string) =>
@@ -77,6 +114,15 @@ describe("everyAnswer", () => {
         handler: () =>
           html`<h1>Total</h1>
             <p>${"4 hours"}</p>`,
+      }),
+      wrapped: component.widget({
+        path: "/wrapped",
+        label: "Wrapped",
+        accessLevel: "EVERYONE",
+        handler: () =>
+          new Response("<p>Four hours\n        on Monday</p>\n<pre>first\nsecond</pre>", {
+            headers: { "content-type": "text/html" },
+          }),
       }),
       form: component.widget({
         path: "/form",
@@ -151,6 +197,13 @@ describe("everyAnswer", () => {
           await ctx.jobs.start("sweep", { subjectId: ctx.userId });
           return json({ started: true });
         },
+      }),
+      csv: action({
+        accessLevel: "EVERYONE",
+        handler: () =>
+          new Response(`project,exported at,hours\nWebsite,${new Date().toISOString()},4\n`, {
+            headers: { "content-type": "text/csv" },
+          }),
       }),
       broken: action({
         handler: () => {
@@ -248,6 +301,21 @@ describe("everyAnswer", () => {
       "Days",
       "Weeks [selected]",
     ]);
+  });
+
+  it("holds a text with the time of the run between two commas", async () => {
+    const { owner } = (await answers({ method: "POST", path: "/actions/csv", body: {} })) as {
+      owner: { status: number };
+    };
+    expect(owner.status).toBe(200);
+    expect(JSON.stringify(owner)).toContain("Website,~now,4");
+  });
+
+  it("holds the same lines however the source of a page is wrapped", async () => {
+    const { owner } = (await answers({ method: "PAGE", path: "/wrapped" })) as {
+      owner: { body: string[] };
+    };
+    expect(owner.body).toEqual(["Four hours on Monday", "first", "second"]);
   });
 
   it("holds the text of a page, and only the status of a failure", async () => {

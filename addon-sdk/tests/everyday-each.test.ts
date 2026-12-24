@@ -1537,6 +1537,214 @@ const CASES: readonly Case[] = [
 ];
 
 describe("each default by itself", { timeout: 120_000 }, () => {
+  const times = (projects: (count: string[]) => string[][], each: typeof forEachRecord) =>
+    defineAddon({
+      ...base,
+      key: "times",
+      jobs: {
+        sum: job({
+          every: "hour",
+          concurrency: "one-per-workspace",
+          uses: ["projects.list", "reports.summary"],
+          async run(ctx) {
+            const all = await listAll(ctx.clockify.projects.list, {});
+            const now = ctx.now();
+            await each(projects(all.map(({ id }) => id)), async (ids) => {
+              const { totals } = await ctx.clockify.reports.summary({
+                dateRangeStart: new Date(now - 7 * DAY).toISOString(),
+                dateRangeEnd: new Date(now).toISOString(),
+                summaryFilter: { groups: ["PROJECT"] },
+                projects: { ids, contains: "CONTAINS", status: "ALL" },
+              } as never);
+              const seconds = (totals as { totalTime?: number }[] | undefined)?.[0]?.totalTime ?? 0;
+              for (const id of ids) await ctx.storage.put("time", id, { seconds, at: now });
+            });
+          },
+        }),
+      },
+    } as never) as CompiledAddon;
+
+  it("fails the report of one project, which a job must survive, and no report of all of them", async () => {
+    const FAULT = "the requests of one record fail";
+    const only = {
+      ...worldWith(FAULT, RECORDS),
+      invariants: [],
+      steps: [anHour],
+      length: 3,
+      runs: 6,
+    };
+    const single = (ids: string[]) => ids.map((id) => [id]);
+    const wrong = await checkInvariants({ addon: times(single, untilOneFails), ...only });
+    expect(wrong.failures.map(({ invariant }) => invariant)).toEqual([
+      "a record that fails stops no other record",
+    ]);
+    expect(wrong.failures[0]!.message).toMatch(/^While each POST \S+\/reports\/summary of record /);
+    const right = await checkInvariants({ addon: times(single, forEachRecord), ...only });
+    expect(right.ok, formatInvariantReport(right)).toBe(true);
+    expect(right.faults[FAULT]).toBeGreaterThan(0);
+    const together = await checkInvariants({
+      addon: times((ids) => [ids], untilOneFails),
+      ...only,
+    });
+    expect(together.ok, formatInvariantReport(together)).toBe(true);
+  });
+
+  it("splits a new entry only when the add-on left it long enough", async () => {
+    const SPLIT = "a person splits an entry";
+    const changes = (change: "deletes" | "shortens") =>
+      defineAddon({
+        ...base,
+        key: "cleaner",
+        webhooks: {
+          entries: webhook({
+            events: ["NEW_TIME_ENTRY"],
+            uses: ["timeEntries.get", "timeEntries.update", "timeEntries.delete"],
+            async handler(ctx) {
+              const { id } = ctx.payload as { id: string };
+              const now = await ctx.clockify.timeEntries.get({ timeEntryId: id });
+              if (change === "deletes") await ctx.clockify.timeEntries.delete({ timeEntryId: id });
+              else
+                await ctx.clockify.timeEntries.update({
+                  timeEntryId: id,
+                  body: timeEntryUpdate.body(now, { end: now.timeInterval!.start! }),
+                });
+            },
+          }),
+        },
+      } as never) as CompiledAddon;
+    for (const change of ["deletes", "shortens"] as const) {
+      const report = await checkInvariants({
+        addon: changes(change),
+        ...worldWith(SPLIT),
+        invariants: [],
+        steps: [{ name: "nothing", run() {} }],
+        length: 4,
+        runs: 6,
+      });
+      expect(report.failures, formatInvariantReport(report)).toEqual([]);
+      expect(formatInvariantReport(report)).toContain(SPLIT);
+    }
+  });
+
+  it("keeps the task of an entry that a person edits", async () => {
+    const EDIT = "a person edits an entry to nothing and back";
+    const project = "64b000000000000000000001";
+    const task = "64b000000000000000000002";
+    const seed = {
+      projects: [
+        {
+          id: project,
+          name: "Inbox",
+          public: true,
+          archived: false,
+          billable: false,
+          clientId: "",
+          clientName: "",
+          color: "#03A9F4",
+          template: false,
+        },
+      ],
+      tasks: [{ id: task, projectId: project, name: "Sort", status: "ACTIVE", assigneeIds: [] }],
+    };
+    const sorter = defineAddon({
+      ...base,
+      key: "sorter",
+      webhooks: {
+        entries: webhook({
+          events: ["NEW_TIME_ENTRY", "TIMER_STOPPED"],
+          uses: ["timeEntries.get", "timeEntries.update"],
+          async handler(ctx) {
+            const { id } = ctx.payload as { id: string };
+            const now = await ctx.clockify.timeEntries.get({ timeEntryId: id });
+            if (now.projectId === project ? now.taskId : now.projectId) return;
+            await ctx.clockify.timeEntries.update({
+              timeEntryId: id,
+              body: timeEntryUpdate.body(now, { projectId: project, taskId: task }),
+            });
+          },
+        }),
+      },
+    } as never) as CompiledAddon;
+    const report = await checkInvariants({
+      addon: sorter,
+      ...worldWith(EDIT, AN_ENTRY),
+      emulator: { seed } as never,
+      invariants: [
+        {
+          name: "an entry on Inbox has its task",
+          check(world) {
+            const rows = world.clock.state.entries.filter((entry) => entry.projectId === project);
+            world.compared(rows.length, "an entry");
+            const lost = rows.find(({ taskId }) => taskId !== task);
+            return lost && `${lost.id} has no task.`;
+          },
+        },
+      ],
+      steps: [{ name: "nothing", run() {} }],
+      length: 4,
+      runs: 8,
+    });
+    expect(report.steps[EDIT]).toBeGreaterThan(0);
+    expect(report.ok, formatInvariantReport(report)).toBe(true);
+  });
+
+  it("lets the installing user submit a week, whatever the seed draws", async () => {
+    const MOVE = "the installing user changes the time zone and the week start";
+    const weeks = defineAddon({
+      ...base,
+      key: "weeks",
+      components: {
+        weeks: component.sidebar({
+          uses: ["approvals.list"],
+          handler: async (ctx: {
+            clockify: { approvals: { list(o: object): Promise<unknown> } };
+          }) => {
+            await ctx.clockify.approvals.list({});
+            return "ok";
+          },
+        }),
+      },
+    } as never) as CompiledAddon;
+    const statuses: number[] = [];
+    const report = await checkInvariants({
+      addon: weeks,
+      ...worldWith(MOVE),
+      // The cheaper plans have no approvals.
+      setting: { plan: "ENTERPRISE" },
+      invariants: [],
+      steps: [
+        {
+          name: "the installing user submits last week",
+          async run(world) {
+            if (world.random.chance(0.7)) return;
+            const day = Math.floor(world.now() / DAY) * DAY - 7 * DAY;
+            const start = new Date(day + 36_000_000).toISOString();
+            const post = async (path: string, body: object) =>
+              (
+                await world.userFetch()(
+                  `${world.clock.url}/workspaces/${world.workspaceId}${path}`,
+                  {
+                    method: "POST",
+                    headers: { "content-type": "application/json" },
+                    body: JSON.stringify(body),
+                  },
+                )
+              ).status;
+            await post("/time-entries", { start, end: new Date(day + 39_600_000).toISOString() });
+            statuses.push(
+              await post("/approval-requests", { periodStart: start, period: "WEEKLY" }),
+            );
+          },
+        },
+      ],
+      length: 4,
+      runs: 12,
+    });
+    expect(report.failures, formatInvariantReport(report)).toEqual([]);
+    expect(statuses).toContain(201);
+    expect(report.steps[MOVE]).toBeGreaterThan(0);
+  });
+
   it("has a case for each step and each fault", () => {
     const shown = new Set(CASES.map(({ world }) => world[0]));
     const all = [...EVERYDAY_STEPS, ...EVERYDAY_FAULTS].map(({ name }) => name);

@@ -1,5 +1,6 @@
 import {
   defineInvariants,
+  type InvariantProject,
   type InvariantUser,
   type InvariantWorld,
 } from "@apet97/clockify-addon-sdk/testing";
@@ -7,14 +8,6 @@ import {
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 const MEMBER = "0000000000000000000000b2";
-
-interface Project {
-  readonly id: string;
-  readonly name: string;
-  readonly clientId?: string | null;
-  readonly public: boolean;
-  readonly memberships?: readonly { readonly userId: string }[] | null;
-}
 
 /** The calendar day of an instant in a time zone, worked out here and not by the add-on. */
 const dayOf = (instant: number, timeZone: string) =>
@@ -62,11 +55,11 @@ function personName(users: readonly InvariantUser[], id: string) {
 }
 
 /** The label of a project. Two projects with one name have their client beside it, also when only one of them has time. */
-function projectName(world: InvariantWorld, { name, clientId }: Project) {
-  const { clients, projects } = world.clock.state as unknown as {
-    readonly clients: readonly { readonly id: string; readonly name: string }[];
-    readonly projects: readonly Project[];
-  };
+function projectName(
+  world: InvariantWorld,
+  { name, clientId }: InvariantProject,
+) {
+  const { clients, projects } = world.clock.state;
   const namesakes = projects.filter((item) => item.name === name);
   const clientName = clients.find(({ id }) => id === clientId)?.name;
   return namesakes.length > 1 ? `${name} (${clientName || "no client"})` : name;
@@ -74,8 +67,7 @@ function projectName(world: InvariantWorld, { name, clientId }: Project) {
 
 /** What the page must show: the sums of the twin's own entries. Two people or projects with one name have a line each. */
 function expected(world: InvariantWorld, from: string, to: string) {
-  const { users, entries } = world.clock.state;
-  const projects = world.clock.state.projects as readonly Project[];
+  const { users, entries, projects } = world.clock.state;
   const lines = new Map<string, { name: string; time: number }>();
   let total = 0;
   for (const { userId, projectId, type, timeInterval } of entries) {
@@ -225,9 +217,7 @@ export const invariants = defineInvariants({
         const user = world.random.pick(world.people());
         if (!user) return;
         // Clockify refuses an entry on a private project whose members do not include the person.
-        const projects = (
-          world.clock.state.projects as readonly Project[]
-        ).filter(
+        const projects = world.clock.state.projects.filter(
           (item) =>
             !world.everyday(item.id) &&
             (item.public ||

@@ -2,7 +2,7 @@
 
 `npm test` runs the tests offline, with no Clockify account, API key or server. A project with a page, a view or an action gets `tests/routes.test.ts`, one test for each of them. Fill in each test: seed, call, then check the exact reply, the workspace and the failure cases.
 
-When the handlers are written, run `npm run answers`. The generated `tests/answers.test.ts` asks each page, view and action, as the owner and as a member, and writes the answers to `tests/answers.test.ts.snapshot`. Read each answer: the file shows what the code does, not what is right. Correct the code where an answer is wrong, record again and commit the file. From then on `npm test` fails when an answer changes. When a change is right, record again and read what changed. The workspace of this test (`edgeWorkspace`) has an entry at the first instant of each day, a running timer, a break, time off, a second person and a time zone 14 hours ahead of UTC.
+When the handlers are written, run `npm run answers`. The generated `tests/answers.test.ts` asks each page, view and action, as the owner and as a member, and writes the answers to `tests/answers.test.ts.snapshot`. Read each answer: the file shows what the code does, not what is right. Correct the code where an answer is wrong, record again and commit the file. From then on `npm test` fails when an answer changes. When a change is right, record again and read what changed. The workspace of this test (`edgeWorkspace`) has an entry at the first instant of each day, a running timer, a break, time off (for days, for half days and for hours, twice on one day), a second person and a time zone 14 hours ahead of UTC.
 
 ```ts
 test("POST /api/archive-tag", async (t) => {
@@ -31,7 +31,7 @@ A project with pages, views, actions, webhooks or jobs gets `tests/twin.ts`, on 
 - `user(method, path, body)`: acts as the workspace owner on the emulated Clockify API, under `/workspaces/{id}`, to seed what the handler reads and to read back what it changed. The emulator sends the webhooks of a change to the add-on before it answers, so the next line can check what a webhook handler did.
 - `anonymous(path)`: calls without a token or page headers. Expect 401.
 - `open(link, form)`: opens a [link page](link-page.md) or a feed as a person without an account does. With `form`, it sends the form of the page.
-- `addPerson({ name, manages, role, left })`: adds a person and returns the ID, for `user` of `call`. `manages` lists IDs of people and projects.
+- `addPerson({ name, manages, role, left })`: adds a person and returns the ID, for `user` of `call`. `manages` lists IDs of people and projects. It sends no webhook: `twin.clock.act("workspaces.joinUser", { userId })` sends `USER_JOINED_WORKSPACE` for this ID.
 - `runSchedules({ at })`: lets time pass until `at`, an ISO instant, then starts the scheduled jobs that are due, and a set-up that has not finished, and waits for each to end. It returns each job's `status`, `result` or `error`. Without `at`, one hour passes.
 - `advance(ms)` and `now()`: let time pass, and read the time that a handler gets from `ctx.now()`.
 - `finished(subjectId)`: waits for a job to end and returns its final state. It fails when the job takes more than 2 hours on the add-on's clock.
@@ -39,7 +39,7 @@ A project with pages, views, actions, webhooks or jobs gets `tests/twin.ts`, on 
 - `outside`: stands in for the add-on's [outside services](outside-service.md). `outside.calls` lists what the add-on sent, and a test replaces `outside.answer`. Each variable has an example value; the option `env: { variables }` sets another one.
 - `clock`: the emulator, with `clock.state` and the calls of `emulateAddon` (`emulator.md`).
 
-`startTwin(t, options)` takes the options of `emulateAddon` (`now`, `timeZone`, `role`, `seed`, `decisions`) and `transport(request, next)`, which stands between the add-on and Clockify: count the requests, change an answer, or never call `next`. A write that it answers itself never reaches the emulator, so `npm run ready` names that write in `twin.refusals`. An unknown option is an error. The defaults are those of `checkInvariants`: `decisions` is `"model"`, a fault hits the requests of the add-on, and one clock serves the add-on and the emulator.
+`startTwin(t, options)` takes the options of `emulateAddon` (`now`, `timeZone`, `role`, `seed`, `decisions`) and `transport(request, next)`, which stands between the add-on and Clockify: count the requests, change an answer, or never call `next`. A write that it answers itself never reaches the emulator, so `npm run ready` names that write in `twin.refusals`. An unknown option is an error. A job that the installation starts runs after `startTwin` has returned. Wait for it before the test adds records: `await twin.finished("setup")`. The defaults are those of `checkInvariants`: `decisions` is `"model"`, a fault hits the requests of the add-on, and one clock serves the add-on and the emulator.
 
 A test of a Worker with D1 starts a local D1 each time and takes about twice as long as one on SQLite. `redefineAddon` from `@apet97/clockify-addon-sdk/define` gives the same add-on on SQLite. Give it to `checkInvariants`, or to `openTwin` in a test of your own:
 

@@ -482,7 +482,8 @@ describe("the outside services of a run", { timeout: 120_000 }, () => {
       // This add-on reads no entries and no requests that a person could change.
       if (!name.endsWith("while an outside service answers"))
         expect(report.faults[name], name).toBeGreaterThan(0);
-    expect(report.faults["an outside service refuses the first of several messages"]).toBe(1);
+    // Once more for each seed.
+    expect(report.faults["an outside service refuses the first of several messages"]).toBe(8);
   });
 
   it("do not fail in a way that the suite leaves out, and the report says why", async () => {

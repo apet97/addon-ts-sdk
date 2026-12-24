@@ -408,6 +408,18 @@ describe("an assertion that fails inside `answer`", () => {
     await taken.close();
   });
 
+  it("comes out when an answer cannot be sent, and one Response is an answer to each call", async () => {
+    const receiver = await outsideReceiver({ mail });
+    const answer = new Response("taken", { status: 202 });
+    receiver.answer = () => answer;
+    for (let call = 0; call < 2; call++)
+      expect(await (await fetch(`${receiver.origin}/messages`)).text()).toBe("taken");
+    receiver.answer = () => ({ status: 99, retryAfter: 1 });
+    await expect(fetch(`${receiver.origin}/messages`)).rejects.toThrow();
+    expect(receiver.errors.splice(0)).toEqual([expect.any(RangeError)]);
+    await receiver.close();
+  });
+
   it("does not come out for a call whose answer is lost on purpose", async () => {
     const receiver = await outsideReceiver({ mail });
     receiver.answerNext("drop");

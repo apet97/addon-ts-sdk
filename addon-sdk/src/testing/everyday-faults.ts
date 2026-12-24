@@ -28,7 +28,7 @@ export interface Trouble {
   /** The fault ends: deliver what was held back. */
   end?(): Promise<void>;
   /** A request of a scheduled job, while the fault lasts and in the runs after it. `run` counts the runs of the jobs. */
-  scheduled?(request: Request, run: number): void;
+  scheduled?(request: Request, run: number): Promise<void>;
   /** What a scheduled job stored in the database or sent to an outside service, in the same runs. */
   gave?(text: string, run: number): void;
   /** The built-in rule that the add-on broke, when it did what the fault does not excuse. */
@@ -67,6 +67,27 @@ export interface EverydayFault {
   /** Only a scheduled job can repair it. After every other fault the redeliveries are enough for the rules. */
   readonly jobRepairs?: boolean;
   start(context: FaultContext): Trouble;
+}
+
+/** Whether a request changes nothing: Clockify also reads a filtered list and a report with POST. */
+const isRead = (request: Request) =>
+  !isWrite(request) ||
+  (request.method === "POST" &&
+    /\/(?:audit-log|batch|info|logs|time-off\/requests|totals)$/.test(
+      new URL(request.url).pathname,
+    ));
+
+/**
+ * The records that a request is about: the ones in its path, or the only one that the body of a read names. A body with
+ * several records asks for all of them at once, so a job is right to stop when that fails.
+ */
+async function recordsOf(request: Request, workspaceId: string): Promise<readonly string[]> {
+  const idsIn = (text: string) =>
+    [...new Set(text.match(ID) ?? [])].filter((id) => id !== workspaceId);
+  const inPath = idsIn(new URL(request.url).pathname);
+  if (inPath.length || request.method !== "POST" || !isRead(request)) return inPath;
+  const inBody = idsIn(await cloneOf(request).text());
+  return inBody.length === 1 ? inBody : [];
 }
 
 const reads = ({ operations }: Declared) => operations.length > 0;
@@ -355,14 +376,12 @@ export const EVERYDAY_FAULTS: readonly EverydayFault[] = [
         gave(text, run) {
           if (over && namesRecord(text, people)) forRecords.add(run);
         },
-        scheduled(request, run) {
-          if (over && isWrite(request)) forRecords.add(run);
+        async scheduled(request, run) {
+          if (over && !isRead(request)) forRecords.add(run);
           const { pathname } = new URL(request.url);
-          const at = `${run} ${pathname.replace(ID, "{id}")}`;
-          const ids = [...(pathname.match(ID) ?? [])].filter(
-            (id) => id !== people.world.workspaceId,
-          );
+          const at = `${run} ${request.method} ${pathname.replace(ID, "{id}")}`;
           const runs = asked[over ? "after" : "during"];
+          const ids = [...(await recordsOf(request, people.world.workspaceId))];
           runs.set(at, [...(runs.get(at) ?? []), ids]);
         },
         async end() {
@@ -373,7 +392,7 @@ export const EVERYDAY_FAULTS: readonly EverydayFault[] = [
           for (const [at, requests] of asked.during) {
             // The run went on when it asked for another record after the last answer for this one.
             if (!requests.at(-1)!.includes(record)) continue;
-            const path = at.slice(at.indexOf(" ") + 1);
+            const what = at.slice(at.indexOf(" ") + 1);
             const had = new Set(requests.flat());
             // A later run that takes this record again shows how many a run takes. It can be a part of them, and then the
             // run above had its part too.
@@ -381,7 +400,7 @@ export const EVERYDAY_FAULTS: readonly EverydayFault[] = [
             // the result would be wrong.
             const whole = [...asked.after]
               .filter(
-                ([later]) => later.endsWith(` ${path}`) && forRecords.has(Number.parseInt(later)),
+                ([later]) => later.endsWith(` ${what}`) && forRecords.has(Number.parseInt(later)),
               )
               .map(([, all]) => new Set(all.flat()))
               .find((all) => all.has(record!) && all.size > had.size);
@@ -390,7 +409,7 @@ export const EVERYDAY_FAULTS: readonly EverydayFault[] = [
             return {
               rule: INVARIANT_REST,
               message:
-                `While each GET ${path} of record ${record} failed, no scheduled job sent it for ${forgotten.length} ` +
+                `While each ${what} of record ${record} failed, no scheduled job sent it for ${forgotten.length} ` +
                 `other records, such as ${forgotten[0]}. Go over the records with forEachRecord, which ` +
                 "goes on with the next one and lets the job fail at its end.",
             };
@@ -398,10 +417,9 @@ export const EVERYDAY_FAULTS: readonly EverydayFault[] = [
           return undefined;
         },
         async request(request, next) {
-          const ids: readonly string[] = new URL(request.url).pathname.match(ID) ?? [];
+          const ids = await recordsOf(request, people.world.workspaceId);
           // A job goes over many records, so it meets the fault before a delivery does.
-          if (onSchedule() || !people.facts.scheduled)
-            record ??= ids.find((id) => id !== people.world.workspaceId);
+          if (onSchedule() || !people.facts.scheduled) record ??= ids[0];
           if (!record || !ids.includes(record)) return next(request);
           hit();
           return answer(500, "Internal Server Error");

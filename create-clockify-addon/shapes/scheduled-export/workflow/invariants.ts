@@ -76,11 +76,7 @@ function personName(users: readonly InvariantUser[], id: string) {
 
 /** The label of a project. Two projects with one name have their client beside it. */
 function projectName(world: InvariantWorld, id: string | null | undefined) {
-  const projects = world.clock.state.projects as {
-    id: string;
-    name: string;
-    clientName?: string;
-  }[];
+  const { projects } = world.clock.state;
   const project = projects.find((item) => item.id === id);
   if (!project) return "";
   const { name, clientName } = project;

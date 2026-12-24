@@ -100,8 +100,7 @@ exports[`page /components/migrate 1`] = `
     "body": [
       "Migration",
       "Migration",
-      "Read Harvest or a CSV file, map people and projects, preview, then start.",
-      "The import continues after a restart and never writes a row twice.",
+      "Read Harvest or a CSV file, map people and projects, preview, then start. The import continues after a restart and never writes a row twice.",
       "Harvest account ID (required)",
       "Harvest personal access token",
       "Status: not set.",
