@@ -7,7 +7,12 @@ Use a job for work that is too long for one request, or that runs on a schedule.
   "jobs": {
     "backfill": {
       "concurrency": "one-per-workspace",
-      "uses": ["workspaces.get", "users.list", "timeEntries.listForUser"]
+      "uses": [
+        "workspaces.get",
+        "users.list",
+        "timeEntries.listForUser",
+        "timeEntries.get"
+      ]
     }
   },
   "components": {

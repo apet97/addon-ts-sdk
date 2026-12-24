@@ -6,6 +6,7 @@ Use this when Clockify follows a source that changes, such as a calendar: events
 
 ```json
 {
+  "minimalSubscriptionPlan": "BASIC",
   "jobs": {
     "sync": {
       "every": "hour",

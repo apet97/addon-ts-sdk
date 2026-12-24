@@ -78,6 +78,6 @@ The harness adds records, steps and faults of its own, and injects the faults th
 
 The twin starts with a small seeded workspace (`emulator.md`). To add records that a rule needs, such as projects with budgets or entries with rates, give `defineInvariants` an option `emulator: { seed: { projects, entries, clients }, now }`. Seeded IDs must not repeat the default IDs. A request that no recording covers gets an answer from the behaviour model, not a 501. For recorded answers only, set `emulator: { decisions: "recorded" }`.
 
-The twin answers a report only when each entry of its period has a start and an end in whole seconds. When the report shows amounts, each entry also needs a whole number as `hourlyRate` and `costRate`, in the currency of the workspace.
+A report leaves out a running timer and counts the full seconds of an entry. The twin has no answer for an attendance report of a day with a running timer and other entries. When the report shows amounts, each entry also needs a whole number as `hourlyRate` and `costRate`, in the currency of the workspace.
 
 One virtual second passes before each step, so the rate limit of the twin applies to each step. A page, view or action sends a read answered 429 again at most twice. Its transport never sends a write again. `writeOnce` sends a write again only after Clockify's own refusal (`clockify-429`), never after `proxy-429`. So under repeated `clockify-429` faults, or after a `proxy-429` on a write, a page answers an error unless it handles it.

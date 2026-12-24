@@ -48,7 +48,7 @@ It has `publicKeyPem`, `authToken`, `url`, `backendUrl`, `reportsUrl`, `ptoUrl`,
 - `clearFaults`: Drop the queued faults that match, or every queued fault, and return how many were dropped.
 - `configure`: Switch plan, settings, currencies, time zone, lag, token state or plan gates on the live emulator.
 - `plans`: The plans with a modeled quota.
-- `asRole`: Bind a roster member holding this role, adding one when needed, with the primary caller's settings by default.
+- `asRole`: Bind a roster member holding this role, adding one when needed, with the primary caller's settings by default. The emulator's own role takes no other settings or scope.
 - `advance`: Advance the virtual clock and run all due local deliveries in order.
 
 The emulator has its own clock. It starts at `now` (an ISO date or a timestamp with an offset), else at a fixed instant, not at the current time. Only `advance(ms)` moves it. Seeded time entries, approvals and time-off requests are relative to the UTC day of `now`: for example, the seeded entries are on the day before. So calculate expected dates from `now`, never from a fixed date.
