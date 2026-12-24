@@ -776,7 +776,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - `checkInvariants` passed a job that never sends when something else called the same outside service, such as the
   connection test of a settings page or a GET before the message. When the add-on sends with `ctx.deliver`, only a
   message of a job counts in `report.writes` as `outside.mail request`. With several such services, a write with
-  `ctx.outside.<id>.fetch` counts too once a job was seen to send.
+  `ctx.outside.<id>.fetch` counts too once a job was seen to send, or once `untriedWrites` says why none does. Migration:
+  add a step after which a message is due, or give the reason in `untriedWrites`.
 - `checkInvariants` failed a right job with `concurrency: "parallel"` when the run beside it took the other messages
   each time that a service refused one: "only another run at the same time sent its other messages". The same steps come
   again at the same moments, so a repeat showed nothing. Now the runs beside it wait in the last repeat until the run
@@ -793,16 +794,17 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - When Clockify refuses a change because the time is approved or before the lock date, the person reads that, and who can
   help. The answer was "Clockify does not give you access to this. Ask a workspace admin.", which is false for approved
   time: no admin can change it either. `classifyClockifyFailure` gives `forbidden` with the new reasons `approved` and
-  `locked`. Code that lists all reasons, such as a `switch`, needs the two.
+  `locked`. Migration: handle the two in code that lists all reasons, such as a `switch`.
 - A page, view, action, link or feed answers after 25 seconds when Clockify accepts a read and never answers it. The
   frame stayed blank for three minutes, the client's own limit, before the page said that Clockify did not answer. This
-  holds for the reports and other reads that are a POST too. A single read that takes longer than 25 seconds now fails
-  there: start a job for it. A write is not cut off, and neither are the calls of jobs and webhooks.
+  holds for the reports and other reads that are a POST too. A write is not cut off, and neither are the calls of
+  jobs and webhooks. Migration: start a job for a single read that takes longer than 25 seconds, because it fails there.
 - After a crash, the next attempt of Clockify handles the webhook that was running. A delivery kept the turn of its record
   for 60 seconds, but Clockify sends it again after 18 to 61 seconds and then only 11 minutes later. So the data of the
   record stayed old for those minutes, and a newer change of it was accepted and not handled. The turn now lasts 15
   seconds, twice the time of a webhook handler. A handler that runs longer than that can lose its turn, and a repeat can
-  then run beside it: `webhookLeaseMs` of `instantiate` gives it more. A replay of a failed webhook keeps the 60 seconds.
+  then run beside it. A replay of a failed webhook keeps the 60 seconds. Migration: move work that takes longer into a
+  job, or set `webhookLeaseMs` of `instantiate`.
 - A form of the page script marks a date or a number that the browser cannot read, such as 31.02.2026 or a day and a month
   without a year, and sends nothing. The value of such a field is empty, so an optional date field went out as if nobody
   had typed in it, and the add-on answered for another period without a word.
