@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, rmSync } from "node:fs";
 import {
   copyFile,
@@ -11,6 +11,7 @@ import {
 } from "node:fs/promises";
 import { availableParallelism, tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import { workflowRunsInvariants } from "../approval.mjs";
 import { compilerHost } from "../compiler-host.mjs";
 import { answersTest, recordedAnswers } from "../e2e.mjs";
@@ -35,6 +36,10 @@ const leftOut =
 const sourceFile = /\.[cm]?[jt]s$/;
 const define = "@apet97/clockify-addon-sdk/define";
 const clock = new URL("./clock.mjs", import.meta.url).href;
+const schemaWatch = new URL("./schema-watch.mjs", import.meta.url).href;
+const schemaDrop = fileURLToPath(new URL("./schema-drop.mjs", import.meta.url));
+/** How long the end of a run waits for PostgreSQL. */
+const DROP_MS = 15_000;
 
 const slashes = (path) => path.split(sep).join("/");
 
@@ -511,6 +516,7 @@ class Trials {
     this.project = project;
     this.root = root;
     this.scratch = scratch;
+    this.schemas = join(scratch, "schemas.jsonl");
   }
 
   /** Wait for `count` test processes to be free, and then run them together. */
@@ -596,6 +602,10 @@ class Trials {
     delete env[workflowRunsInvariants];
     // The options also reach the processes that a test starts, so that all of them have one clock.
     env.NODE_OPTIONS = `--import=${clock}`;
+    if (this.project.whole) {
+      env.NODE_OPTIONS += ` --import=${schemaWatch}`;
+      env.CLOCKIFY_PLANTED_SCHEMAS = this.schemas;
+    }
     env.CLOCKIFY_PLANTED_CLOCK = String(started - this.clock);
     const child = spawn(
       process.execPath,
@@ -674,6 +684,16 @@ class Trials {
   close() {
     this.ended = true;
     this.stopAll();
+  }
+
+  /** Drop the schemas of the tests that were killed. Nobody can wait for a promise after a signal, so this blocks. */
+  dropSchemas() {
+    if (!existsSync(this.schemas)) return;
+    spawnSync(
+      process.execPath,
+      [schemaDrop, this.project.directory, this.schemas],
+      { timeout: DROP_MS, stdio: "ignore" },
+    );
   }
 }
 
@@ -949,6 +969,7 @@ export async function checkPlantedBugs({
   const trials = new Trials(project, root, scratch, workers);
   const clean = () => {
     trials.close();
+    trials.dropSchemas();
     for (const folder of [root, scratch])
       rmSync(folder, { recursive: true, force: true, maxRetries: 5 });
   };

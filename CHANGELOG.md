@@ -768,6 +768,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- `npm run planted`, `npm run verify` and `npm run ready` of a PostgreSQL project leave no schema in the test database.
+  At a time limit or a signal they kill the tests that run, and such a test drops nothing, so each `npm run verify` left
+  some. The run now notes each schema that its tests make, and drops what is left at its end.
 - The generated `tests/answers.test.ts` asks at 08:30 of the local day too, when it is still the day before in UTC. It
   asked only at 18:30, when both have the same date. A right `dayIn(ctx.now(), timeZone)` was then stopped with
   `E_PLANTED_BUG`, and a "today" taken from UTC had the same figures as the right one. `edgeWorkspace(day, hour)` takes
