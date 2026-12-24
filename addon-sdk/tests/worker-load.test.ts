@@ -2,6 +2,7 @@ import { expect, it, onTestFinished, vi } from "vitest";
 import { watchTraffic } from "../../create-clockify-addon/src/traffic.mjs";
 import {
   countedDatabase,
+  dayStep,
   peopleCheck,
   weekHours,
   weekStep,
@@ -317,6 +318,20 @@ it("walks through a week in an order that meets each day first, and the hours of
   for (const now of [Date.UTC(2026, 11, 28), Date.UTC(2026, 11, 27, 23, 59)])
     expect(weekStep(0, now)).toBeGreaterThan(now);
   expect(starts.slice(0, 7).map((at) => at.getUTCDay())).toEqual([1, 2, 3, 4, 5, 6, 0]);
+});
+
+it("sees each day of the week with a job that runs once a day, whatever the hour is at which the walk begins", () => {
+  const thursday = Date.UTC(2026, 11, 24, 0, 10);
+  const hourMs = 3_600_000;
+  for (let hour = 0; hour < 24; hour++) {
+    const now = thursday + hour * hourMs;
+    const starts = Array.from({ length: 7 }, (_, step) => dayStep(step, now));
+    const days = new Set(starts.map((at) => new Date(at).getUTCDay()));
+    expect(days.size, `from ${hour}:10`).toBe(7);
+    // A run that went on for some minutes began later, and its job is due a day after that.
+    for (const [at, start] of starts.entries())
+      expect(start - (at ? starts[at - 1]! : now)).toBeGreaterThanOrEqual(25 * hourMs);
+  }
 });
 
 it("starts a job again at once while its runs send clearly more, so it finds the heaviest one of a morning", async () => {

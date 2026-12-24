@@ -913,6 +913,8 @@ values`, a place in the generated manifest.
   "Ready", and the build then deleted `addon-sdk/dist` and stopped.
 - The spec in the skill's recipe for hosted settings declares the operations that its handler calls. The copied recipe did
   not compile, and `--check` refused it. The recipe also says where the file is that the handler imports.
+- `jobs.people` sees each day of the week also for a job that runs once a day. When `--ready` started after 17:00 UTC, its
+  steps of 25 hours went over midnight and left one weekday out, and a job with too much to do on that day passed.
 - The receipt of a job that the kit stopped before the limit of D1, and the check `jobs.people`, say that 1,000 queries are
   the limit of Cloudflare's free plan and that the kit counts with them on each plan. They gave it as the limit of every
   Worker, although the paid plan allows 10,000.

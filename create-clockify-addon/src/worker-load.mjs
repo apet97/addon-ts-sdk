@@ -146,6 +146,16 @@ export function weekStep(step, now) {
   return monday + step * dayMs + hours[Math.floor(step / weekDays)] * hourMs;
 }
 
+/**
+ * When a step of that walk starts for jobs that run once a day. Such a job has no hour of its own, so one step is 25
+ * hours, which is also enough after a run that went on. The first step is at the first of `hours`, so the seventh one is
+ * before midnight and no day is left out.
+ */
+export function dayStep(step, now) {
+  const first = Math.ceil((now + 25 * hourMs) / dayMs) * dayMs;
+  return first + hours[0] * hourMs + step * 25 * hourMs;
+}
+
 /** When a run of the week started, as "on Tuesday at 14:00 UTC". */
 const hourOf = (time) =>
   `on ${new Date(time).toLocaleDateString("en-GB", { weekday: "long", timeZone: "UTC" })} at ${new Date(time).toISOString().slice(11, 16)} UTC`;
