@@ -732,6 +732,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- `--workflow propose` formats `workflow/request.md`, as it does the invariants. Before, `npm run format` changed an untidy
+  request after the approval, and a person had to approve the same words again.
 - The settings form of Add-on Studio shows the values that the add-on has stored, also after a restart, a change of the
   role or a reload of the page. Before, it showed the defaults or the values of the session before, and saving one field
   wrote the others too. The form takes a fraction such as 7.5. It keeps a stored secret that it does not show.

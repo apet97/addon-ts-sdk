@@ -824,13 +824,11 @@ function requireDecisions(decisions) {
 /** Write workflow/PROPOSAL.md from the request, the spec and the invariants. Returns the digest an approval binds. */
 export async function proposeAddon({ directory = "." } = {}) {
   const target = resolve(directory);
-  // Format the invariants first, so the project's format check never changes an approved file.
-  const invariants = await read(target, workflowFiles.invariants);
-  if (invariants?.trim())
-    await writeFile(
-      join(target, workflowFiles.invariants),
-      await formatted(workflowFiles.invariants, invariants),
-    );
+  // Format these two first, so the project's format check never changes an approved file. The spec is hashed by content.
+  for (const name of [workflowFiles.request, workflowFiles.invariants]) {
+    const text = await read(target, name);
+    if (text?.trim()) await put(target, name, text);
+  }
   const result = await draft(target);
   if (result.missing)
     refuse(

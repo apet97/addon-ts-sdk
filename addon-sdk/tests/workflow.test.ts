@@ -431,6 +431,18 @@ describe("request-to-add-on workflow", { timeout: 300_000 }, () => {
     }
   });
 
+  it("formats the request before a person approves it, so npm run format does not void the approval", async () => {
+    const { directory, at } = await started();
+    await writeFile(at("addon.spec.json"), JSON.stringify(spec));
+    await writeFile(at("workflow/invariants.ts"), invariants);
+    await writeFile(at("workflow/request.md"), "# Request\nTag every short entry.\n* once");
+    await proposeAddon({ directory });
+    await approveAddon({ directory, by: "Reviewer", unattended: true });
+    for (const name of ["addon.spec.json", "workflow/request.md", "workflow/invariants.ts"])
+      await writeFile(at(name), await format(await readFile(at(name), "utf8"), { filepath: name }));
+    await expect(generateApprovedAddon({ directory })).resolves.toMatchObject({ directory });
+  });
+
   it("names each step in the CLI and refuses options that do not belong to it", () => {
     const unknown = spawnSync(process.execPath, [creatorBin, "--workflow", "ship"], {
       encoding: "utf8",
