@@ -126,6 +126,12 @@ let out;
 const run = (repeat) => join(out, "runs", `${TASK}__raw__r${repeat}`);
 const result = (repeat) =>
   JSON.parse(readFileSync(join(run(repeat), "result.json"), "utf8"));
+/** The last column of the table: how the project's own verify ended. */
+const tableShows = (repeat, cell) =>
+  assert.match(
+    readFileSync(join(out, "results.md"), "utf8"),
+    new RegExp(`^\\| ${TASK} \\| raw \\| ${repeat} \\|.*\\| ${cell} \\|`, "m"),
+  );
 before(async () => {
   dir = folder();
   out = join(dir, "out");
@@ -207,30 +213,29 @@ test("each project's own verify runs in the state that was graded, and the table
   assert.equal(result(3).status, "passed");
   assert.deepEqual(measured(3), []);
   assert.equal(existsSync(join(run(3), "verify.log")), false);
-  // The runner cannot copy this project as the agent left it, so it says that instead of a result.
-  assert.equal(result(4).status, "passed");
-  assert.equal(result(4).verify, undefined);
-  assert.match(result(4).notVerified, /locked\.js.*Permission denied/);
-  assert.ok(existsSync(join(run(4), "source/src/index.ts")));
-  const table = readFileSync(join(out, "results.md"), "utf8");
-  for (const [repeat, cell] of [
-    [1, "passed"],
-    [2, "failed at `lint`"],
-    [3, "none"],
-    [4, "–"],
-  ])
-    assert.match(
-      table,
-      new RegExp(
-        `^\\| ${TASK} \\| raw \\| ${repeat} \\|.*\\| ${cell} \\|`,
-        "m",
-      ),
-    );
-  assert.match(
-    table,
-    /^- raw: 0 of 3 right projects pass their own `verify`; 1 has none; 1 not measured\.$/m,
-  );
+  tableShows(1, "passed");
+  tableShows(2, "failed at `lint`");
+  tableShows(3, "none");
 });
+
+test(
+  "a project that the runner cannot copy as the agent left it is named instead of a result",
+  {
+    skip:
+      process.getuid?.() === 0 && "root can read a file without permissions",
+  },
+  () => {
+    assert.equal(result(4).status, "passed");
+    assert.equal(result(4).verify, undefined);
+    assert.match(result(4).notVerified, /locked\.js.*Permission denied/);
+    assert.ok(existsSync(join(run(4), "source/src/index.ts")));
+    tableShows(4, "–");
+    assert.match(
+      readFileSync(join(out, "results.md"), "utf8"),
+      /^- raw: 0 of 3 right projects pass their own `verify`; 1 has none; 1 not measured\.$/m,
+    );
+  },
+);
 
 test("a toolkit that cannot be copied ends the benchmark, and no other run is recorded as failed", async (t) => {
   const own = folder();
