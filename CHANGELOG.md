@@ -757,6 +757,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - When a view, an action, a link or its form fails in the add-on itself after a write or a started job, the answer says
   so: "The add-on failed before it finished. 1 change is already saved in Clockify. Check Clockify before you try again."
   It was a bare 500, and the page asked the person to try again, which can make the record twice.
+- The log line of a Clockify call that timed out says so. With a Clockify SDK that puts the call on its errors, the line
+  of a timeout or a lost connection also has the method and the path, such as `GET /workspaces/{workspaceId}/tags`.
 - The step in the `workflow/invariants.ts` that `create-clockify-addon` writes returns when nobody is free. It acted
   as the installing user then.
 - The guide says that a job of the installation runs after `startTwin` has returned, and that `twin.addPerson` sends
