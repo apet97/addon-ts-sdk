@@ -75,7 +75,7 @@
           ".dev.vars*",
           ".wrangler*/",
           "*.sqlite*",
-          "coverage/",
+          "/coverage/",
           "dist/",
           "workflow/verified.json",
           ".workflow-invariants-*/",

@@ -1143,7 +1143,7 @@ describe("spec project ownership", () => {
 
   it("fails the check on an ignore file that lacks a line of a newer generator", async () => {
     const { directory, at } = await fixture();
-    const lines = { ".gitignore": "coverage/\n", ".prettierignore": "package-lock.json\n" };
+    const lines = { ".gitignore": "/coverage/\n", ".prettierignore": "package-lock.json\n" };
     const generator = await otherGenerator((files) => {
       for (const [name, line] of Object.entries(lines))
         files[name] = files[name]!.replace(line, "");
@@ -1154,7 +1154,7 @@ describe("spec project ownership", () => {
     await writeFile(at(".gitignore"), ignore.replace("dist/\n", "").replaceAll("\n", "\r\n"));
     await expect(checkGeneratedAddon({ directory })).rejects.toMatchObject({
       code: "E_GENERATED_DRIFT",
-      item: ".gitignore line coverage/, .prettierignore line package-lock.json",
+      item: ".gitignore line /coverage/, .prettierignore line package-lock.json",
     });
     await generateFromSpec({ directory });
     for (const [name, line] of Object.entries(lines))
