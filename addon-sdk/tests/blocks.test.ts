@@ -1224,7 +1224,7 @@ describe("UI block requests", () => {
     ]);
     await copy.form!.dispatch("submit");
     expect(output.textContent).toBe(
-      "The add-on did not answer. Check the connection and try again.",
+      "The add-on did not answer, so this may be done already. Check the connection and the result before you try again.",
     );
   });
 
@@ -1250,6 +1250,19 @@ describe("UI block requests", () => {
     const notice = () => opened.page.root.querySelector("[data-notice]")!.textContent;
     return { ...opened, notice };
   }
+
+  it("asks to try again when the answer to a page turn is lost, because a read changes nothing", async () => {
+    const { page, notice } = pageOf(
+      (query) => {
+        const part = rowPart(query, { limit: 1 });
+        return [table({ ...hours, rows: [hours.rows[part.offset]!], total: 3, part })];
+      },
+      undefined,
+      () => Promise.reject(new TypeError("offline")),
+    );
+    await page.root.querySelector("nav")!.children.at(-1)!.dispatch("click");
+    expect(notice()).toBe("The add-on did not answer. Check the connection and try again.");
+  });
 
   it("gives typed text back only to the form of the same record", async () => {
     const name = text({ id: "name", name: "Name", value: "" });

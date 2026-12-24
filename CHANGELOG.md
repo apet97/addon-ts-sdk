@@ -740,6 +740,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- When the answer to an action is lost, a page says that the action may be done already and asks the person to check the
+  result first. It said "try again", which could make a second record. The same text shows for a 502, 504 or 520 to 524
+  of a proxy without a message. A page read that is lost still says "try again".
 - The bar with the result of an action no longer hides the control that has the keyboard's focus. It stays at the lower edge
   of the page, and the browser took a control behind it for visible. `pageStyle` now keeps that strip free while the bar
   has text.

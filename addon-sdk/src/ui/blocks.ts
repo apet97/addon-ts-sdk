@@ -505,6 +505,9 @@ const failures = {
   429: "Too many requests. Try again in one minute.",
 };
 const offline = "The add-on did not answer. Check the connection and try again.";
+const unsure = "The add-on did not answer, so this may be done already. Check the connection and the result before you try again.";
+/** What a proxy answers when the add-on did not. */
+const gateway = [502, 504, 520, 521, 522, 523, 524];
 const unread = "The page could not read the file. Save it as UTF-8 text and choose it again.";
 const lost = "The page could not show the new state. Open the page again.";
 const url = new URL(location.href);
@@ -560,17 +563,19 @@ function request(path, body) {
     body,
   });
 }
-function failure(status, answer) {
+function failure(status, answer, sent) {
   const message = answer?.message ?? answer?.error;
   if (status !== 401 && typeof message === "string") return message;
+  if (sent && gateway.includes(status)) return unsure;
   return failures[status] ?? "The add-on could not do this (error " + status + "). Try again later.";
 }
-async function refusal(reply) {
+/** With sent, the request was an action, which can be done although its answer is lost. */
+async function refusal(reply, sent) {
   const text = await reply.text();
   const json = /^application\\/json/i.test(reply.headers.get("content-type") ?? "");
   const answer = json ? JSON.parse(text) : undefined;
   const errors = reply.status === 400 ? answer?.errors : undefined;
-  return { outcome: "failed", status: reply.status, errors, text: errors ? "Correct the marked fields and try again." : failure(reply.status, answer) };
+  return { outcome: "failed", status: reply.status, errors, text: errors ? "Correct the marked fields and try again." : failure(reply.status, answer, sent) };
 }
 /** Save the file that an action answers with. A plain link to it cannot send the page credential. */
 function save(file, disposition) {
@@ -586,13 +591,13 @@ function save(file, disposition) {
 async function post(path, body) {
   try {
     const reply = await request(path, JSON.stringify(body));
-    if (!reply.ok) return await refusal(reply);
+    if (!reply.ok) return await refusal(reply, true);
     const disposition = reply.headers.get("content-disposition") ?? "";
     if (/^attachment/i.test(disposition)) return save(await reply.blob(), disposition);
     const [outcome, text] = result(await reply.text());
     return { outcome, text };
   } catch {
-    return { outcome: "failed", text: offline };
+    return { outcome: "failed", text: unsure };
   }
 }
 const same = (selector, name, value) =>
