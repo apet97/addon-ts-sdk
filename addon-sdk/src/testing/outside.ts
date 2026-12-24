@@ -7,6 +7,7 @@ import {
   type OutsideDeclarations,
   type VariableDeclarations,
 } from "../define/outside";
+import { holdCall } from "./virtual-time";
 
 /** A call of the add-on to an outside service, as the receiver got it. */
 export interface OutsideCall {
@@ -134,7 +135,12 @@ export async function outsideReceiver(
       };
       calls.push(call);
       try {
-        await respond(response, next.shift() ?? (await receiver.answer(call)));
+        // Until it answers, or the add-on has gone, only the test has something to do.
+        const answered = holdCall();
+        response.once("close", answered);
+        const answer = next.shift() ?? (await receiver.answer(call));
+        if (answer !== "no-answer") answered();
+        await respond(response, answer);
       } catch (error) {
         errors.push(error);
         response.destroy();

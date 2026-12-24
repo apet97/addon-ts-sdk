@@ -319,6 +319,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Changed
 
+- The clock of `checkInvariants` and `openTwin` waits less real time. It paused 50 ms before each wait of 5 s
+  or more, also when the process had no other work. When a stand-in for an outside service held a call, the clock waited
+  for the deadline of the call in real time. Now it pauses only for work that it cannot see, and it jumps to the deadline
+  of a held call. The add-on sees the same times as before.
 - `workflow/PROPOSAL.md` of an add-on without tables no longer says "Stored tables: none". It says that handlers can keep
   data in `ctx.storage` and `ctx.secrets`. The risk of an add-on that follows time entries without a job names the
   documented repeats of a refused delivery: at most four, the last one 72 hours later. Before, it said 24 hours. An
@@ -599,7 +603,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   file; delete it and run `npm run regenerate` to get the new one.
 - `@apet97/clockify-addon-sdk/testing` exports `fillWorkspace` and `exampleDeliveries`, which both use.
 - `checkInvariants` takes about a third of the time in a D1 project. The generated tests and `--ready` open the database
-  with `localD1` of `@apet97/clockify-addon-sdk/testing`, which is new and sends Miniflare one request for each query.
+  with `localD1` of `@apet97/clockify-addon-sdk/testing`, which is new and sends workerd one request for each query,
+  about five times as fast as Miniflare's `dispatchFetch`.
   D1's own limits still apply. Replace the function `database` in an older `tests/invariants.test.ts` to use it.
 - `parseForm` throws `FormError` for an input that is not an object, so an action answers a body without a JSON
   object with 400 instead of 500. It threw a `TypeError`.

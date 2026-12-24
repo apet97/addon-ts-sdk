@@ -45,8 +45,8 @@ type Callback = (...args: unknown[]) => void;
 /** Turns of the event loop without any news after which the work on the clock has nothing to do but wait. */
 const QUIET_TURNS = 3;
 /**
- * A long wait is often the deadline of work that the clock cannot see, such as the first import of a module. It ends
- * only after this much real time without any news.
+ * A long wait is often the deadline of work that the clock cannot see, such as the first import of a module. While the
+ * process has such work, or a child process, a long wait ends only after this much real time without any news.
  */
 const LONG_WAIT_MS = 5_000;
 const LONG_WAIT_QUIET_MS = 50;
@@ -66,6 +66,8 @@ interface Hooks {
     init(id: number, type: string, trigger: number, resource: object): void;
     before(id: number): void;
     destroy(id: number): void;
+    /** A report of each promise costs time and says nothing here. Node 22 does not know this option. */
+    trackPromises: false;
   }): { enable(): void; disable(): void };
 }
 /** What the runtime keeps open: a socket, a child process, a message port, or a timer of `node:timers`. */
@@ -80,7 +82,8 @@ interface WaitOptions {
   readonly ref?: boolean;
 }
 
-function builtin<T>(name: string): T {
+/** A module of Node, for a file that a Worker can load too. */
+export function builtin<T>(name: string): T {
   const { process } = globalThis as {
     process?: { getBuiltinModule?: (name: string) => unknown };
   };
@@ -184,14 +187,67 @@ function waitOn(clock: Clock, ms: unknown, value: unknown, options: WaitOptions 
 /** The runtime's names of work that ends with one callback: files, hashes, key derivation, name lookups, immediates. */
 const ONE_CALLBACK =
   /^(?!HTTP).*REQ|^(?:TCPCONNECT|PIPECONNECT|WRITE|SHUTDOWN|UDPSEND|QUERY)WRAP$|^Immediate$/;
+/** The runtime's names of what stays open while nothing happens: the standard streams, a server and a watched file. */
+const STANDING = /^(?:PipeWrap|TTYWrap|TCPServerWrap|PipeServerWrap|SignalWrap|FSEventWrap)$/;
+
+/** The clocks that run now. */
+const clocks = new Set<Clock>();
+/** Calls that a stand-in for an outside service took and has not answered. */
+let held = 0;
+/** Work with one callback that code on no clock started. */
+let elsewhere = 0;
+/** The sockets that a server of this process accepted. One stays open between two requests. */
+const accepted = new Map<number, Handle>();
 
 /**
- * Count the work that code on a clock hands to the runtime, whichever module it uses. The runtime names each piece
- * when it starts and calls back when it ends.
+ * A stand-in for an outside service took a call and does not answer it yet. No work goes on for it, so a clock does not
+ * wait for the answer in real time. Call the result when the answer goes out or the caller has gone.
+ */
+export function holdCall(): () => void {
+  const change = (by: number) => {
+    held += by;
+    for (const clock of clocks) clock.news();
+  };
+  change(1);
+  let over = false;
+  return () => {
+    if (!over) change(-1);
+    over = true;
+  };
+}
+
+/**
+ * What the process does that no clock can see: `busy` for work that ends by itself, such as a file, a real timer or a
+ * request, and `child` for a child process, which may do something or not.
+ */
+function unseen(): "nothing" | "child" | "busy" {
+  if (elsewhere) return "busy";
+  const { process } = globalThis as unknown as {
+    process: { getActiveResourcesInfo(): readonly string[] };
+  };
+  // The callers of the held calls wait too.
+  let sockets = -held;
+  for (const socket of accepted.values()) if (socket.hasRef()) sockets--;
+  let child = false;
+  for (const name of process.getActiveResourcesInfo())
+    if (name === "TCPSocketWrap") sockets++;
+    else if (name === "ProcessWrap") child = true;
+    else if (!STANDING.test(name)) return "busy";
+  return sockets > 0 ? "busy" : child ? "child" : "nothing";
+}
+
+/**
+ * Count the work that code hands to the runtime, whichever module it uses: for its clock, or as work elsewhere. The
+ * runtime names each piece when it starts and calls back when it ends.
  */
 function watchWork(): () => void {
   const { createHook } = builtin<Hooks>("node:async_hooks");
   const pending = new Map<number, () => void>();
+  const servers = new Set<number>();
+  const busyElsewhere = () => {
+    elsewhere++;
+    return () => void elsewhere--;
+  };
   /** Requests of `node:http`. They have a callback for each part of the answer. */
   const requests = new Set<number>();
   const ended = (id: number) => {
@@ -199,22 +255,28 @@ function watchWork(): () => void {
     pending.delete(id);
   };
   const hook = createHook({
-    init(id, type, _trigger, resource) {
+    trackPromises: false,
+    init(id, type, trigger, resource) {
+      if (type === "PROMISE") return;
+      if (type === "TCPSERVERWRAP") servers.add(id);
+      else if (type === "TCPWRAP" && servers.has(trigger)) accepted.set(id, resource as Handle);
       const clock = current();
-      if (!clock) return;
+      const busy = clock ? () => clock.busy() : busyElsewhere;
       // A hash or a compressor is work from the call that starts it. A synchronous one returns an array.
       const start = type === "ZLIB" ? "write" : "run" in resource ? "run" : undefined;
+      // An answer may come from a child process that starts for it.
+      const answers = !clock && held > 0 && type === "PROCESSWRAP";
       if (type === "HTTPCLIENTREQUEST") requests.add(id);
-      else if (type !== "ZLIB" && !ONE_CALLBACK.test(type)) {
-        if (type !== "TCPSERVERWRAP" && "hasRef" in resource) clock.open(resource as Handle);
+      else if (type !== "ZLIB" && !answers && !ONE_CALLBACK.test(type)) {
+        if (type !== "TCPSERVERWRAP" && "hasRef" in resource) clock?.open(resource as Handle);
         return;
       }
-      if (!start) return void pending.set(id, clock.busy());
+      if (!start) return void pending.set(id, busy());
       const job = resource as Record<string, (...args: unknown[]) => unknown>;
       const original = job[start]!;
       job[start] = function (...args) {
         const result = original.apply(this, args);
-        if (!Array.isArray(result)) pending.set(id, clock.busy());
+        if (!Array.isArray(result)) pending.set(id, busy());
         return result;
       };
     },
@@ -223,6 +285,8 @@ function watchWork(): () => void {
     },
     destroy(id) {
       requests.delete(id);
+      servers.delete(id);
+      accepted.delete(id);
       ended(id);
     },
   });
@@ -230,6 +294,8 @@ function watchWork(): () => void {
   return () => {
     hook.disable();
     pending.clear();
+    accepted.clear();
+    elsewhere = 0;
   };
 }
 
@@ -352,6 +418,7 @@ class Clock implements VirtualTime {
     private readonly deliver: (ms: number) => Promise<void>,
   ) {
     this.began = this.time = emulator.now();
+    clocks.add(this);
   }
 
   now() {
@@ -456,9 +523,18 @@ class Clock implements VirtualTime {
 
   /** Whether real work is in flight. */
   private working() {
-    if (this.inFlight) return true;
+    return this.inFlight > 0 || this.holding();
+  }
+
+  /** Whether something that this work opened keeps the process alive. */
+  private holding() {
     for (const handle of this.handles) if (handle.hasRef()) return true;
     return false;
+  }
+
+  /** Whether all work in flight is a call that its service holds. Only other work of the process could answer it. */
+  private unanswered() {
+    return this.inFlight > 0 && this.inFlight <= held && !this.holding() && unseen() !== "busy";
   }
 
   outside<T>(work: () => Promise<T>): Promise<T> {
@@ -471,6 +547,7 @@ class Clock implements VirtualTime {
   close() {
     if (this.closed) return;
     this.closed = true;
+    clocks.delete(this);
     this.timers.length = 0;
     this.handles.clear();
     this.wake?.();
@@ -509,6 +586,10 @@ class Clock implements VirtualTime {
   private async quiet(next: VirtualTimer): Promise<boolean> {
     const seen = this.happened;
     const same = () => this.happened === seen && !this.closed;
+    if (this.unanswered()) {
+      await later(LONG_WAIT_QUIET_MS);
+      return same() && this.unanswered();
+    }
     if (this.working()) {
       // Real work, such as a request to a local server, may take as long as on a real clock.
       const waited = real!.performanceNow() - Math.max(next.since, this.busySince);
@@ -520,7 +601,11 @@ class Clock implements VirtualTime {
         new Promise<void>((resolve) => {
           timer = real!.setTimeout(
             resolve,
-            Math.min(left, this.inFlight ? MAX_TIMER_MS : HANDLE_POLL_MS),
+            // Nothing tells when the work ends that a held call may wait for.
+            Math.min(
+              left,
+              held ? LONG_WAIT_QUIET_MS : this.inFlight ? MAX_TIMER_MS : HANDLE_POLL_MS,
+            ),
           );
         }),
       ]);
@@ -531,7 +616,8 @@ class Clock implements VirtualTime {
       await new Promise<void>((resolve) => void real!.setImmediate(resolve));
       if (!same()) return false;
     }
-    if (!next.delivers && next.at - this.now() >= LONG_WAIT_MS) await later(LONG_WAIT_QUIET_MS);
+    if (!next.delivers && next.at - this.now() >= LONG_WAIT_MS && unseen() !== "nothing")
+      await later(LONG_WAIT_QUIET_MS);
     return same();
   }
 

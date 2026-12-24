@@ -83,20 +83,25 @@ describe("the parts of the creator tests", () => {
 });
 
 describe("the parts of the examples and shapes", () => {
-  it("take about the same time", () => {
+  it("take about the same time, with two items at once in each", () => {
     const cwd = resolve(import.meta.dirname, "../..");
     const { scripts } = JSON.parse(readFileSync(resolve(cwd, "package.json"), "utf8")) as {
       scripts: Record<string, string>;
     };
-    const sums = scripts["verify:examples"]!.split(" && ").map((step) =>
-      execSync(`${scripts[step.replace("npm run ", "")]!} --list`, { cwd, encoding: "utf8" })
-        .split("\n")
-        .filter(Boolean)
-        .reduce((sum, name) => sum + secondsOf("projects", name), 0),
-    );
-    const share = sums.reduce((sum, one) => sum + one) / sums.length;
-    // One project does not go into two jobs.
+    const jobs = scripts["verify:examples"]!.split(" && ").map((step) => {
+      const rows = [0, 0];
+      const list = execSync(`${scripts[step.replace("npm run ", "")]!} --list`, {
+        cwd,
+        encoding: "utf8",
+      });
+      for (const name of list.split("\n").filter(Boolean))
+        rows[rows.indexOf(Math.min(...rows))]! += secondsOf("projects", name);
+      return rows;
+    });
+    const rows = jobs.flat();
+    const share = rows.reduce((sum, one) => sum + one) / rows.length;
+    // One project does not go into two rows.
     const slowest = Math.max(...Object.values(times.projects));
-    expect(Math.max(...sums)).toBeLessThanOrEqual(Math.max(share * 1.1, slowest));
+    expect(Math.max(...rows)).toBeLessThanOrEqual(Math.max(share * 1.1, slowest));
   });
 });

@@ -9937,14 +9937,9 @@ export declare const timeEntryFaults: readonly InvariantFault[];
 
 ```ts
 import type { D1DatabaseLike } from "../stores/d1.js";
-/** The part of a Miniflare instance that `localD1` uses. */
+/** The part of a Miniflare instance that `localD1` uses: its address on this machine. */
 export interface LocalD1Runtime {
-    dispatchFetch(url: string, init: {
-        method: string;
-        body: string;
-    }): Promise<{
-        json(): Promise<unknown>;
-    }>;
+    readonly ready: Promise<URL>;
 }
 /** The options of the Miniflare instance for `localD1`: one D1 database, and a Worker that passes queries to it. */
 export declare const localD1Options: {
@@ -9955,7 +9950,7 @@ export declare const localD1Options: {
 /**
  * The D1 database of a Miniflare instance with `localD1Options`, for tests. Each query is one request to the Worker, and
  * so is each batch, which stays one transaction. The binding that Miniflare gives makes several requests for each query,
- * so tests with many queries take about three times as long with it.
+ * and `dispatchFetch` takes several times as long for one request, so a test with many queries is much slower with them.
  */
 export declare function localD1(runtime: LocalD1Runtime): D1DatabaseLike;
 ```
