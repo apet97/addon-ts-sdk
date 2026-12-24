@@ -1163,7 +1163,10 @@ describe("UI block requests", () => {
     field("review-decision-0").checked = false;
     field("review-decision-1").checked = true;
     field("review-days-1").checked = true;
-    await form.dispatch("submit");
+    const answered = form.dispatch("submit");
+    // A screen reader can hold back the text of a busy element, so the form must not be one.
+    expect([output.textContent, form.hasAttribute("aria-busy")]).toEqual(["Working…", false]);
+    await answered;
     const notice = dom.root.querySelector("output[data-notice]")!;
     expect([notice.textContent, notice.dataset.outcome]).toEqual(["Saved Reject.", "done"]);
     expect([sent.at(-1)![0], sent.at(-1)![1].method]).toEqual(["/components/review", "GET"]);
@@ -1176,7 +1179,6 @@ describe("UI block requests", () => {
     expect(field("review-note").getAttribute("aria-invalid")).toBe("false");
     expect(field("review-note").getAttribute("aria-describedby")).toBe("review-note-hint");
     expect(field("review-hours").getAttribute("aria-describedby")).toBeNull();
-    expect(dom.getElementById("review")!.hasAttribute("aria-busy")).toBe(false);
   });
 
   it("pages tables and copies read-only values in the browser", async () => {
@@ -1317,7 +1319,6 @@ describe("UI block requests", () => {
     await saved;
     expect(field("edit-name").value).toBe("b");
     expect(field("edit").querySelector("output")!.textContent).toBe("");
-    expect(field("edit").getAttribute("aria-busy")).toBeNull();
     expect(notice()).toBe("The name of a is taken.");
     expect(page.root.querySelectorAll("form")).toHaveLength(2);
   });

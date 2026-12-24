@@ -740,6 +740,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- The page script no longer sets `aria-busy` on a form that waits for its answer. "Working…" stands inside that form, and
+  a screen reader may hold back the text of a busy element, so a person could hear nothing during a long action.
 - The step in the `workflow/invariants.ts` that `create-clockify-addon` writes returns when nobody is free. It acted
   as the installing user then.
 - The guide says that a job of the installation runs after `startTwin` has returned, and that `twin.addPerson` sends

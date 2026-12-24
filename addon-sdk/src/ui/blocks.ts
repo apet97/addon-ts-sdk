@@ -791,7 +791,6 @@ function emptySecrets(form) {
   }
 }
 function wait(form) {
-  form.setAttribute("aria-busy", "true");
   show(form.querySelector("output"), "pending", "Working…");
 }
 async function send(form, id) {
@@ -836,7 +835,6 @@ function enhance(scope, seen = new Map()) {
       const failed = answer.outcome === "failed";
       // Another answer can have replaced the content, so find the form again. It can be for another record now.
       const now = document.getElementById(id);
-      now?.removeAttribute("aria-busy");
       if (target(now) !== sent) {
         if (now) show(now.querySelector("output"), "done", "");
         if (failed) show(notice, "failed", answer.errors ? Object.values(answer.errors).join(" ") : answer.text);
