@@ -6,6 +6,7 @@ import { join, resolve } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { checkPlantedBugs, generateFromSpec, plantedLines } from "create-clockify-addon";
 import { projectNode } from "../../create-clockify-addon/src/node-version.mjs";
+import { answerRequests } from "../../create-clockify-addon/src/typescript.mjs";
 import { tooOldFor } from "./node-needs";
 
 const spec = {
@@ -62,6 +63,43 @@ async function project() {
   };
   return { directory, at: (name: string) => join(directory, name), npm };
 }
+
+it("asks for a period and a time that its workspace knows, by the name of a text or number field", () => {
+  const asked = (query: Record<string, string>) => {
+    const [{ request }] = answerRequests(
+      [{ route: { method: "GET", path: "/api/report" }, descriptor: { query } }],
+      [],
+    ) as [{ request: { path: string } }];
+    return Object.fromEntries(new URL(request.path, "https://addon.example").searchParams);
+  };
+  expect(
+    asked({
+      month: "string",
+      billing_year: "string",
+      startDate: "string",
+      from: "string",
+      closeAt: "string",
+      timeZone: "string",
+      note: "string",
+      updated: "string",
+      year: "integer",
+      monthNumber: "integer",
+      reportMonth: "number",
+    }),
+  ).toEqual({
+    month: "2026-06",
+    billing_year: "2026",
+    startDate: "2026-06-01",
+    from: "2026-06-01",
+    closeAt: "2026-06-02T12:00:00Z",
+    timeZone: "Pacific/Kiritimati",
+    note: "example",
+    updated: "example",
+    year: "2026",
+    monthNumber: "1",
+    reportMonth: "6",
+  });
+});
 
 const tooOld = tooOldFor("A generated project", projectNode);
 

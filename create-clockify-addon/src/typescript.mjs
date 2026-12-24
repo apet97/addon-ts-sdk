@@ -427,6 +427,29 @@ const answerRecords = [
 ];
 
 /**
+ * What a text or number field holds when the last word of its name says that it is a time. With "example" the add-on
+ * shows only how it refuses a wrong month, and no planted bug could change that answer.
+ */
+const answerTimes = [
+  [/^month$/, answerDay.slice(0, 7), Number(answerDay.slice(5, 7))],
+  [/^year$/, answerDay.slice(0, 4), Number(answerDay.slice(0, 4))],
+  [/^(?:day|date|week|from|to|since|until|start|end)$/, answerDay],
+  // The day after the asked one, for a request about something that is still to come.
+  [/^(?:at|instant)$/, "2026-06-02T12:00:00Z"],
+  [/^(?:zone|timezone)$/, "Pacific/Kiritimati"],
+];
+
+function answerTime(name, type) {
+  const word = name
+    .split(/(?=[A-Z])|[_-]/)
+    .at(-1)
+    .toLowerCase();
+  const [, text, number] =
+    answerTimes.find(([pattern]) => pattern.test(word)) ?? [];
+  return { string: text, integer: number, number }[type];
+}
+
+/**
  * The requests of tests/answers.test.ts: each page, each view and each action, with the fields that it needs, and once
  * more with every field when some are optional.
  */
@@ -438,7 +461,8 @@ export function answerRequests(slots, pages) {
       : undefined;
     if (record && plain === "string") return record;
     if (record && plain === "string[]") return [record];
-    return plain === "date" ? answerDay : sampleValues[plain];
+    if (plain === "date") return answerDay;
+    return answerTime(name, plain) ?? sampleValues[plain];
   };
   const filled = (fields) =>
     fields.map(([name, type]) => [name, value(name, type)]);
