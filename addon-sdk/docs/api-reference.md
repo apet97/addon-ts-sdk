@@ -419,7 +419,9 @@ slots before assigning the new ones. If a conditional update loses a race, retry
 If multiple subjects need the same slot, startup stops and keeps the records. Finish the
 earlier jobs or select independent slots before retrying.
 
-The default `maxConcurrentJobs` is four across all state graphs of one instance. A job runs up to
+The default `maxConcurrentJobs` is four across all state graphs of one instance. Jobs with `every` take at
+most half of these places, and one at least: the check of the schedules waits for a free place, but a start
+by a person is refused with `too-many-jobs`. A job runs up to
 `maxConcurrentRows` distinct rows at a time (default 24, maximum 32). It queues up to
 `maxQueuedRows` more (default 1,024). Duplicate keys share work. A full queue rejects new keys
 before any claim. Submit large imports in batches.

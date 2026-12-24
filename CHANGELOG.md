@@ -768,6 +768,11 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- A person can start a job while the schedules run. The hourly check of an add-on with many installations took all four
+  places for jobs until every workspace had its run, and each button that starts a job was refused with `too-many-jobs`
+  for that time. Jobs with `every` now take at most half of the places (`maxConcurrentJobs`), and one at least. The check
+  of many workspaces takes longer for it: raise `maxConcurrentJobs` when it must be quicker. The recipe for a background
+  job no longer says that a run is open when the start had no place.
 - The `docker run` command of `--workflow preview` keeps the SQLite file in a volume named after the add-on,
   `<key>-data`. Each add-on got the volume `addon-data`, so two on one Docker host used one database, and the uninstall
   of one deleted the customer's rows of the other. An add-on that runs with `addon-data` alone keeps its data there:

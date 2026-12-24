@@ -150,15 +150,19 @@ export default handler;
 
 ## A start that is refused
 
-The `status` of `ctx.jobs.start` is `refused` while a run of the same `subjectId` is open. With `concurrency` `one-per-job` or `one-per-workspace`, any open run refuses it. That run can be past the data that your handler just changed, so tell the person what happens next:
+The `status` of `ctx.jobs.start` is `refused` while a run of the same `subjectId` is open. With `concurrency` `one-per-job` or `one-per-workspace`, any open run refuses it. That run can be past the data that your handler just changed. With `too-many-jobs` no run is open: other workspaces use all places of the process. Tell the person which of these it is and what happens next:
 
 ```ts
 const started = await ctx.jobs.start("backfill");
+if (started.status === "started")
+  return { message: "Saved. The add-on reads the entries now." };
+const open =
+  started.reason === "already-running" ||
+  started.reason === "open-subject-exists";
 return {
-  message:
-    started.status === "started"
-      ? "Saved. The add-on reads the entries now."
-      : "Saved. A run is open. Start it again when it has ended.",
+  message: open
+    ? "Saved. A run is open. Start it again when it has ended."
+    : "Saved, but the add-on could not start to read the entries. Try again in a few minutes.",
 };
 ```
 
