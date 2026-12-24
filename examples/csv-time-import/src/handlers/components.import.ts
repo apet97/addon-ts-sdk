@@ -147,13 +147,16 @@ const handler: ComponentHandler<"components.import"> = async (ctx) => {
     const nothingWaits =
       latest.status === "previewed" &&
       !rows.some(({ outcome }) => outcome === "pending");
+    // Directly after Start, the job runs and has not marked the import yet.
+    const starts = latest.status === "previewed" && job?.status === "running";
     const progress =
       latest.status === "importing" ? JOB_STATES[job?.status ?? "unowned"] : "";
     body.push(
       html`<h2>Import of ${day(latest.createdAt)}</h2>
         <p>
           Previewed by ${latest.previewedBy}.
-          ${nothingWaits ? NOTHING_WAITS : STATUSES[latest.status]} ${progress}
+          ${starts ? "The import starts." : nothingWaits ? NOTHING_WAITS : STATUSES[latest.status]}
+          ${progress}
         </p>
         <p>
           ${Object.entries(LABELS)

@@ -572,6 +572,7 @@ test("an approval between two pages of the list hides no other timesheet", async
   // Clockify gives 200 requests on a page.
   const many = Array.from({ length: 210 }, (_, index) => index + 1);
   let approve = false;
+  let pages: (string | null)[] = [];
   const { runs, slack, clock } = await startOffice(t, {
     now: "2026-12-20T10:00:00Z",
     rateLimit: false,
@@ -583,8 +584,9 @@ test("an approval between two pages of the list hides no other timesheet", async
     },
     transport: async (request, next) => {
       const response = await next(request);
-      if (!approve || !/approval-requests\?.*PENDING/.test(request.url))
-        return response;
+      if (!/approval-requests\?.*PENDING/.test(request.url)) return response;
+      pages.push(new URL(request.url).searchParams.get("page"));
+      if (!approve) return response;
       approve = false;
       const [first] = (await response.clone().json()) as {
         approvalRequest: { id: string };
@@ -602,8 +604,11 @@ test("an approval between two pages of the list hides no other timesheet", async
   for (let run = 0; run < 12; run++)
     await runs(new Date(Date.UTC(2026, 11, 20, 10, run * 5)).toISOString());
   approve = true;
+  pages = [];
   await runs(MORNING[0]!);
   assert.equal(approve, false);
+  // The pages from the first to the last, and back to the first.
+  assert.deepEqual(pages, ["1", "2", "1"]);
   const sent = slack.messages.map(({ to }) => to);
   assert.deepEqual(
     many.map((number) => id(number)).filter((userId) => sent.includes(userId)),

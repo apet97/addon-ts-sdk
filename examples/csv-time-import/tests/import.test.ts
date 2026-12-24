@@ -444,6 +444,20 @@ onEachStore("an import", (store) => {
     await assertRemoved(run);
   });
 
+  test(`${store}: directly after Start the page says that the import starts, and asks for no second Start`, async () => {
+    const marked = pause("UPDATE csv_imports SET status", 1);
+    await using run = await lab({ store, pause: marked });
+    const preview = await previewed(run, csv(validRows(1)));
+    assert.match(await run.page(), /Press Start to import/);
+    assert.equal((await run.action("/actions/start")).status, "started");
+    await reached(marked.held, "the write that marks the import as running");
+    const page = await run.page();
+    assert.match(page, /The import starts\./);
+    assert.doesNotMatch(page, /Press Start to import/);
+    marked.release();
+    assert.equal(await run.settled(preview.importId), "completed");
+  });
+
   test(`${store}: uninstall between two pages of row claims stops the import there`, async () => {
     // Start reads the status once, and the job reads it before each page.
     const between = pause(
