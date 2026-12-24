@@ -82,11 +82,7 @@ describe("edgeWorkspace", () => {
     ["the week before", "2026-05-25", "2026-06-01"],
     ["the month", "2026-06-01", "2026-07-01"],
     ["the month before", "2026-05-01", "2026-06-01"],
-    [
-      "the month with three days more on both sides, for a zone far away",
-      "2026-05-29",
-      "2026-07-04",
-    ],
+    ["the month with three days more on both sides", "2026-05-29", "2026-07-04"],
   ])("has an entry at both ends of %s, in both zones", (_, from, until) => {
     for (const day of [from, until]) {
       expect(starts).toContain(`${day}T00:00:00Z`);

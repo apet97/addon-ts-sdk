@@ -783,8 +783,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   jobs and holds what the add-on sends, also after a write that failed.
 - The generated `tests/answers.test.ts` asked for the month `example` when a text field was called `month`, so it held
   only the refusal, and each bug in the figures was missed. It now picks a month, year, day, time or time zone of its
-  workspace by the last word of the name. `edgeWorkspace` has entries for three days more on both sides, for an add-on
-  that reads a little more than its period. Migration: after `npm run regenerate`, run `npm run answers` and read what
+  workspace by the last word of the name. `edgeWorkspace` has entries on three days more at its end, for an add-on that
+  reads a little more than its period. Migration: after `npm run regenerate`, run `npm run answers` and read what
   changed.
 - `npm run planted` missed the bugs `start` and `end` for a period with an edge that is not a whole second, such as
   23:59:59.999. No entry of Clockify can lie there, so no test could notice them.
