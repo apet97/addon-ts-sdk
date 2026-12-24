@@ -1427,6 +1427,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - `--shape` with `--request` tells the questions that the request itself raises, as `npm run workflow -- propose` does. `open` and
   `decisions` of `createFromShape` have them too. A request that starts with a heading such as `# Requests from payroll`
   stays whole.
+- `--check` finds an address in the code (`E_OUTSIDE_ADDRESS`) and a service without an example answer (`E_OUTSIDE_ANSWERS`)
+  also when they reach the call through a class, an options object, a pattern or a list. Before, such an add-on could send
+  data to an address that its proposal does not name. `{ ...shared, method: "GET" }` is no `E_RAW_SEND` any more.
 
 ### Maintainer tools
 

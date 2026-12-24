@@ -313,17 +313,18 @@ export function outsideReader({
         ? ts.isPropertyAccessExpression(node)
           ? [node.name.text]
           : literals(node.argumentExpression)
-        : undefined;
+        : servicesFrom(node, within);
     if (!ts.isIdentifier(node)) return;
     const from = valueOf(node);
     if (from && ts.isBindingElement(from) && holdsServices(typeOf(from.parent)))
       return [nameOf(from)];
-    if (from && ts.isVariableDeclaration(from) && from.initializer)
-      return servicesOf(from.initializer, within);
-    if (!from || !ts.isParameter(from) || within.includes(from)) return;
-    // A function of the project gets the service from its callers.
-    const given = givenTo(from).map((value) =>
-      servicesOf(value, [...within, from]),
+    return servicesFrom(node, within);
+  }
+  /** The services of all values that a name or a member gets, such as those that the callers of a function pass. */
+  function servicesFrom(node, within) {
+    if (within.includes(node)) return;
+    const given = origins(node).map((value) =>
+      servicesOf(value, [...within, node]),
     );
     return given.length && given.every(Boolean)
       ? [...new Set(given.flat())]
@@ -338,24 +339,145 @@ export function outsideReader({
       const add = (to, value) =>
         to && value && given.set(to, [...(given.get(to) ?? []), value]);
       const look = (node) => {
-        if (ts.isCallExpression(node))
+        if (ts.isCallExpression(node) || ts.isNewExpression(node))
           checker
             .getResolvedSignature(node)
             ?.declaration?.parameters?.forEach(
               (parameter, index) =>
-                own(parameter) && add(parameter, node.arguments[index]),
+                own(parameter) && add(parameter, node.arguments?.[index]),
             );
         else if (
           ts.isBinaryExpression(node) &&
-          node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-          ts.isIdentifier(node.left)
-        )
-          add(valueOf(node.left), node.right);
+          node.operatorToken.kind === ts.SyntaxKind.EqualsToken
+        ) {
+          const { left, right } = node;
+          if (ts.isIdentifier(left)) add(valueOf(left), right);
+          // `this.base = base` in a constructor.
+          else if (ts.isPropertyAccessExpression(left))
+            add(valueOf(left.name), right);
+        }
         ts.forEachChild(node, look);
       };
       for (const file of program.getSourceFiles()) if (own(file)) look(file);
     }
     return given.get(declaration) ?? [];
+  }
+
+  /** What each of these gives for the expressions that a value can come from, without going around in a circle. */
+  const through = (input, within, read) => {
+    const node = bare(ts, input);
+    if (within.includes(node)) return [];
+    const next = [...within, node];
+    const found = read(node, next);
+    if (found) return found;
+    if (ts.isConditionalExpression(node))
+      return [node.whenTrue, node.whenFalse].flatMap((side) =>
+        through(side, next, read),
+      );
+    if (ts.isAwaitExpression(node)) return through(node.expression, next, read);
+    const called =
+      ts.isCallExpression(node) &&
+      checker.getResolvedSignature(node)?.declaration;
+    const values =
+      called && own(called) && called.body
+        ? returned(ts, called)
+        : origins(node, next);
+    return values.flatMap((value) => through(value, next, read));
+  };
+  /** The values of the property `key` in the objects that an expression can be. */
+  const propertyIn = (object, key, within) =>
+    through(object, within, (node, next) => {
+      if (!ts.isObjectLiteralExpression(node)) return;
+      for (const property of node.properties.toReversed()) {
+        if (ts.isSpreadAssignment(property)) {
+          const found = propertyIn(property.expression, key, next);
+          if (found.length) return found;
+        } else if (property.name && nameOf(property) === key)
+          return [property.initializer ?? property.name];
+      }
+      return [];
+    });
+  /** The items of the lists that an expression can be, or only the one at `index`. */
+  const itemsIn = (list, within, index) =>
+    through(list, within, (node, next) =>
+      ts.isArrayLiteralExpression(node)
+        ? (index === undefined
+            ? [...node.elements]
+            : node.elements.slice(index, index + 1)
+          ).flatMap((item) =>
+            ts.isSpreadElement(item)
+              ? itemsIn(item.expression, next)
+              : ts.isOmittedExpression(item)
+                ? []
+                : [item],
+          )
+        : undefined,
+    );
+  /** The values that a variable, a parameter or an element of a pattern gets. */
+  function valuesOf(declaration, within) {
+    const { parent } = declaration;
+    const start = declaration.initializer ? [declaration.initializer] : [];
+    if (ts.isVariableDeclaration(declaration))
+      return ts.isForOfStatement(parent.parent)
+        ? itemsIn(parent.parent.expression, within)
+        : [...start, ...givenTo(declaration)];
+    if (ts.isParameter(declaration)) {
+      // `to` of `list.map((to) => …)` is each item of the list.
+      const call = outer(parent).parent;
+      const callee = ts.isCallExpression(call) && bare(ts, call.expression);
+      const list =
+        callee &&
+        ts.isPropertyAccessExpression(callee) &&
+        /^(?:map|flatMap|forEach|filter|find)$/.test(callee.name.text) &&
+        bare(ts, call.arguments[0]) === parent &&
+        parent.parameters[0] === declaration;
+      return [
+        ...start,
+        ...givenTo(declaration),
+        ...(list ? itemsIn(callee.expression, within) : []),
+      ];
+    }
+    if (!ts.isBindingElement(declaration)) return [];
+    // `rest.url` of `{ service, ...rest }` is a property of the whole object.
+    if (declaration.dotDotDotToken)
+      return ts.isObjectBindingPattern(parent)
+        ? valuesOf(parent.parent, within)
+        : [];
+    return [
+      ...start,
+      ...valuesOf(parent.parent, within).flatMap((value) =>
+        ts.isObjectBindingPattern(parent)
+          ? propertyIn(value, nameOf(declaration), within)
+          : itemsIn(value, within, parent.elements.indexOf(declaration)),
+      ),
+    ];
+  }
+  /** The expressions that give a name or a member its value: `o.url` of `post({ url })`, `this.base` of `new Api(base)`. */
+  function origins(node, within = []) {
+    if (ts.isElementAccessExpression(node)) {
+      const key = textOf(node.argumentExpression);
+      return key === undefined
+        ? itemsIn(node.expression, within)
+        : propertyIn(node.expression, key, within);
+    }
+    const isAccess = ts.isPropertyAccessExpression(node);
+    if (!isAccess && !ts.isIdentifier(node)) return [];
+    const from = valueOf(isAccess ? node.name : node);
+    if (!from || !own(from)) return [];
+    if (ts.isShorthandPropertyAssignment(from)) return [from.name];
+    if (
+      ts.isVariableDeclaration(from) ||
+      ts.isParameter(from) ||
+      ts.isBindingElement(from)
+    )
+      return valuesOf(from, within);
+    const values = [
+      ...(from.initializer ? [from.initializer] : []),
+      ...givenTo(from),
+    ];
+    return values.length || !isAccess
+      ? values
+      : propertyIn(node.expression, node.name.text, within);
   }
 
   /** The texts that an expression can start with. `whole` says that the text ends there and what follows it counts. */
@@ -374,7 +496,7 @@ export function outsideReader({
                 ? (Array.isArray(part) ? part : of(part)).map((right) => ({
                     text: left.text + right.text,
                     whole: right.whole,
-                    from: left.from,
+                    from: left.text ? left.from : right.from,
                   }))
                 : [left],
             )
@@ -423,15 +545,8 @@ export function outsideReader({
     }
     const type = typeOf(node);
     if (type.isStringLiteral()) return text(type.value);
-    const from =
-      ts.isIdentifier(node) || ts.isPropertyAccessExpression(node)
-        ? valueOf(ts.isIdentifier(node) ? node : node.name)
-        : undefined;
-    if (from && own(from) && !ts.isBindingElement(from))
-      return any(
-        ts.isShorthandPropertyAssignment(from) ? from.name : from.initializer,
-        ...givenTo(from),
-      );
+    const values = origins(node);
+    if (values.length) return any(...values);
     return ts.isPropertyAccessExpression(node) &&
       ["href", "origin"].includes(node.name.text)
       ? of(node.expression)
@@ -472,13 +587,16 @@ export function outsideReader({
   function sendsData(init) {
     if (!init) return false;
     const node = bare(ts, init);
-    if (
-      ts.isObjectLiteralExpression(node) &&
-      node.properties.every(
-        ({ name }) => name && !ts.isComputedPropertyName(name),
-      )
-    ) {
-      const method = node.properties.find(({ name }) => name.text === "method");
+    // What comes after a spread or a computed name wins over it.
+    const named = ({ name }) => name && !ts.isComputedPropertyName(name);
+    const isMethod = (property) =>
+      named(property) && property.name.text === "method";
+    const properties = ts.isObjectLiteralExpression(node)
+      ? node.properties
+      : undefined;
+    const last = properties?.findLastIndex(isMethod);
+    if (properties?.slice(last + 1).every(named)) {
+      const method = properties[last];
       if (!method) return false;
       const value = method.initializer ?? valueOf(method.name);
       return !(
