@@ -36,6 +36,9 @@ function calls(text, path) {
   return false;
 }
 
+/** A choice with more options is a list to open, in `ui/blocks` of the kit. */
+const MAX_RADIOS = 7;
+
 /**
  * Findings about the pages of a project.
  * `E_ACTION_UNREACHABLE`: an action without a generated button whose path no code names, so nobody can call it.
@@ -287,6 +290,57 @@ export function pageFindings({
     const type = property && checker.getTypeOfSymbolAtLocation(property, field);
     return type?.isStringLiteral() ? type.value : undefined;
   }
+  /** The value that the code writes for an option of a form field, as `sets` reads it, or undefined. */
+  function written(node, option) {
+    node = bare(node);
+    const declaration = node && ts.isIdentifier(node) && declarationOf(node);
+    if (declaration && ts.isVariableDeclaration(declaration))
+      return written(declaration.initializer, option);
+    if (node && ts.isCallExpression(node)) {
+      const called = checker.getResolvedSignature(node)?.declaration;
+      return called && !own(called)
+        ? written(node.arguments[0], option)
+        : undefined;
+    }
+    if (!node || !ts.isObjectLiteralExpression(node)) return;
+    for (const item of node.properties.toReversed()) {
+      if (item.name?.getText() === option) return item.initializer;
+      if (!item.name) {
+        // A spread that says nothing about the option can still hold it.
+        const inner = written(item.expression, option);
+        if (inner || sets(item.expression, option) !== false) return inner;
+      }
+    }
+  }
+  /**
+   * Whether a choice always has one selected option: a short list is a group of radio buttons, whose first one comes from
+   * `value`, and nobody can clear them. `values` are those of the form, which win over the one of the field.
+   */
+  function alwaysChosen(field, id, values) {
+    if (literalOf(field, "type") !== "DROPDOWN_SINGLE") return false;
+    if (values) {
+      const saved = bare(values);
+      if (
+        !ts.isObjectLiteralExpression(saved) ||
+        saved.properties.some(
+          ({ name }) =>
+            !name || ts.isComputedPropertyName(name) || name.text === id,
+        )
+      )
+        return false;
+    }
+    const start = written(field, "value");
+    const options = listOf(written(field, "allowedValues"));
+    return (
+      start !== undefined &&
+      ts.isStringLiteralLike(start) &&
+      start.text !== "" &&
+      options !== undefined &&
+      options.length <= MAX_RADIOS &&
+      options.every((item) => ts.isStringLiteralLike(item) && item.text) &&
+      options.some((item) => item.text === start.text)
+    );
+  }
   /** The fields of a form that a person may leave empty and that its action does not take without a value. */
   function emptyFields(form) {
     const options = bare(form.arguments[0]);
@@ -303,12 +357,19 @@ export function pageFindings({
       // A box that is not checked sends false. The two others have a value, or a rule of their own for an empty text.
       if (["CHECKBOX", "HIDDEN", "SECRET"].includes(literalOf(field, "type")))
         return [];
-      if (["required", "readOnly"].some((key) => sets(field, key) !== false))
-        return [];
+      // The page does not send a field that nobody can change, also when it has a value.
+      const locked = sets(field, "readOnly");
+      if (locked === undefined) return [];
       const id = literalOf(field, "id");
+      if (
+        !locked &&
+        (sets(field, "required") !== false ||
+          alwaysChosen(field, id, option("values")?.initializer))
+      )
+        return [];
       return takers
         .filter(({ descriptor }) => /[^?]$/.test(descriptor.body[id] ?? ""))
-        .map((slot) => ({ id, slot, at: where(field) }));
+        .map((slot) => ({ id, slot, locked, at: where(field) }));
     });
   }
 
@@ -384,13 +445,15 @@ export function pageFindings({
           : "The add-on has no page, and an action needs none: name its caller in calledBy of the action in addon.spec.json. When a person must start it in Clockify, declare a component and move the action under its actions."),
     });
   }
-  for (const { id, slot, at } of empty) {
+  for (const { id, slot, locked, at } of empty) {
     const type = slot.descriptor.body[id];
     findings.push({
       code: "E_FIELD_EMPTY",
       item: slot.id,
       at,
-      message: `A person may leave the field ${id} empty (${at}), but the body of ${slot.id} has "${id}": "${type}", which refuses an empty field with HTTP 400. Write "${id}": "${type}?" in addon.spec.json: ctx.body.${id} is then undefined for an empty field. When the action needs a value, give the field required: true.`,
+      message: locked
+        ? `The page does not send the field ${id} (${at}), because it is readOnly, but the body of ${slot.id} has "${id}": "${type}", so the action refuses the form each time with HTTP 400. Take "${id}" out of the body in addon.spec.json, or write "${id}": "${type}?". To send a value that nobody changes, use hidden({ id, value }) from "@apet97/clockify-addon-sdk/ui/blocks", and check it in the action.`
+        : `A person may leave the field ${id} empty (${at}), but the body of ${slot.id} has "${id}": "${type}", which refuses an empty field with HTTP 400. Write "${id}": "${type}?" in addon.spec.json: ctx.body.${id} is then undefined for an empty field. When the action needs a value, give the field required: true.`,
     });
   }
   for (const at of typed)
