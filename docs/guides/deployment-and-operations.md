@@ -81,8 +81,8 @@ For PostgreSQL, omit `--external:pg --external:pg-native`, so that the driver is
 Probe the running service before you install it:
 
 ```bash
-curl --fail-with-body "${PUBLIC_BASE_URL}/healthz"
-curl --fail-with-body "${PUBLIC_BASE_URL}/manifest"
+curl --fail-with-body "https://<your public host>/healthz"
+curl --fail-with-body "https://<your public host>/manifest"
 ```
 
 - A `/define` add-on serves `GET /healthz` on Node and on Workers. It reads the installations table. It answers 200 when that works and the add-on accepts work, else 503.

@@ -96,14 +96,13 @@ policy, lifecycle cleanup and response time. Fix each `fail` line and run it aga
 ## 6. Install it in the developer workspace
 
 Put [these variables](getting-started.md#configure-it) in `.env`, with the public HTTPS origin as `PUBLIC_BASE_URL`.
-Then confirm that the manifest answers:
+Run `npm start`. Then confirm in a second terminal that the manifest answers:
 
 ```sh
-npm start
-curl "$PUBLIC_BASE_URL/manifest"
+curl https://<your public host>/manifest
 ```
 
-In the developer workspace, add `${PUBLIC_BASE_URL}/manifest` as an add-on. Clockify reads the
+In the developer workspace, add that address as an add-on. Clockify reads the
 manifest, sends the signed `INSTALLED` callback and shows the add-on's pages. Use a unique
 manifest key for each add-on you install side by side.
 
