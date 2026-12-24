@@ -583,6 +583,47 @@ describe("the list of helpers that get a bug", () => {
     });
   });
 
+  it("ends a request at the add-on's deadline, so that a test clock does not wait for its answer in real time", async () => {
+    const folder = await runtimeFolder({ helper: "none", bug: "none" });
+    await writeFile(
+      join(folder, "run.mjs"),
+      `import { createServer } from "node:http";
+      import { setTimeout as delay } from "node:timers/promises";
+      import { watchedAddon } from "./runtime.mjs";
+      const server = createServer(() => {}).listen(0, "127.0.0.1");
+      await new Promise((done) => server.once("listening", done));
+      const url = "http://127.0.0.1:" + server.address().port;
+      const addon = {
+        definition: { outside: { chat: {} } },
+        instantiate: async (env) => ({ handle: async () => ({}), fetch: env.fetch }),
+      };
+      const { fetch } = await watchedAddon(() => addon)({}).instantiate({ fetch: globalThis.fetch });
+      const headers = { "x-addon-outside-service": "chat" };
+      const ended = [];
+      for (const [name, send] of [["service", globalThis.fetch], ["Clockify", fetch]]) {
+        const deadline = new AbortController();
+        const init = { method: "POST", headers, body: "{}", signal: deadline.signal };
+        send(url, init).catch(() => ended.push(name));
+        await delay(100);
+        // The request that the watcher made itself is garbage by now.
+        for (let round = 0; round < 3; round++) await delay(10, gc());
+        deadline.abort();
+        await delay(100);
+      }
+      console.log(ended.join());
+      process.exit();`,
+    );
+    const { stdout, stderr } = spawnSync(
+      process.execPath,
+      ["--expose-gc", join(folder, "run.mjs")],
+      {
+        encoding: "utf8",
+        env: { ...process.env, CLOCKIFY_PLANTED_RECORD: join(folder, "record.jsonl") },
+      },
+    );
+    expect(stdout.trim(), stderr).toBe("service,Clockify");
+  });
+
   it("loses the deletes that a projection receives", async () => {
     const { watchedAddon } = await runtimeWith({ helper: "defineAddon", bug: "deletes" });
     const entries = kit.defineProjection({ name: "entries", source: "timeEntries", running: true });
