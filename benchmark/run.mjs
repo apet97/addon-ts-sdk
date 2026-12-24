@@ -17,7 +17,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { homedir, tmpdir, userInfo } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { linkedSdk } from "../scripts/sdk-pin.mjs";
@@ -941,7 +941,7 @@ async function main() {
   );
   mkdirSync(out, { recursive: true });
   // Each user has a folder: the first one owns it, and on Linux all users share the temp folder.
-  const workRoot = join(tmpdir(), `clockify-bench-${userInfo().uid}`, runId);
+  const workRoot = join(tmpdir(), `clockify-bench-${process.getuid()}`, runId);
   mkdirSync(workRoot, { recursive: true });
   const ctx = {
     out,
