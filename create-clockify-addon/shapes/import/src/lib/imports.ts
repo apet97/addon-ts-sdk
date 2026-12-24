@@ -20,6 +20,10 @@ export type ImportStatus =
 export type Outcome =
   "invalid" | "exists" | "pending" | "created" | "rejected" | "uncertain";
 
+/** What a person reads about a preview in which no row waits for the start. */
+export const NOTHING_WAITS =
+  "There is nothing to import: each row is already in Clockify or not valid. For a row that is not valid, the column Problem says why.";
+
 /** One import of one installation. */
 export interface ImportRef {
   readonly workspaceId: string;

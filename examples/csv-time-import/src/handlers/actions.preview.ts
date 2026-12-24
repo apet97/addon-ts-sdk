@@ -6,7 +6,12 @@ import {
   failureText,
   readDirectory,
 } from "../lib/clockify.js";
-import { database, storePreview, type StoredRow } from "../lib/imports.js";
+import {
+  database,
+  NOTHING_WAITS,
+  storePreview,
+  type StoredRow,
+} from "../lib/imports.js";
 import {
   MAX_ROWS,
   PREVIEW_FIELDS,
@@ -73,7 +78,7 @@ const handler: ActionHandler<"actions.preview"> = async (ctx) => {
   return {
     status: "previewed",
     importId,
-    message: `${count("pending")} rows can be imported, ${count("invalid")} rows are not valid and ${count("exists")} rows are already in Clockify. Check the rows on this page, then press Start.`,
+    message: `${count("pending")} rows can be imported, ${count("invalid")} rows are not valid and ${count("exists")} rows are already in Clockify. ${count("pending") ? "Check the rows on this page, then press Start." : NOTHING_WAITS}`,
     rows: rows.map((row) =>
       row.outcome === "invalid"
         ? row

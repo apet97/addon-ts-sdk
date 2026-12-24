@@ -761,6 +761,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- The example csv-time-import and the shape `import` say that there is nothing to import when no row of a file waits,
+  and show no Start button. They asked the admin to press Start, and then said that the import is complete.
 - The example csv-time-import and the shape `import` do not import a row whose length was corrected in the file after
   its import. Clockify accepts entries that overlap, so the corrected row became a second entry at the same start, and
   the reports and the invoice had both times. The row is now not valid, and its problem names the end that Clockify

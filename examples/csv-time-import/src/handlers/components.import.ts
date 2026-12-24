@@ -11,6 +11,7 @@ import {
   database,
   importCount,
   newest,
+  NOTHING_WAITS,
   shownRows,
   type ImportStatus,
   type Outcome,
@@ -49,10 +50,11 @@ function day(time: number) {
 
 /**
  * Start and Cancel for an import that is open. Each button names its import, because another person can preview another
- * file while this page is open.
+ * file while this page is open. A preview in which no row waits has nothing to start.
  */
-function buttons({ importId, status }: ShownImport) {
-  if (status === "completed" || status === "cancelled") return undefined;
+function buttons({ importId, status }: ShownImport, nothingWaits = false) {
+  if (status === "completed" || status === "cancelled" || nothingWaits)
+    return undefined;
   const fields = [hidden({ id: "importId", value: importId })];
   return [
     form({
@@ -114,7 +116,7 @@ const importsTable = (imports: readonly ShownImport[], total: number) =>
       { label: "By", value: (item) => item.previewedBy },
       { label: "Status", value: (item) => item.status },
       { label: "Message", value: (item) => item.message },
-      { label: "Continue", value: buttons },
+      { label: "Continue", value: (item) => buttons(item) },
     ],
   });
 
@@ -142,13 +144,16 @@ const handler: ComponentHandler<"components.import"> = async (ctx) => {
       importId: latest.importId,
     });
     const job = await ctx.jobs.status(latest.importId);
+    const nothingWaits =
+      latest.status === "previewed" &&
+      !rows.some(({ outcome }) => outcome === "pending");
     const progress =
       latest.status === "importing" ? JOB_STATES[job?.status ?? "unowned"] : "";
     body.push(
       html`<h2>Import of ${day(latest.createdAt)}</h2>
         <p>
-          Previewed by ${latest.previewedBy}. ${STATUSES[latest.status]}
-          ${progress}
+          Previewed by ${latest.previewedBy}.
+          ${nothingWaits ? NOTHING_WAITS : STATUSES[latest.status]} ${progress}
         </p>
         <p>
           ${Object.entries(LABELS)
@@ -158,7 +163,8 @@ const handler: ComponentHandler<"components.import"> = async (ctx) => {
             )
             .join(", ")}.
         </p>
-        ${latest.message && html`<p>${latest.message}</p>`} ${buttons(latest)}`,
+        ${latest.message && html`<p>${latest.message}</p>`}
+        ${buttons(latest, nothingWaits)}`,
       rowsTable(rows),
     );
   }

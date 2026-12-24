@@ -329,6 +329,25 @@ test("does not add a corrected row beside the entry with its old end", async () 
   assert.equal(another, undefined);
 });
 
+test("offers no start for a file in which no row can be imported", async () => {
+  await using run = await lab({ store: "sqlite" });
+  const wrong = "nobody@example.com,,,,Work,2026-12-02T09:00:00Z,,1:00,";
+  const preview = await previewed(run, csv([wrong]));
+  assert.equal(
+    preview.message,
+    "0 rows can be imported, 1 rows are not valid and 0 rows are already in Clockify. There is nothing to import: each row is already in Clockify or not valid. For a row that is not valid, the column Problem says why.",
+  );
+  const page = await run.page();
+  assert.match(page, /There is nothing to import:/);
+  assert.doesNotMatch(page, /Press Start to import|action="\/actions\/start"/);
+
+  await previewed(run, csv(validRows(1)));
+  assert.match(
+    await run.page(),
+    /Press Start to import.*action="\/actions\/start"/s,
+  );
+});
+
 test("reads a time without an offset in the time zone of the user", async () => {
   const users = createClockifyEmulator().state.users.map((user) => ({
     ...user,
