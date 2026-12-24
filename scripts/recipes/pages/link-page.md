@@ -6,7 +6,7 @@ Declare it in `links`. The generator adds `src/handlers/links.<id>.ts`, which re
 
 {{json link}}
 
-A handler makes a link with `ctx.links.url(id, { subject, expiresIn })`. A link without `expiresIn` is valid for {{linkDays}} days. No link is valid for more than {{longestLinkDays}} days. A link stops working when the installation is removed. The SDK does not count how often a link is used. To make a link work once, keep the state of its subject in the database.
+A handler makes a link with `ctx.links.url(id, { subject, expiresIn })`. A link without `expiresIn` is valid for {{linkDays}} days. No link is valid for more than {{longestLinkDays}} days. A link stops working when the installation is removed, or at once when a handler calls `ctx.links.revoke(id, { subject })`: every link of the subject then ends, and the page says so. A link that the add-on makes after that works. The SDK does not count how often a link is used. To make a link work once, keep the state of its subject in the database.
 
 {{fields AddonLinks}}
 
@@ -36,9 +36,9 @@ assert.equal((await twin.open(link, { decision: "yes" })).status, 200);
 | A client opens their page again and again     | A page link that an admin renews | The credential stays in the fragment, which no server log holds. Each link still ends. |
 | A tool such as Excel reads data on a schedule | A `feed` link                    | It has no end, and a tool cannot ask for a new link.                                   |
 
-Do not take a feed link for a person only because it never ends. Its credential is in the query, so it lands in browser history and in logs, and it works until `ctx.links.revoke`. It has no page script, so no form works on it.
+Do not take a feed link for a person only because it never ends or because an admin must be able to withdraw it: `ctx.links.revoke` stops a page link too. Its credential is in the query, so it lands in browser history and in logs, and it works until `ctx.links.revoke`. It has no page script, so no form works on it.
 
-A page link ends after {{longestLinkDays}} days at the latest, and an open page cannot make it longer. The add-on renews it by making a new link for the same subject, before or after the old one ends. The old link works until its own end. Name the subject after the client, not after the link, so that the new link opens the same data. This action makes the link and stores its end:
+A page link ends after {{longestLinkDays}} days at the latest, and an open page cannot make it longer. The add-on renews it by making a new link for the same subject, before or after the old one ends. The old link works until its own end, or until `ctx.links.revoke`. Name the subject after the client, not after the link, so that the new link opens the same data. This action makes the link and stores its end:
 
 {{handler link components.clients.actions.renew}}
 

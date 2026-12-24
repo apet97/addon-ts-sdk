@@ -461,14 +461,9 @@ describe("ClockifyAddonClient", () => {
   });
 
   it("removes its abort listener when an injected retry delay throws", async () => {
-    const addEventListener = vi.fn();
-    const removeEventListener = vi.fn();
-    const signal = {
-      aborted: false,
-      reason: undefined,
-      addEventListener,
-      removeEventListener,
-    } as unknown as AbortSignal;
+    const { signal } = new AbortController();
+    const addEventListener = vi.spyOn(signal, "addEventListener");
+    const removeEventListener = vi.spyOn(signal, "removeEventListener");
     const fetch = vi
       .fn<typeof globalThis.fetch>()
       .mockResolvedValueOnce(new Response("busy", { status: 429 }));
@@ -484,8 +479,10 @@ describe("ClockifyAddonClient", () => {
     });
 
     await expect(client.request(["v1"])).rejects.toBe(sleepError);
-    expect(addEventListener).toHaveBeenCalledTimes(2);
-    expect(removeEventListener).toHaveBeenCalledTimes(2);
+    expect(addEventListener).toHaveBeenCalled();
+    expect(
+      removeEventListener.mock.calls.map(([type, listener]) => [type, listener]),
+    ).toStrictEqual(addEventListener.mock.calls.map(([type, listener]) => [type, listener]));
   });
 
   it("cancels a discarded retry response before sleeping and ignores cancellation failures", async () => {
@@ -862,35 +859,36 @@ describe("ClockifyAddonClient", () => {
     await expect(pending).rejects.toThrow("caller stopped during backoff");
   });
 
-  it("re-checks the caller's abort flag immediately after registering the internal abort listener", async () => {
-    let listenerAdded = false;
-    const reason = new Error("aborted while registering the listener");
-    const fakeSignal = {
-      get aborted() {
-        return listenerAdded;
-      },
-      reason,
-      addEventListener: () => {
-        listenerAdded = true;
-      },
-      removeEventListener: () => {},
-    } as unknown as AbortSignal;
+  it.each(["client", "request"])(
+    "ends the body that the caller reads when the signal of the %s aborts",
+    async (place) => {
+      const controller = new AbortController();
+      const reason = new Error("caller stopped while reading");
+      const client = new ClockifyAddonClient({
+        token: "token",
+        backendUrl: "https://api.example/api",
+        ...(place === "client" && { signal: controller.signal }),
+        // As the global fetch does, the signal of the request also ends the body of its answer.
+        fetch: async (_input, init) =>
+          new Response(
+            new ReadableStream({
+              start(stream) {
+                stream.enqueue(new TextEncoder().encode('{"items":'));
+                init?.signal?.addEventListener("abort", () => stream.error(init.signal?.reason));
+              },
+            }),
+          ),
+      });
 
-    const fetch = vi.fn<typeof globalThis.fetch>(
-      (_input, init) =>
-        new Promise((_resolve, reject) => {
-          if (init?.signal?.aborted) reject(init.signal.reason);
-        }),
-    );
-    const client = new ClockifyAddonClient({
-      token: "token",
-      backendUrl: "https://api.example/api",
-      fetch,
-      signal: fakeSignal,
-    });
-
-    await expect(client.getSettings("w1")).rejects.toBe(reason);
-  });
+      const response = await client.request(
+        ["v1"],
+        place === "request" ? { signal: controller.signal } : {},
+      );
+      const body = response.json();
+      controller.abort(reason);
+      await expect(body).rejects.toBe(reason);
+    },
+  );
 
   it("caps a Retry-After HTTP-date (RFC 7231's other allowed form) at 30 seconds", async () => {
     const fetch = vi

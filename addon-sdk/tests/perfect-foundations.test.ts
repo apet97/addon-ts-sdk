@@ -107,9 +107,15 @@ describe("runtime-neutral foundations", () => {
     expect(() =>
       resolveClockifyPublicOrigin({ publicBaseUrl: "https://user:secret@example.com" }),
     ).toThrow("Remove the user name and password from PUBLIC_BASE_URL.");
-    expect(
-      resolveClockifyPublicOrigin({ publicBaseUrl: "https://addons.example.com/base/path" }),
-    ).toBe("https://addons.example.com");
+    for (const rest of ["/base/path", "/?page=1", "/#top"])
+      expect(() =>
+        resolveClockifyPublicOrigin({ publicBaseUrl: `https://addons.example.com${rest}` }),
+      ).toThrow(
+        "Use only the origin for PUBLIC_BASE_URL, without a path. The add-on needs its own host name.",
+      );
+    expect(resolveClockifyPublicOrigin({ publicBaseUrl: "https://addons.example.com/" })).toBe(
+      "https://addons.example.com",
+    );
     expect(
       resolveClockifyPublicOrigin({
         requestUrl: "http://localhost:8787/addon",

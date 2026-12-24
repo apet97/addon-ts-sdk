@@ -7,6 +7,8 @@ export const KIT_COLLECTIONS = {
   deliveries: "kit/deliveries",
   /** The present credential of each feed link. */
   feedLinks: "kit/feed-links",
+  /** The last revocation of the page links of a subject. */
+  pageLinks: "kit/page-links",
   /** How far the hourly correction of a projection came, by the name of the projection. */
   projections: "kit/projections",
   /** The encrypted values of `ctx.secrets`. */

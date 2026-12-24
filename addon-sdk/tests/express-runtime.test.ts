@@ -31,8 +31,9 @@ describe("Express runtime adapter", () => {
       .build();
   }
 
-  function listen(addon: ClockifyAddon): Promise<number> {
+  function listen(addon: ClockifyAddon, queryParser = "simple"): Promise<number> {
     const app = express();
+    app.set("query parser", queryParser);
     app.use(express.json({ limit: "1mb" }));
     app.use(createExpressAddonHandler(addon));
     app.use(
@@ -49,6 +50,30 @@ describe("Express runtime adapter", () => {
   it("runs against Express 5 in the SDK compatibility fixture", () => {
     expect(expressVersion.startsWith("5.")).toBe(true);
   });
+
+  it.each(["simple", "extended"])(
+    "gives the handler each query pair as sent with the %s query parser",
+    async (queryParser) => {
+      const addon = new ClockifyAddon(manifest());
+      let received: string[][] = [];
+      addon.registerHandler("/component", "GET", (request) => {
+        received = [...(request.query ?? [])];
+        return { status: 204 };
+      });
+      const port = await listen(addon, queryParser);
+      const sent = [
+        ["f[status]", "open"],
+        ["tag[]", "x"],
+        ["tag[]", "y"],
+        ...Array.from({ length: 25 }, (_, index) => ["project", `p${index}`]),
+      ];
+      const response = await fetch(
+        `http://127.0.0.1:${port}/component?${new URLSearchParams(sent)}`,
+      );
+      expect(response.status).toBe(204);
+      expect(received).toStrictEqual(sent);
+    },
+  );
 
   it("serves the manifest and dispatches JSON POST bodies", async () => {
     const addon = new ClockifyAddon(manifest());

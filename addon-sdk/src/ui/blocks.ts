@@ -361,21 +361,27 @@ function control(form: string, field: FormField, value: unknown, error: string |
           "</select></div>"
         );
       }
-      const options = field.allowedValues.map(
-        (option, index) =>
-          "<div><input" +
-          attributes({
-            id: `${id}-${index}`,
-            name: field.id,
-            type,
-            value: option,
-            checked: chosen.includes(option),
-            required: type === "radio" && field.required,
-            disabled: field.readOnly,
-            "aria-invalid": invalid,
-          }) +
-          `><label for="${id}-${index}">${shown(option)}</label></div>`,
+      const choice = (option: string, end: number, checked: boolean, name: string) =>
+        "<div><input" +
+        attributes({
+          id: `${id}-${end}`,
+          name: field.id,
+          type,
+          value: option,
+          checked,
+          required: type === "radio" && field.required,
+          disabled: field.readOnly,
+          "aria-invalid": invalid,
+        }) +
+        `><label for="${id}-${end}">${name}</label></div>`;
+      const options = field.allowedValues.map((option, index) =>
+        choice(option, index, chosen.includes(option), shown(option)),
       );
+      // A person cannot clear a radio button, so a field that may stay empty has a button for that.
+      if (type === "radio" && !field.required && !field.allowedValues.includes(""))
+        options.unshift(
+          choice("", options.length, !field.allowedValues.includes(String(value)), "None"),
+        );
       return (
         `<fieldset data-field="${field.id}"${attributes({ "aria-describedby": described })}>` +
         `<legend>${label}</legend>${notes}${long ? `<div data-options>${options.join("")}</div>` : options.join("")}</fieldset>`
@@ -618,11 +624,15 @@ function focused() {
 /** The forms that wait for an answer, by ID, and the forms whose content was accepted. */
 const running = new Set();
 const accepted = new Set();
-/** Keep what a person typed in the forms that the add-on has not accepted. */
+/** What a form changes: its action and its hidden values. New content can have a form with the same ID for another record. */
+const target = (form) =>
+  form && JSON.stringify([form.getAttribute("action"), ...[...form.querySelectorAll("input[type=hidden]")].map(({ name, value }) => [name, value])]);
+/** Keep what a person typed in the forms that the add-on has not accepted, for the same form of the same record. */
 function typed() {
   const kept = [];
   for (const form of root.querySelectorAll("form[data-addon-form]")) {
-    if (accepted.has(form.getAttribute("id"))) continue;
+    const formId = form.getAttribute("id");
+    if (accepted.has(formId)) continue;
     for (const field of form.querySelectorAll("input, select, textarea")) {
       if (!field.id) continue;
       const box = field.type === "checkbox" || field.type === "radio";
@@ -630,11 +640,12 @@ function typed() {
         ? ([...field.options].find((option) => option.defaultSelected) ?? field.options[0])?.value
         : field.defaultValue;
       if (box ? field.checked !== field.defaultChecked : field.value !== initial)
-        kept.push([field.id, field.value, field.checked, box, field.files]);
+        kept.push([formId, target(form), field.id, field.value, field.checked, box, field.files]);
     }
   }
   return () => {
-    for (const [id, value, checked, box, files] of kept) {
+    for (const [formId, record, id, value, checked, box, files] of kept) {
+      if (target(document.getElementById(formId)) !== record) continue;
       const field = document.getElementById(id);
       if (!field || field.readOnly || field.disabled) continue;
       if (files) field.files = files;
@@ -650,6 +661,12 @@ let turn = 0;
 let wanted = url.search;
 /** Every query parameter that held a page number. */
 const parts = new Set();
+/** A query without its page numbers. */
+function choices(search) {
+  const rest = new URLSearchParams(search);
+  for (const name of parts) rest.delete(name);
+  return String(rest);
+}
 const stale = { outcome: "stale", text: "" };
 /**
  * Ask the page handler for the page and show it. The content changes only when the page answers, and the latest
@@ -725,7 +742,7 @@ async function act(path, body, accept = () => {}) {
  * choices of the other forms and starts each long list at its first page.
  */
 function query(form, entries) {
-  const search = new URLSearchParams(url.search);
+  const search = new URLSearchParams(wanted);
   const names = new Set([...form.querySelectorAll("input, select, textarea")].map((field) => field.name));
   for (const name of [...names, ...parts]) search.delete(name);
   for (const [name, value] of entries) search.append(name, value);
@@ -780,10 +797,12 @@ function wait(form) {
 async function send(form, id) {
   const data = new FormData(form);
   for (const field of form.querySelectorAll("[readonly]")) data.delete(field.name);
+  const sent = target(form);
   const accept = () => {
-    accepted.add(id);
     const now = document.getElementById(id);
-    if (now) emptySecrets(now);
+    if (target(now) !== sent) return;
+    accepted.add(id);
+    emptySecrets(now);
   };
   const path = form.getAttribute("action");
   show(notice, "done", "");
@@ -811,17 +830,20 @@ function enhance(scope, seen = new Map()) {
       if (running.has(id)) return;
       running.add(id);
       wait(form);
+      const sent = target(form);
       const answer = await send(form, id);
       running.delete(id);
-      // Another answer can have replaced the content, so find the form again.
+      const failed = answer.outcome === "failed";
+      // Another answer can have replaced the content, so find the form again. It can be for another record now.
       const now = document.getElementById(id);
-      if (!now) {
-        if (answer.outcome === "failed") show(notice, "failed", answer.text);
+      now?.removeAttribute("aria-busy");
+      if (target(now) !== sent) {
+        if (now) show(now.querySelector("output"), "done", "");
+        if (failed) show(notice, "failed", answer.errors ? Object.values(answer.errors).join(" ") : answer.text);
         return;
       }
-      now.removeAttribute("aria-busy");
-      const other = mark(now, answer.errors ?? {});
-      const failed = answer.outcome === "failed";
+      // New content already marks what the add-on found wrong.
+      const other = answer.errors || now === form ? mark(now, answer.errors ?? {}) : "";
       show(now.querySelector("output"), failed ? "failed" : "done", other || (failed ? answer.text : ""));
     });
   }
@@ -831,8 +853,9 @@ function enhance(scope, seen = new Map()) {
       button.addEventListener("click", async () => {
         if (button.getAttribute("aria-disabled") === "true") return;
         show(notice, "pending", "Loading…");
-        const search = new URLSearchParams(url.search);
-        search.set(nav.dataset.part, button.dataset.page);
+        const search = new URLSearchParams(wanted);
+        // A choice that still loads starts at its first page. The page number of this button is one of the rows before.
+        if (choices(wanted) === choices(url.search)) search.set(nav.dataset.part, button.dataset.page);
         const problem = await draw("?" + search);
         if (problem === stale) return;
         const shown = same("nav", "aria-label", label(nav))?.querySelector("output").textContent ?? "";

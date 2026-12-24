@@ -726,13 +726,16 @@ async function readRows(
     conditions.push("started_at < ?");
     params.push(filter.startedBefore);
   }
-  for (const [field, wanted] of Object.entries(filter.where ?? {})) {
+  const where: Record<string, unknown> = filter.where ?? {};
+  for (const [field, wanted] of Object.entries(where)) {
     const column =
       field === "userId"
         ? "user_id"
         : projection.fields.includes(field as ProjectionField) &&
           COLUMNS[field as ProjectionField].name;
     if (!column) throw new TypeError(`Projection ${projection.name} does not keep ${field}.`);
+    // A filter that nobody chose, such as an optional field of a query. `null` asks for the entries without a value.
+    if (wanted === undefined) continue;
     const values = (Array.isArray(wanted) ? wanted : [wanted]) as (string | boolean | null)[];
     if (!values.length) return [];
     const given = values.filter((value) => value !== null).map(sqlValue);

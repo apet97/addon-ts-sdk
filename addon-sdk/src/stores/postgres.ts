@@ -12,6 +12,8 @@ export * from "./schema";
 export interface PgClientLike {
   query(text: string, values?: unknown[]): Promise<{ rows: readonly SqlRow[] }>;
   release(discard?: boolean): void;
+  on?(event: "error", listener: (error: Error) => void): unknown;
+  off?(event: "error", listener: (error: Error) => void): unknown;
 }
 
 /** The application owns the pool and closes it after the last request. */
@@ -41,6 +43,24 @@ function connection(client: PgClientLike): SqlDatabase {
   };
 }
 
+const ignore = () => {};
+
+/**
+ * Take a client that survives a lost connection. A client in use emits `error` then, which ends the process when nobody
+ * listens, and the pool listens only to idle clients. The statement that runs rejects with the same error.
+ */
+async function checkOut(pool: PgPoolLike) {
+  const client = await pool.connect();
+  client.on?.("error", ignore);
+  return {
+    client,
+    release(discard?: boolean) {
+      client.off?.("error", ignore);
+      client.release(discard);
+    },
+  };
+}
+
 function rollbackFailure(cause: unknown, rollback: unknown) {
   return new AggregateError([cause, rollback], "Failed to roll back PostgreSQL transaction.", {
     cause,
@@ -56,7 +76,7 @@ export function createPostgresDatabase(
   }
 
   async function transaction<T>(work: (locked: SqlDatabase) => Promise<T>): Promise<T> {
-    const client = await pool.connect();
+    const { client, release } = await checkOut(pool);
     let discard = true;
     try {
       await client.query("BEGIN ISOLATION LEVEL READ COMMITTED");
@@ -75,7 +95,7 @@ export function createPostgresDatabase(
       }
       throw error;
     } finally {
-      client.release(discard);
+      release(discard);
     }
   }
 
@@ -83,11 +103,15 @@ export function createPostgresDatabase(
     dialect: "postgres",
     async run(statement) {
       if (schema !== undefined) return transaction((db) => db.run(statement));
-      const client = await pool.connect();
+      const { client, release } = await checkOut(pool);
+      // As pool.query does: after a failure, the next statement gets another connection. This one can be closing.
+      let discard = true;
       try {
-        return await connection(client).run(statement);
+        const rows = await connection(client).run(statement);
+        discard = false;
+        return rows;
       } finally {
-        client.release();
+        release(discard);
       }
     },
     atomic: (statements) => transaction((db) => db.atomic(statements)),

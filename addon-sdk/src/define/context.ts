@@ -23,6 +23,7 @@ import { AddonStorageError } from "../shared/errors";
 import { takesOwnErrors } from "../shared/own-errors";
 import type { AddonRequest } from "../shared/request";
 import { sleepOrAbort } from "../shared/retry";
+import { AddonDefinitionError } from "./common";
 import type { AddonPlan, CompileOptions } from "./compile";
 import type { Definition } from "./definition";
 import type { HandlerContext } from "./handlers";
@@ -276,8 +277,12 @@ export function services(
     };
   }
 
-  const feedKey = (id: string, subject: string) => id + ":" + subject;
+  const subjectKey = (id: string, subject: string) => id + ":" + subject;
   const isFeed = (id: string) => plan.links.some((route) => route.id === id && route.spec.feed);
+
+  /** The last revocation of the page links of a subject. */
+  const revocationOf = async (own: WorkspaceData, id: string, subject: string) =>
+    (await own.get<{ id: string }>(KIT_COLLECTIONS.pageLinks, subjectKey(id, subject)))?.value.id;
 
   /**
    * Inside a handler, links are sealed and feed nonces written under the bound generation, like
@@ -292,6 +297,7 @@ export function services(
         if (!current && (nonce === undefined || bound === undefined))
           throw new InstallationRemoved("The installation is no longer available.");
         const generation = bound ?? current!.generation;
+        const own = kit.own(workspaceId, addonId, generation);
         const path = await credentials.seal({
           id,
           workspaceId,
@@ -299,22 +305,23 @@ export function services(
           generation,
           subject,
           expiresIn,
-          ...(nonce && { nonce }),
+          ...(nonce ? { nonce } : { revocation: await revocationOf(own, id, subject) }),
         });
         if (nonce)
-          await kit
-            .own(workspaceId, addonId, generation)
-            .put(KIT_COLLECTIONS.feedLinks, feedKey(id, subject), {
-              nonce,
-            });
+          await own.put(KIT_COLLECTIONS.feedLinks, subjectKey(id, subject), {
+            nonce,
+          });
         return publicOrigin + path;
       },
       async revoke(id, { subject }) {
-        if (!isFeed(id))
-          throw new TypeError(`Link ${id} is not a feed; page links expire instead.`);
-        return kit
-          .own(workspaceId, addonId, bound)
-          .delete(KIT_COLLECTIONS.feedLinks, feedKey(id, subject));
+        if (!plan.links.some((route) => route.id === id))
+          throw new AddonDefinitionError(`Unknown link ${id}.`);
+        const own = kit.own(workspaceId, addonId, bound);
+        if (isFeed(id)) return own.delete(KIT_COLLECTIONS.feedLinks, subjectKey(id, subject));
+        await own.put(KIT_COLLECTIONS.pageLinks, subjectKey(id, subject), {
+          id: crypto.randomUUID(),
+        });
+        return true;
       },
     };
   }
@@ -330,10 +337,14 @@ export function services(
     const { workspaceId, addonId, generation, subject, expiresAt } = claims;
     if ((await stores.installations.getStatus(workspaceId, addonId, generation)) !== "ACTIVE")
       return;
-    if (claims.nonce !== undefined) {
-      const current = await kit
-        .own(workspaceId, addonId)
-        .get<{ nonce?: unknown }>(KIT_COLLECTIONS.feedLinks, feedKey(route.id, subject));
+    const own = kit.own(workspaceId, addonId);
+    if (claims.nonce === undefined) {
+      if ((await revocationOf(own, route.id, subject)) !== claims.revocation) return;
+    } else {
+      const current = await own.get<{ nonce?: unknown }>(
+        KIT_COLLECTIONS.feedLinks,
+        subjectKey(route.id, subject),
+      );
       if (current?.value.nonce !== claims.nonce) return;
     }
     const time = requestTime("person", request);

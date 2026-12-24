@@ -8,6 +8,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Breaking
 
+- `PUBLIC_BASE_URL` takes no path. The path was dropped without a word, so the manifest of an add-on behind a proxy at
+  `https://example.com/addons/rates` sent Clockify to another place on that host, and the installation went nowhere. The
+  add-on now does not start and says so, and `--deploy` stops before it replaces the Worker. Migration: give the add-on
+  its own host name.
 - `create-clockify-addon` has one generator. The first command of its README made a project without a spec, tests, a scope
   check or `verify`, so whoever took it worked without the checks of this kit. `create-clockify-addon <directory>` alone,
   or with `--runtime`, `--features`, `--schema-version` or `--plan`, now makes nothing and shows the two ways to start:
@@ -790,6 +794,42 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - `E_PARTIAL_UPDATE` about the `assigneeIds` or `userGroupIds` of a task told an add-on that took the last person off
   a task to send what it already sent: `taskUpdate` leaves an empty list out of the body. The text now gives the body
   that clears the list and passes the check.
+- The page script gives typed text back only to the form of the same record. After an action or a new choice, a form with
+  the same ID could be for another record: it showed the text of the first one, and Save wrote it there. The script
+  compares the action and the hidden fields of the form.
+- A person can choose nothing in an optional dropdown with up to 7 options. It shows radio buttons, and now has one for
+  "None", as the select list of a longer one has. Set `required: true` when the field always needs a value.
+- A choice that still loads is no longer lost when a person makes the next one or presses a page button.
+- An error that the page draws beside a field with `errors` of `form()` stays after the form was sent.
+- A Worker answers again after a client left during its start-up. The start-up belonged to that request and ended with it,
+  so each later request of the isolate, webhooks included, got 503. It now goes on after the client left, and one that
+  failed is started again.
+- A PostgreSQL connection that drops no longer ends the Node process. A restart of the database, or a proxy that cut the
+  connection, stopped the add-on with "Unhandled 'error' event", with all requests and jobs in it. A statement that runs
+  now fails and the next one gets a new connection. `serve()` with `DATABASE_URL` reports a lost idle connection to
+  `onError`. An application that gives its own `pool` still listens to `error` on it, as `pg` asks.
+- A handler that returns a Fetch `Response` with several cookies sends all of them. Only the last one arrived. The local
+  host, the studio and the tunnel of `create-clockify-addon` pass all of them on too.
+- `rows()` of a projection leaves out a field of `where` whose value is `undefined`, such as an optional filter that nobody
+  chose. It returned no rows, so the page said that there were no entries. `null` still asks for the entries without one.
+- A person who may not see the time off of another person reads that Clockify does not give access, not "Your session
+  expired. Open the page again.", which helped nobody. `forEachRecord` no longer stops after five such people.
+- A change of a rate that a setting of the workspace blocks says that Clockify does not give access. It named the plan of
+  the workspace and sent the person to its owner, although the plan had the feature.
+- The error log and `onError` name Clockify only for a failure of Clockify. When a calendar, a chat or a bank answered with
+  an error, or a webhook or a job threw the kit's own `HttpError`, the line said "Clockify request failed". An `HttpError`
+  now shows its own text, and another error with a status says "A request failed (HTTP 503).".
+- The error log names each error that one error collects. A refused connection to a host name with two addresses, such as
+  PostgreSQL at `localhost`, was only "[redacted]".
+- The Express adapter gives a handler the query of the address, as the other adapters do. With Express 4, or the extended
+  query parser of Express 5, `f[status]=open` and more than 20 values of one name arrived as "[object Object]". A change
+  that a middleware makes to `req.query` no longer reaches the handler when the address has a query. Migration: make
+  such a change in `req.url` too.
+- `ClockifyAddonClient` works in Cloudflare Workers without a `fetch` option. Each call failed there with
+  "Illegal invocation", and no request left the Worker.
+- The `signal` of `ClockifyAddonClient` and of its `request()` also ends the body that the caller reads. A connection that
+  stalled in the middle of an answer held the caller past the deadline. Migration: pass a real `AbortSignal`, as for
+  `fetch`. An object that only looks like one is refused.
 - A page that cannot show says why. Somebody whose token expired, who is no admin, or whose add-on is not active saw raw
   JSON or an empty frame. A page opened in Clockify now shows one sentence, with the same status. A request of the
   page's script still gets JSON.
@@ -1521,6 +1561,13 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 
 ### Added
 
+- `ctx.deliver` takes `notReceived: true` when a person looked at the receiver and the message is not there. With a higher
+  `attempt`, a message with the status `unknown` then goes out once more under its ID, also when the spec says `leave`.
+  Before, only a new ID could send it, which a receiver cannot recognize as a repeat. The add-on itself still never sends
+  a message again after a 503 or another lost answer.
+- `ctx.links.revoke(id, { subject })` also stops the page links of a subject, at once. A link that is made later works. A
+  page link can last up to 92 days (`MAX_LINK_EXPIRY_SECONDS`), where 30 was the most. A client link for 60 days that an
+  admin can withdraw had to be a feed link before, whose credential lands in the logs of a server.
 - Another system can call an add-on. A link with `feed: true` and `submit` takes a POST with the credential of its URL: the
   webhook of a CRM, a shop or GitHub, or a Slack command. It answers 401 without the current credential, and
   `ctx.links.revoke` or a new URL stops the old one. Before, `submit` took only the form of the add-on's own page, and an

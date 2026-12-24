@@ -243,6 +243,7 @@ exports[`page /components/doctor 1`] = `
       "Workspace doctor",
       "Describe what looks wrong. The doctor reads the member&#39;s entries, rates and the workspace settings, changes nothing, and explains the cause with the records it read.",
       "What looks wrong",
+      "None",
       "[symptom: Anything unexpected]",
       "Anything unexpected",
       "Wrong amounts",

@@ -28,10 +28,10 @@ Declare it in `links`. The generator adds `src/handlers/links.<id>.ts`, which re
 }
 ```
 
-A handler makes a link with `ctx.links.url(id, { subject, expiresIn })`. A link without `expiresIn` is valid for 7 days. No link is valid for more than 30 days. A link stops working when the installation is removed. The SDK does not count how often a link is used. To make a link work once, keep the state of its subject in the database.
+A handler makes a link with `ctx.links.url(id, { subject, expiresIn })`. A link without `expiresIn` is valid for 7 days. No link is valid for more than 92 days. A link stops working when the installation is removed, or at once when a handler calls `ctx.links.revoke(id, { subject })`: every link of the subject then ends, and the page says so. A link that the add-on makes after that works. The SDK does not count how often a link is used. To make a link work once, keep the state of its subject in the database.
 
 - `url`: A URL that opens the link page for one subject. The credential is in the fragment. Use whole seconds from 60 to `MAX_LINK_EXPIRY_SECONDS` for `expiresIn` and 1 to 256 characters for `subject`, or it throws. For a `feed` link the credential is in the `key` query parameter, the URL has no expiry, and it replaces the subject's previous feed URL, which stops working. Omit `expiresIn` for a feed link.
-- `revoke`: Revoke the current URL of a feed link's subject. Returns whether one was active. Page links expire instead.
+- `revoke`: Stop every link that exists for the subject. A link that `url` makes later works. For a feed link, returns whether one was active. The add-on does not keep its page links, so for these it always returns true.
 
 With `"feed": true` the link is an endpoint for Excel, Power BI or another tool instead of a page. `ctx.links.url` returns a URL with the credential in the `key` query parameter; a client can send it as `Authorization: Bearer <key>` instead. A GET returns the handler's response as it is, so return `json(value)` or `httpResponse({ headers: { "content-type": "text/csv" }, body })`. A feed URL has no expiry. A new `url` for the same subject replaces it and `ctx.links.revoke` stops it. With `submit` it also takes a POST from another system: `incoming-call.md`. Let a failed Clockify call throw: the kit answers 503 with `Retry-After` when a later pull can succeed, and a status without it when not. See `examples/data-feeds`.
 
@@ -70,9 +70,9 @@ assert.equal((await twin.open(link, { decision: "yes" })).status, 200);
 | A client opens their page again and again | A page link that an admin renews | The credential stays in the fragment, which no server log holds. Each link still ends. |
 | A tool such as Excel reads data on a schedule | A `feed` link | It has no end, and a tool cannot ask for a new link. |
 
-Do not take a feed link for a person only because it never ends. Its credential is in the query, so it lands in browser history and in logs, and it works until `ctx.links.revoke`. It has no page script, so no form works on it.
+Do not take a feed link for a person only because it never ends or because an admin must be able to withdraw it: `ctx.links.revoke` stops a page link too. Its credential is in the query, so it lands in browser history and in logs, and it works until `ctx.links.revoke`. It has no page script, so no form works on it.
 
-A page link ends after 30 days at the latest, and an open page cannot make it longer. The add-on renews it by making a new link for the same subject, before or after the old one ends. The old link works until its own end. Name the subject after the client, not after the link, so that the new link opens the same data. This action makes the link and stores its end:
+A page link ends after 92 days at the latest, and an open page cannot make it longer. The add-on renews it by making a new link for the same subject, before or after the old one ends. The old link works until its own end, or until `ctx.links.revoke`. Name the subject after the client, not after the link, so that the new link opens the same data. This action makes the link and stores its end:
 
 ```ts
 import { MAX_LINK_EXPIRY_SECONDS } from "@apet97/clockify-addon-sdk/define";

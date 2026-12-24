@@ -372,6 +372,54 @@ for (const store of postgresUrl ? (["sqlite", "postgres"] as const) : (["sqlite"
       }
     });
 
+    it.each<[LostAnswer, OutsideAnswer]>([
+      ["leave", 503],
+      ["leave", "drop"],
+      ["leave", "broken-body"],
+      ["send-again", "broken-body"],
+    ])(
+      "sends an unknown message once more only when a person says that it did not arrive: %s, %s",
+      async (choice, answer) => {
+        const it = await bench(choice, store);
+        const deliver = (fields: Partial<DeliveryMessage> = {}) =>
+          it.deliver({ readAnswer: () => "accepted", ...fields });
+        const unknown = { status: "unknown", sends: 1 };
+        it.receiver.answerNext(answer, answer);
+        expect(await deliver()).toMatchObject(unknown);
+        it.later(DAY);
+        // The word of a person counts for one attempt. A job that runs again brings the same attempt.
+        expect(await deliver({ notReceived: true })).toMatchObject(unknown);
+        if (choice === "leave") expect(await deliver({ attempt: 2 })).toMatchObject(unknown);
+        expect(it.receiver.calls).toHaveLength(1);
+        const again = { attempt: 3, notReceived: true, body: { hours: 8 } };
+        for (let run = 0; run < 3; run++) {
+          expect(await deliver(again)).toMatchObject(unknown);
+          it.later(DAY);
+        }
+        expect(it.receiver.calls).toHaveLength(2);
+        expect(await deliver({ ...again, attempt: 4 })).toEqual({
+          status: "delivered",
+          sends: 1,
+        });
+        expect(await deliver({ ...again, attempt: 5 })).toMatchObject({ status: "delivered" });
+        // The receiver can still know the message by its ID, and the text is the one that it may have.
+        expect(it.receiver.calls.map(({ body }) => body)).toEqual(Array(3).fill('{"hours":7.5}'));
+        expect(
+          new Set(it.receiver.calls.map(({ headers }) => headers.get("idempotency-key"))),
+        ).toEqual(new Set(["report-1"]));
+      },
+    );
+
+    it("asks a receiver that can answer, whatever a person says", async () => {
+      const it = await bench("leave", store, { answer: () => 503 });
+      const readBack = hook + "/report-1";
+      await it.deliver({ readBack });
+      it.later(DAY);
+      const asked = await it.deliver({ readBack, attempt: 2, notReceived: true });
+      expect(asked).toMatchObject({ status: "unknown" });
+      expect(it.receiver.calls.filter(({ method }) => method === "POST")).toHaveLength(1);
+    });
+
     it("stops after the most sends, and never calls a message refused that may have arrived", async () => {
       const it = await bench("send-again", store);
       it.receiver.answerNext(500, 500, 429, 429, 503, 422);

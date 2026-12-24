@@ -1217,10 +1217,21 @@ describe("sanitized SDK failures", () => {
         { kind: "forbidden", reason: "permission" },
       ],
       [401, { code: 4017, message: "Token expired" }, { kind: "expired" }],
+      [401, undefined, { kind: "expired" }],
+      // The time-off list of a person whom the caller may not see (live-time-off-details.json, row 97).
+      [401, { code: 401, message: "Unauthorized" }, { kind: "forbidden", reason: "permission" }],
+      // A project manager on the plan ENTERPRISE, where only admins see rates (repeats-project-manager-r13.json).
+      [
+        403,
+        { code: 501, message: "Action not allowed. Enable rates in your workspace settings." },
+        { kind: "forbidden" },
+      ],
       [206, { id: "partial" }, { kind: "incomplete" }],
     ] as const) {
-      fetch.mockResolvedValueOnce(Response.json(body, { status }));
-      expect(await bridge.run((ws) => ws.workspaces.get())).toEqual(expected);
+      fetch.mockResolvedValueOnce(
+        body ? Response.json(body, { status }) : new Response(null, { status }),
+      );
+      expect(await bridge.run((ws) => ws.workspaces.get()), JSON.stringify(body)).toEqual(expected);
     }
     fetch.mockRejectedValueOnce(new TypeError("connection failed"));
     expect(await bridge.run((ws) => ws.workspaces.get())).toEqual({ kind: "unavailable" });

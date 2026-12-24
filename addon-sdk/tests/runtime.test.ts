@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { Server } from "node:http";
 import { connect } from "node:net";
@@ -609,9 +610,12 @@ describe("Node runtime", { timeout: 20000 }, () => {
     const connect = vi.fn(async () => ({ query, release }));
     const end = vi.fn(async () => {});
     const pg = vi.fn();
+    const pools: EventEmitter[] = [];
     vi.doMock("pg", () => ({
-      Pool: class {
+      Pool: class extends EventEmitter {
         constructor(config: object) {
+          super();
+          pools.push(this);
           pg(config);
         }
         connect = connect;
@@ -633,8 +637,19 @@ describe("Node runtime", { timeout: 20000 }, () => {
     await injected.close();
     expect(pg).not.toHaveBeenCalled();
     const url = "postgres://localhost/offline";
-    const managed = await serve(compiled, { env: { ...env, DATABASE_URL: url }, listener: false });
+    const onError = vi.fn();
+    const managed = await serve(compiled, {
+      env: { ...env, DATABASE_URL: url },
+      listener: false,
+      onError,
+    });
     expect(pg).toHaveBeenCalledWith({ connectionString: url });
+    // What pg does when the database ends an idle connection. Without a listener, this throws and ends the process.
+    pools[0].emit("error", new Error("terminating connection due to administrator command"));
+    expect(onError).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ message: "terminating connection due to administrator command" }),
+      { source: "storage" },
+    );
     await managed.close();
     expect(end).toHaveBeenCalledOnce();
   });

@@ -658,6 +658,8 @@ describe("UI blocks", () => {
     expect(markup).toContain(
       '<fieldset data-field="decision"><legend>Decision</legend>' +
         '<p id="review-decision-error" data-error></p>' +
+        '<div><input id="review-decision-2" name="decision" type="radio" value="" aria-invalid="false">' +
+        '<label for="review-decision-2">None</label></div>' +
         '<div><input id="review-decision-0" name="decision" type="radio" value="Approve" checked' +
         ' aria-invalid="false"><label for="review-decision-0">Approve</label></div>',
     );
@@ -1223,6 +1225,201 @@ describe("UI block requests", () => {
       "The add-on did not answer. Check the connection and try again.",
     );
   });
+
+  /** A page with these blocks, in the page script's browser. `draw` gives the content for each query. */
+  function pageOf(
+    draw: (query: URLSearchParams) => { readonly value: string }[],
+    post: (path: string, body: Record<string, string[]>) => object = () => ({ message: "Saved." }),
+    hold?: (path: string) => Promise<void> | undefined,
+  ) {
+    const url = `${base}/components/page?auth_token=viewer`;
+    const document = (query: URLSearchParams) =>
+      `<html><head></head><body><main id="app"><h1>Page</h1>${draw(query)
+        .map(({ value }) => value)
+        .join("")}</main></body></html>`;
+    const opened = browse(document(new URLSearchParams()), url, async (path, init) => {
+      await hold?.(path);
+      if (init.method === "POST")
+        return Response.json(post(path, JSON.parse(String(init.body)) as Record<string, string[]>));
+      return new Response(document(new URL(path, url).searchParams), {
+        headers: { "content-type": "text/html" },
+      });
+    });
+    const notice = () => opened.page.root.querySelector("[data-notice]")!.textContent;
+    return { ...opened, notice };
+  }
+
+  it("gives typed text back only to the form of the same record", async () => {
+    const name = text({ id: "name", name: "Name", value: "" });
+    let rows = [
+      ["r1", "One"],
+      ["r2", "Two"],
+    ];
+    const draw = () => [
+      ...rows.map(([id, value], index) =>
+        form({
+          id: `edit-${index}`,
+          action: "/actions/save",
+          fields: [hidden({ id: "rule", value: id! }), name],
+          submit: "Save",
+          values: { name: value! },
+        }),
+      ),
+      form({ id: "first", action: "/actions/drop", fields: [], submit: "Delete the first" }),
+      form({ id: "add", action: "/actions/add", fields: [name], submit: "Add", values: {} }),
+    ];
+    const { field } = pageOf(draw, (path) => {
+      if (path === "/actions/drop") rows = rows.slice(1);
+      return { message: "Done." };
+    });
+    field("add-name").value = "Three, half typed";
+    field("edit-1-name").value = "Two, half typed";
+    await field("add").dispatch("submit");
+    expect(field("edit-1-name").value).toBe("Two, half typed");
+    field("edit-0-name").value = "One, half typed";
+    field("add-name").value = "Three, half typed";
+    await field("first").dispatch("submit");
+    // The form edit-0 is for r2 now.
+    expect(field("edit-0").querySelector("input[type=hidden]")!.value).toBe("r2");
+    expect(field("edit-0-name").value).toBe("Two");
+    expect(field("add-name").value).toBe("Three, half typed");
+  });
+
+  it("shows the refusal of a form beside the page when that form is for another record now", async () => {
+    let shown = "a";
+    let answer!: () => void;
+    const { page, field, notice } = pageOf(
+      () => [
+        form({
+          id: "edit",
+          action: "/actions/save",
+          fields: [
+            hidden({ id: "rule", value: shown }),
+            text({ id: "name", name: "Name", value: "" }),
+          ],
+          submit: "Save",
+          values: { name: shown },
+        }),
+        form({ id: "next", action: "/actions/next", fields: [], submit: "Next" }),
+      ],
+      (path) => {
+        if (path === "/actions/next") shown = "b";
+        return path === "/actions/next"
+          ? { message: "Next." }
+          : { status: "failed", message: "The name of a is taken." };
+      },
+      (path) =>
+        path === "/actions/save" ? new Promise<void>((resolve) => (answer = resolve)) : undefined,
+    );
+    const saved = field("edit").dispatch("submit");
+    await field("next").dispatch("submit");
+    answer();
+    await saved;
+    expect(field("edit-name").value).toBe("b");
+    expect(field("edit").querySelector("output")!.textContent).toBe("");
+    expect(field("edit").getAttribute("aria-busy")).toBeNull();
+    expect(notice()).toBe("The name of a is taken.");
+    expect(page.root.querySelectorAll("form")).toHaveLength(2);
+  });
+
+  it.each([3, 7, 8])(
+    "lets a person choose nothing in an optional dropdown with %i options",
+    (n) => {
+      const allowedValues = Array.from({ length: n }, (_, index) => `c${index}`);
+      const client = dropdown({ id: "client", name: "Client", value: "", allowedValues });
+      const draw = (field: typeof client, value: string) => {
+        const page = new FakePage(
+          form({ id: "f", fields: [field], submit: "Go", values: { client: value } }).value,
+        );
+        const options = page.root.querySelectorAll("input, option");
+        return {
+          values: options.map((option) => option.value),
+          chosen: options
+            .filter((option) => option.checked || option.hasAttribute("selected"))
+            .map((option) => option.value),
+        };
+      };
+      expect(draw(client, "c1")).toEqual({ values: ["", ...allowedValues], chosen: ["c1"] });
+      expect(draw(client, "").values).toEqual(["", ...allowedValues]);
+      if (n < 8) expect(draw(client, "").chosen).toEqual([""]);
+      expect(draw({ ...client, required: true }, "c1").values).toEqual(allowedValues);
+      expect(parseForm([client], { client: [""] })).toEqual({ client: "" });
+    },
+  );
+
+  it.each(["form", "page"])(
+    "keeps a choice that still loads when a person makes the next one with a %s button",
+    async (second) => {
+      const a = [text({ id: "a", name: "A", value: "" })];
+      const b = [text({ id: "b", name: "B", value: "" })];
+      const waiting: (() => void)[] = [];
+      const { page, sent, field } = pageOf(
+        (query) => [
+          form({ id: "fa", fields: a, submit: "A", values: parseQuery(a, query) }),
+          form({ id: "fb", fields: b, submit: "B", values: parseQuery(b, query) }),
+          table({
+            caption: "Rows",
+            rows: [1],
+            total: 40,
+            part: rowPart(query, { limit: 1 }),
+            key: String,
+            empty: "None",
+            columns: [{ label: "Row", value: String }],
+          }),
+        ],
+        undefined,
+        () => new Promise<void>((resolve) => waiting.push(resolve)),
+      );
+      field("fa-a").value = "x";
+      const first = field("fa").dispatch("submit");
+      field("fb-b").value = "y";
+      const next = page.root.querySelector("nav[data-part]")!.querySelectorAll("button")[1]!;
+      const later = second === "form" ? field("fb").dispatch("submit") : next.dispatch("click");
+      await vi.waitFor(() => expect(waiting).toHaveLength(2));
+      for (const go of waiting) go();
+      await Promise.all([first, later]);
+      // The next page of the rows before is no page of the new choice, which starts at its first page.
+      expect(sent.map(([path]) => new URL(path, base).search)).toEqual(
+        second === "form" ? ["?a=x", "?a=x&b=y"] : ["?a=x", "?a=x"],
+      );
+      expect(field("fa-a").value).toBe("x");
+    },
+  );
+
+  it.each([undefined, "/actions/save"])(
+    "keeps the error that the page draws after its form was sent to %s",
+    async (action) => {
+      let saved = "";
+      const fields = [text({ id: "project", name: "Project", value: "" })];
+      const { field } = pageOf(
+        (query) => {
+          const project = action ? saved : parseQuery(fields, query).project;
+          const errors = project === "old" ? { project: "This one is archived." } : {};
+          return [
+            form({
+              id: "p",
+              ...(action && { action }),
+              fields,
+              submit: "Go",
+              values: { project },
+              errors,
+            }),
+          ];
+        },
+        (_, { project }) => {
+          saved = project![0]!;
+          return { message: "Saved." };
+        },
+      );
+      field("p-project").value = "old";
+      await field("p").dispatch("submit");
+      expect(field("p-project-error").textContent).toBe("Error: This one is archived.");
+      expect(field("p-project").getAttribute("aria-invalid")).toBe("true");
+      field("p-project").value = "new";
+      await field("p").dispatch("submit");
+      expect(field("p-project-error").textContent).toBe("");
+    },
+  );
 
   it("loads link content with the fragment credential and submits through the link path", async () => {
     const { app, ids, decisions, fromPage } = await installed();

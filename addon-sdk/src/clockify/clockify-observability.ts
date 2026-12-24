@@ -1,5 +1,6 @@
 import { redactAddonRequest, type AddonErrorContext } from "../shared/addon";
 import { AddonStartError } from "../define/common";
+import { HttpError } from "../define/responses";
 import { AddonStorageError } from "../shared/errors";
 import { readFirstOf } from "../shared/unnamed-record";
 import type { AddonMiddleware } from "../shared/handler";
@@ -136,6 +137,23 @@ function missingScope(body: unknown): string {
     : "";
 }
 
+/** The mark that the Clockify SDK puts on its API errors, whose names do not all say Clockify. */
+const SDK_ERROR = Symbol.for("@apet97/clockify115-sdk.errors.ClockifyApiError");
+const CLOCKIFY_ADDRESS = /^https:\/\/(?:[\w-]+\.)*clockify\.me\//;
+
+/** Whether an answer of Clockify made this error. Another service or the add-on can throw an error with a status too. */
+function fromClockify(error: object): boolean {
+  const name = data(error, "name");
+  const response = data(error, "rawResponse");
+  const url = response && typeof response === "object" ? data(response, "url") : undefined;
+  return (
+    (typeof name === "string" && /Clockify|AddonToken/.test(name)) ||
+    (error as { readonly [SDK_ERROR]?: unknown })[SDK_ERROR] === true ||
+    (typeof url === "string" && CLOCKIFY_ADDRESS.test(url)) ||
+    missingScope(data(error, "body")) !== ""
+  );
+}
+
 export interface RedactedClockifyError extends Error {
   readonly cause?: RedactedClockifyError;
   readonly errors?: readonly RedactedClockifyError[];
@@ -159,7 +177,12 @@ function logError(
 export function redactClockifyError(error: unknown): RedactedClockifyError {
   const seen = new WeakSet<object>();
   let remaining = MAX_ERRORS;
-  function copy(value: unknown, depth: number, belowProvider: boolean): RedactedClockifyError {
+  /** `service` is whose failure this error is part of. Nothing of its text may show then. */
+  function copy(
+    value: unknown,
+    depth: number,
+    service?: "Clockify" | "other",
+  ): RedactedClockifyError {
     if (copies.has(value as object)) return value as RedactedClockifyError;
     remaining--;
     if (!value || typeof value !== "object" || seen.has(value) || depth >= MAX_DEPTH) {
@@ -167,62 +190,72 @@ export function redactClockifyError(error: unknown): RedactedClockifyError {
     }
     seen.add(value);
     const status = data(value, "statusCode") ?? data(value, "status");
-    const name = data(value, "name");
-    const provider =
-      belowProvider ||
-      status !== undefined ||
-      (typeof name === "string" && /Clockify|AddonToken/.test(name)) ||
-      ["rawResponse", "body", "headers", "token", "claims"].some((key) =>
-        Object.hasOwn(value, key),
-      );
-    const described = provider
-      ? undefined
-      : [AddonStorageError, AddonStartError].find((kind) => value instanceof kind);
-    const message = provider
-      ? (typeof status === "number" && Number.isInteger(status) && status >= 100 && status < 600
-          ? "Clockify request failed (HTTP " + status + ")"
-          : "Clockify request failed") +
-        (clockifyRoute(data(value, "rawResponse")) || ".") +
+    const own = [AddonStorageError, AddonStartError].find((kind) => value instanceof kind);
+    const answers = value instanceof HttpError;
+    if (fromClockify(value)) service = "Clockify";
+    else if (
+      (status !== undefined && !answers) ||
+      ["rawResponse", "body", "headers", "token", "claims"].some((key) => Object.hasOwn(value, key))
+    )
+      service ??= "other";
+    const errors = errorList(value);
+    const text = data(value, "message");
+    const message = service
+      ? (service === "Clockify" ? "Clockify request failed" : "A request failed") +
+        (typeof status === "number" && Number.isInteger(status) && status >= 100 && status < 600
+          ? " (HTTP " + status + ")"
+          : "") +
+        ((service === "Clockify" && clockifyRoute(data(value, "rawResponse"))) || ".") +
         missingScope(data(value, "body")) +
         readFirstOf(value, status)
-      : described
+      : own
         ? (value as Error).message
-        : safeText(data(value, "message"));
+        : !text && Array.isArray(errors)
+          ? "Several errors"
+          : safeText(text);
     const cause = data(value, "cause");
     const parent =
-      cause !== undefined && remaining > 0 ? copy(cause, depth + 1, provider) : undefined;
-    const errors = errorList(value);
+      cause !== undefined && remaining > 0 ? copy(cause, depth + 1, service) : undefined;
     const request = errorRequest(value);
     if (Array.isArray(errors)) {
       const children: RedactedClockifyError[] = [];
       for (let index = 0; index < errors.length && remaining > 0; index++) {
-        children.push(copy(data(errors, index), depth + 1, provider));
+        children.push(copy(data(errors, index), depth + 1, service));
       }
       return logError(message, parent, children, request);
     }
-    return logError(message, parent, undefined, request, described);
+    return logError(message, parent, undefined, request, service ? undefined : own);
   }
 
   try {
-    return copy(error, 0, false);
+    return copy(error, 0);
   } catch {
     return logError(REDACTED);
   }
 }
 
-/** Format an add-on failure as one redacted line: its source, the job, the workspace, the request method and path, and each message in its cause chain. */
+/** Each message in the cause chain, and in brackets those of the errors that one error collects. */
+function chainText(error: RedactedClockifyError): string {
+  const messages: string[] = [];
+  let current: RedactedClockifyError | undefined = error;
+  for (; current; current = current.cause)
+    messages.push(
+      current.message +
+        (current.errors?.length ? ` [${current.errors.map(chainText).join("; ")}]` : ""),
+    );
+  return messages.join(" Caused by: ");
+}
+
+/** Format an add-on failure as one redacted line: its source, the job, the workspace, the request method and path, and each message in its cause chain and error lists. */
 export function formatAddonError(
   error: unknown,
   { source, request, job, workspaceId }: AddonErrorContext,
 ): string {
-  const messages: string[] = [];
-  let current: RedactedClockifyError | undefined = redactClockifyError(error);
-  for (; current; current = current.cause) messages.push(current.message);
   const where =
     (job ? ` ${job}` : "") +
     (workspaceId ? ` in workspace ${workspaceId}` : "") +
     (request ? ` ${request.method} ${request.path}` : "");
-  return `[clockify-addon] ${source}${where}: ${messages.join(" Caused by: ")}`;
+  return `[clockify-addon] ${source}${where}: ${chainText(redactClockifyError(error))}`;
 }
 
 /** Write an add-on failure to stderr as one redacted line. The runtime uses it when the application passes no onError. */

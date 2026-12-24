@@ -14,7 +14,7 @@ const client = ClockifyAddonClient.fromInstallation(storedInstallation, {
 });
 ```
 
-The client needs a nonblank token and a `backendUrl`, and sends `X-Addon-Token` on every request. Set a bounded timeout. To abort, set a `signal` on the client or pass one to `request()`. Either signal stops the request and the retry delay.
+The client needs a nonblank token and a `backendUrl`, and sends `X-Addon-Token` on every request. Set a bounded timeout. To abort, set a `signal` on the client or pass one to `request()`. Either signal stops the request, the retry delay and the body that you read from `request()`. For `request()`, `timeoutMs` covers the time until the headers arrive: give a signal to bound the body too.
 
 | Method                                 | Use                                                                                                  |
 | -------------------------------------- | ---------------------------------------------------------------------------------------------------- |
