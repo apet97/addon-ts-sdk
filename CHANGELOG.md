@@ -765,6 +765,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   `<key>-data`. Each add-on got the volume `addon-data`, so two on one Docker host used one database, and the uninstall
   of one deleted the customer's rows of the other. An add-on that runs with `addon-data` alone keeps its data there:
   leave that name in its command.
+- The deployment guide says how to make a backup, and how to restore one with SQLite after a crash. A copy of the file of
+  a running add-on lacks the newest rows or all of them, and a backup put beside the old `addon.sqlite-wal` got the old
+  rows back or was malformed.
 - `required-fields-audit` remembers a deleted entry for four days. It forgot one after a day, so the last repeat of an old
   change, which Clockify documents 72 hours after the third, put the deleted entry back on the list. The guides name the
   four documented repeats instead of 24 hours.
