@@ -1095,7 +1095,10 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
   // An add-on says what happens after a lost answer because a job sends with ctx.deliver. Then a connection test or a
   // read of the same service is no sign that the job sends.
   const byJobs = options.addon.definition.delivery !== undefined;
-  /** The writes with ctx.outside.fetch. They count when the jobs were seen to send, because this can be another service. */
+  /**
+   * The writes with ctx.outside.fetch. They count when the jobs were seen to send, or the suite says why they do not,
+   * because this can be another service.
+   */
   const otherRequests = names([...receivers.values()].map((name) => ({ name })));
   const untriedWrites = options.untriedWrites ?? {};
   knownOptions("untriedWrites", untriedWrites, writes);
@@ -2191,8 +2194,13 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
   };
 
   const report = (failures: readonly InvariantFailure[]): InvariantReport => {
-    if ([...receivers.values()].some((request) => writeCounts[request]))
-      for (const [request, times] of Object.entries(otherRequests)) writeCounts[request] ||= times;
+    const requests = Object.entries(otherRequests);
+    const sent = requests.some(([request]) => writeCounts[request]);
+    const explained = (request: string) => Object.hasOwn(untriedWrites, request);
+    // A reason can also say why no job sends. The request of its own service does not make that reason wrong.
+    if (sent || requests.some(([request]) => explained(request)))
+      for (const [request, times] of requests)
+        if (sent || !explained(request)) writeCounts[request] ||= times;
     for (const [name, times] of Object.entries({ ...stepCounts, ...faultCounts }))
       if (times) leftOut.delete(name);
     for (const { name } of plays ? defaultSteps : [])

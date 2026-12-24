@@ -467,6 +467,26 @@ describe("a refused message", { timeout: 120_000 }, () => {
       setup: async (world) => void (await world.action("/actions/contact")),
     });
     expect(both.ok, formatInvariantReport(both)).toBe(true);
+    // Whoever says why no job sends needs no reason for the service that got its request. A connection test makes the
+    // reason neither wrong nor needless.
+    const excused = await checkInvariants({
+      addon: redefineAddon(two, {
+        jobs: addon.definition.jobs,
+        actions: {
+          contact: action({
+            async handler(ctx) {
+              const { chat, crm } = ctx.outside as Record<string, { fetch: typeof fetch }>;
+              await chat!.fetch("/auth.test", { method: "POST" });
+              return json({ ok: (await crm!.fetch("/", { method: "POST" })).ok });
+            },
+          }),
+        },
+      }),
+      ...suite([anyRule]),
+      setup: async (world) => void (await world.action("/actions/contact")),
+      untriedWrites,
+    });
+    expect(excused.ok, formatInvariantReport(excused)).toBe(true);
     // The generated suite of the projections has no rule about messages.
     expect((await checkInvariants({ addon, ...suite() })).ok).toBe(true);
   });
