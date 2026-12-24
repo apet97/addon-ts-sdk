@@ -127,6 +127,33 @@ describe("a call outside Clockify that the spec does not declare", () => {
   );
 
   it(
+    "says where data belongs when the file that reads an undeclared variable also writes files",
+    async () => {
+      const directory = await project(
+        handler(
+          `  await send("https://example.com");\n  save("a");\n  if (process.env.MAIL_KEY) return;`,
+          'import { save, send } from "../lib/send.js";',
+        ),
+        {},
+        `import { writeFileSync } from "node:fs";
+export const save = (text: string) => writeFileSync(\`\${process.env.STATE_FOLDER}/state.json\`, text);
+export const send = (to: string) => Promise.resolve(to);
+`,
+      );
+      const { findings } = await checkAddonScopes({ directory });
+      const about = (name: string) =>
+        findings.find(
+          ({ code, message }) => code === "E_VARIABLE_UNDECLARED" && message.includes(name),
+        )!.message;
+      expect(about("STATE_FOLDER")).toContain("ctx.storage.put");
+      expect(about("STATE_FOLDER")).toContain("ctx.db");
+      expect(about("STATE_FOLDER")).toContain("`variables`");
+      expect(about("MAIL_KEY")).not.toContain("ctx.storage");
+    },
+    timeoutMs,
+  );
+
+  it(
     "accepts the declared services, and refuses an address in the code and a service that nothing uses",
     async () => {
       expect(await codes(await project(both, { outside }))).toEqual([]);

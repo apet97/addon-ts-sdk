@@ -69,6 +69,14 @@ const insteadOf = {
   PORT: "A handler does not need it.",
 };
 
+/** Whether a source file works with files, so a variable that it reads can say where the add-on keeps its data. */
+export const usesFiles = (ts, source) =>
+  source.statements.some(
+    (statement) =>
+      ts.isImportDeclaration(statement) &&
+      /^(?:node:)?fs(?:\/promises)?$/.test(statement.moduleSpecifier.text),
+  );
+
 export function outsideReader({
   ts,
   program,
@@ -756,7 +764,7 @@ export function readFinding(item, { kind, services, at }, outside = {}) {
  */
 export function outsideFinding(
   item,
-  { kind, how, name, typed, services, unread, body, sends, at, reason },
+  { kind, how, name, typed, services, unread, body, sends, files, at, reason },
   outside = {},
 ) {
   /** The finding for data that goes to a service whose declaration does not say so. */
@@ -851,7 +859,9 @@ export function outsideFinding(
         message: `${item} reads ${name ? `the variable ${name}` : "a variable"} from the environment at ${at}. ${
           Object.hasOwn(insteadOf, name ?? "")
             ? `The runtime reads this variable itself. ${insteadOf[name]}`
-            : `The deploy command, the generated documents and the start-up check do not know it. Declare it in \`variables\` in addon.spec.json and read ctx.variables.${name ?? "NAME"}. When it belongs to an outside service, declare it in \`outside.<id>.variables\` and read ctx.outside.<id>.variables.${name ?? "NAME"}. A value that one workspace chooses belongs in \`settings\`, and a secret that a person types in ctx.secrets.`
+            : files
+              ? `This file also uses node:fs. Keep the data of the add-on with ctx.storage.put, or with ctx.db in a table of \`migrations\`: both lie in the add-on's own database and need no variable. When the variable is for something else, declare it in \`variables\` in addon.spec.json and read ctx.variables.${name ?? "NAME"}.`
+              : `The deploy command, the generated documents and the start-up check do not know it. Declare it in \`variables\` in addon.spec.json and read ctx.variables.${name ?? "NAME"}. When it belongs to an outside service, declare it in \`outside.<id>.variables\` and read ctx.outside.<id>.variables.${name ?? "NAME"}. A value that one workspace chooses belongs in \`settings\`, and a secret that a person types in ctx.secrets.`
         }`,
       };
   }

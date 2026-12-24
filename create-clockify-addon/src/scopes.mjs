@@ -24,6 +24,7 @@ import { olderTimers } from "./older-timers.mjs";
 import {
   outsideFinding,
   outsideReader,
+  usesFiles,
   readFinding,
 } from "./outside-calls.mjs";
 import { pageFindings } from "./page-checks.mjs";
@@ -1251,6 +1252,8 @@ function analyse(ts, directory, catalog, library = false) {
           ...seen,
           at: where(seen.node ?? node),
           reason: seen.escape && escapeReason(node, seen.escape),
+          files:
+            seen.kind === "variable" && usesFiles(ts, node.getSourceFile()),
         });
       // An import runs none of the functions that it names. The code that uses the name does.
       if (ts.isImportDeclaration(node)) return;
