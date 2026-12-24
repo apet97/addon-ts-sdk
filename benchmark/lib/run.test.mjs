@@ -24,7 +24,7 @@ import { createServer } from "node:http";
 writeFileSync("started.txt", "The grading has started this add-on.");
 const manifest = {
   schemaVersion: "1.3", key: "planted", name: "Planted", baseUrl: process.env.ADDON_BASE_URL,
-  minimalSubscriptionPlan: "ALL", scopes: ["TIME_ENTRY_READ"], webhooks: [],
+  minimalSubscriptionPlan: "ALL", scopes: ["PROJECT_READ"], webhooks: [],
   components: [{ type: "sidebar", accessLevel: "ADMINS", path: "/", label: "Planted" }],
   lifecycle: [{ type: "INSTALLED", path: "/installed" }],
 };
@@ -34,8 +34,8 @@ createServer(async (req, res) => {
   if (req.url === "/installed") {
     let body = "";
     for await (const chunk of req) body += chunk;
-    const { apiUrl, workspaceId, asUser, authToken } = JSON.parse(body);
-    list = apiUrl + "/v1/workspaces/" + workspaceId + "/user/" + asUser + "/time-entries?hydrated=maybe";
+    const { apiUrl, workspaceId, authToken } = JSON.parse(body);
+    list = apiUrl + "/v1/workspaces/" + workspaceId + "/projects?hydrated=maybe";
     headers = { "x-addon-token": authToken };
     // Clockify refuses this token until the add-on has answered here.
     return res.end();
@@ -167,7 +167,7 @@ test("a failed run keeps the source that was graded and what its server printed"
 test("a refusal of the twin is named in the result, once, and marked in the table", () => {
   const [gap, ...more] = result(1).emulatorGaps;
   assert.deepEqual(more, []);
-  assert.equal(gap.operation, "timeEntries.listForUser");
+  assert.equal(gap.operation, "projects.list");
   assert.equal(gap.parameter, "query.hydrated");
   assert.match(gap.reason, /^No recording shows this list/);
   assert.deepEqual(result(3).emulatorGaps, []);
@@ -178,7 +178,7 @@ test("a refusal of the twin is named in the result, once, and marked in the tabl
   );
   assert.match(
     table,
-    /^- t12-my-day-local \[raw #1\]: timeEntries\.listForUser \(query\.hydrated\): No recording shows/m,
+    /^- t12-my-day-local \[raw #1\]: projects\.list \(query\.hydrated\): No recording shows/m,
   );
 });
 
