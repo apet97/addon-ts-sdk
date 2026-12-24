@@ -525,7 +525,15 @@ describe("production kit", { timeout: 30_000 }, () => {
     ).rejects.toThrow(/increasing order/);
   });
 
-  it("reports a failing install migration and a throwing observer, and keeps serving", async () => {
+  it.each([
+    [
+      "throws",
+      () => {
+        throw new Error("Observer broke");
+      },
+    ],
+    ["rejects", () => Promise.reject(new Error("Observer broke"))],
+  ])("reports a failing install migration and an observer that %s", async (_, observe) => {
     const db = sqlite();
     const first = await host(notesAddon(), workspaces[0], { db });
     await first.emulator.sendLifecycle("INSTALLED");
@@ -540,9 +548,7 @@ describe("production kit", { timeout: 30_000 }, () => {
       fetch: first.emulator.fetch,
       db,
       onError,
-      observe: () => {
-        throw new Error("Observer broke");
-      },
+      observe,
     });
     onTestFinished(() => instance.shutdown());
     expect(onError.mock.calls.map(([error]) => (error as Error).message)).toEqual(

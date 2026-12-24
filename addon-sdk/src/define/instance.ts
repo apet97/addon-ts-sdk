@@ -225,10 +225,12 @@ export async function instantiate(definition: Definition, env: RuntimeEnv) {
   const observe = (event: AddonEvent) => {
     counters.record(event);
     if (!observer) return;
+    const failed = (error: unknown) => reportAddonError(report, error, { source: "router" });
     try {
-      observer(event);
+      // One that sends the event to a service is asynchronous, and nothing waits for it.
+      void Promise.resolve(observer(event) as unknown).catch(failed);
     } catch (error) {
-      reportAddonError(report, error, { source: "router" });
+      failed(error);
     }
   };
   const outside = await openOutside(definition.outside, options, definition.variables);
