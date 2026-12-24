@@ -150,7 +150,9 @@ plus an `approval` check. When it passes after a passing verify of the same code
 entry to that record.
 
 `preview` builds `dist/preview/`: for Node, one `server.mjs` and a Dockerfile; for Workers, `worker.js`
-and a `wrangler.toml`. `preview.json` records the approval digest, the bundle hash, the deploy commands
+and a `wrangler.toml`. A Worker preview is a version of the Worker that `wrangler.toml` names, so it uses the secrets and
+the database of that Worker. Never replace its `ADDON_KEY`: the stored tokens would become unreadable. The upload command
+gives the preview its own `PUBLIC_BASE_URL`, and yours in `wrangler.toml` stays. `preview.json` records the approval digest, the bundle hash, the deploy commands
 and each blocker of a real deploy: a placeholder key or D1 database ID, an unattended approval, or code
 that has not passed `verify` and then `audit` since the approval. The preview fails (`ok: false`, exit
 code 1) until both have passed for the current code. `--dry-run` starts a Node bundle offline with

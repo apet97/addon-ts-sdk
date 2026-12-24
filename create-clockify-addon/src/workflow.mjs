@@ -1427,16 +1427,22 @@ export async function bundleAddon(target, out, spec) {
 }
 
 /**
- * The project's wrangler.toml, pointed at the built bundle, with `vars` added to its one [vars] table.
+ * The project's wrangler.toml, pointed at the built bundle, with `vars` in its one [vars] table in place of its own
+ * values for these names. A name without a value is taken out.
  */
 export function workerConfig(wrangler, entry, vars = {}) {
   const lines = Object.entries(vars)
+    .filter(([, value]) => value !== undefined)
     .map(([name, value]) => `${name} = ${JSON.stringify(value)}\n`)
     .join("");
   // Top-level keys must come before the first table, so no_bundle goes right after main.
-  const bundled = wrangler.replace(
-    /^main = .*$/m,
-    `main = "${entry}"\n# The bundle is already built; deploy it as is.\nno_bundle = true`,
+  // TOML refuses a name that stands twice in one table.
+  const bundled = Object.keys(vars).reduce(
+    (text, name) => text.replace(new RegExp(`^${name}\\s*=.*\\n?`, "gm"), ""),
+    wrangler.replace(
+      /^main = .*$/m,
+      `main = "${entry}"\n# The bundle is already built; deploy it as is.\nno_bundle = true`,
+    ),
   );
   if (!lines) return bundled;
   // TOML allows one [vars] table, so join the project's own when it has one.
@@ -1491,11 +1497,14 @@ export async function buildPreview({ directory = ".", dryRun = false } = {}) {
         `wrangler.toml has the placeholder of the D1 database ID. Run npx wrangler d1 create ${name ?? "<name>"} and write the ID that it prints there. This is the database for the preview.`,
       );
     }
-    // The Worker serves its manifest only with an https PUBLIC_BASE_URL, which is the preview URL.
-    if (!/^PUBLIC_BASE_URL\s*=\s*"https:\/\//m.test(wrangler))
-      blockers.push(
-        'Set PUBLIC_BASE_URL = "https://<preview URL>" under [vars] in wrangler.toml. The preview URL is https://preview-<name>.<workers.dev subdomain>.workers.dev.',
-      );
+    // PUBLIC_BASE_URL in wrangler.toml is the address of the deployed Worker, and npm run deploy keeps it. The upload
+    // gets the address of the preview in its command, so it never stands in the project.
+    const name = /^name\s*=\s*"([^"]+)"/m.exec(wrangler)?.[1] ?? "<name>";
+    const subdomain = new RegExp(
+      `^PUBLIC_BASE_URL\\s*=\\s*"https://${name}\\.([a-z0-9-]+)\\.workers\\.dev/?"`,
+      "m",
+    ).exec(wrangler)?.[1];
+    const url = `https://preview-${name}.${subdomain ?? "<subdomain>"}.workers.dev`;
     for (const { name } of variables.filter((item) => !isWorkerSecret(item)))
       if (!new RegExp(`^${name}\\s*=`, "m").test(wrangler))
         blockers.push(`Set ${name} under [vars] in wrangler.toml.`);
@@ -1504,10 +1513,13 @@ export async function buildPreview({ directory = ".", dryRun = false } = {}) {
       workerConfig(wrangler, entry, {
         CLOCKIFY_PARENT_ORIGIN: "https://developer.clockify.me",
         DEVELOPER_MODE: "true",
+        PUBLIC_BASE_URL: undefined,
       }),
     );
     files.push("wrangler.toml");
     deploy = [
+      `npx wrangler secret list --config ${previewFolder}/wrangler.toml`,
+      "Set only the secrets that this list does not name. A Worker that does not exist yet has none. Never replace the ADDON_KEY of a deployed Worker: nothing can read its stored tokens then.",
       ...[
         "ADDON_KEY",
         ...variables.filter(isWorkerSecret).map(({ name }) => name),
@@ -1515,7 +1527,8 @@ export async function buildPreview({ directory = ".", dryRun = false } = {}) {
         (name) =>
           `npx wrangler secret put ${name} --config ${previewFolder}/wrangler.toml`,
       ),
-      `npx wrangler versions upload --config ${previewFolder}/wrangler.toml --preview-alias preview`,
+      `npx wrangler versions upload --config ${previewFolder}/wrangler.toml --preview-alias preview --var "PUBLIC_BASE_URL:${url}"`,
+      `Then add ${url}/manifest in the developer workspace's Developer Portal.${subdomain ? "" : " <subdomain> is the workers.dev subdomain of the Cloudflare account."}`,
     ];
   } else {
     await writeFile(
