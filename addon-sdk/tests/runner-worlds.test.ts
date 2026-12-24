@@ -134,15 +134,11 @@ describe("what a suite gives its worlds", { timeout: 120_000 }, () => {
       ...options,
       setup(world) {
         // A person's own week start is in the member profile; the list of people says MONDAY for everybody.
-        const installer = world.clock.state.memberProfiles.find(
-          ({ id }) => id === world.clock.userId,
-        )!;
+        const profiles = world.clock.state.memberProfiles as { id: string; weekStart: string }[];
+        const installer = profiles.find(({ id }) => id === world.clock.userId)!;
         seen.push({
           ...world.setting,
-          twin: [
-            (installer as { weekStart: string }).weekStart,
-            (world.clock.settings as { weekStart: string }).weekStart,
-          ],
+          twin: [installer.weekStart, (world.clock.settings as { weekStart: string }).weekStart],
         });
       },
     });
