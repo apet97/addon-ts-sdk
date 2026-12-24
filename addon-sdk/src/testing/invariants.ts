@@ -656,7 +656,8 @@ export interface InvariantReport {
   readonly unanswered: readonly TwinRefusal[];
   /**
    * How often Clockify took each write that a handler declares, such as `jobs.close timeEntries.update`, and how many
-   * requests each outside service got to which the add-on sends data, such as `outside.mail request`.
+   * requests each outside service got to which the add-on sends data, such as `outside.mail request`. When the jobs
+   * send with `ctx.deliver`, these are their messages, and not a connection test or a read of the same service.
    */
   readonly writes: Readonly<Record<string, number>>;
   /**
@@ -1078,6 +1079,11 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
   );
   writes.push(...receivers.values());
   const writeCounts = names(writes.map((name) => ({ name })));
+  // An add-on says what happens after a lost answer because a job sends with ctx.deliver. Then a connection test or a
+  // read of the same service is no sign that the job sends.
+  const byJobs = options.addon.definition.delivery !== undefined;
+  /** The writes with ctx.outside.fetch. They count when the jobs were seen to send, because this can be another service. */
+  const otherRequests = names([...receivers.values()].map((name) => ({ name })));
   const untriedWrites = options.untriedWrites ?? {};
   knownOptions("untriedWrites", untriedWrites, writes);
   watchUntried(untriedWrites);
@@ -2027,9 +2033,13 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
           trace: failureTrace(message),
         };
       }
-      for (const { service } of outside.calls) {
+      for (const service of byJobs ? jobs.arrived : outside.calls.map((call) => call.service)) {
         const request = receivers.get(service ?? "");
         if (request) count(writeCounts, request);
+      }
+      for (const { service, method } of byJobs ? outside.calls : []) {
+        const request = receivers.get(service ?? "");
+        if (request && method !== "GET" && method !== "HEAD") count(otherRequests, request);
       }
       await outside.close();
       await storage.close?.();
@@ -2045,7 +2055,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
   const attempt = async (...given: Parameters<typeof once>) => {
     refusedSlots.clear();
     for (;;) {
-      const counts = [stepCounts, faultCounts, compared, writeCounts];
+      const counts = [stepCounts, faultCounts, compared, writeCounts, otherRequests];
       const before = { checks, counts: counts.map((times) => ({ ...times })) };
       const { failure, jobs } = await once(...given);
       if (failure !== AGAIN) return { failure, jobs };
@@ -2139,6 +2149,8 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
   };
 
   const report = (failures: readonly InvariantFailure[]): InvariantReport => {
+    if ([...receivers.values()].some((request) => writeCounts[request]))
+      for (const [request, times] of Object.entries(otherRequests)) writeCounts[request] ||= times;
     for (const [name, times] of Object.entries({ ...stepCounts, ...faultCounts }))
       if (times) leftOut.delete(name);
     for (const { name } of plays ? defaultSteps : [])
@@ -2313,7 +2325,7 @@ export function formatInvariantReport(report: InvariantReport): string {
       const refused = report.refusedWrites[write];
       if (operation === REQUEST && !report.writes[write])
         return (
-          `No run sent anything to ${handler} in ${report.runs} runs, so a job that never sends would pass too. Add a step or a ` +
+          `No run sent anything to ${handler} in ${report.runs} runs, so a job that never sends would pass too. A connection test or a read of the service is no message. Add a step or a ` +
           `record after which something is due, or say why no run sends it: untriedWrites: { ${JSON.stringify(write)}: "<reason>" }.`
         );
       if (refused)

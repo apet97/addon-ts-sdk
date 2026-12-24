@@ -428,6 +428,45 @@ describe("a refused message", { timeout: 120_000 }, () => {
     );
     const untriedWrites = { "outside.chat request": "The rules of this suite are about pages" };
     expect((await checkInvariants({ addon, ...suite([anyRule]), untriedWrites })).ok).toBe(true);
+    // The job still never sends when something else calls the same service.
+    const connects = await checkInvariants({
+      addon: redefineAddon(addon, {
+        actions: {
+          connect: action({
+            async handler(ctx) {
+              const { chat } = (ctx as unknown as Context).outside;
+              await chat.fetch("/members");
+              return json({ ok: (await chat.fetch("/auth.test", { method: "POST" })).ok });
+            },
+          }),
+        },
+      }),
+      ...suite([anyRule]),
+      setup: async (world) => void (await world.action("/actions/connect")),
+    });
+    expect(connects).toMatchObject({ ok: false, failures: [], untried: ["outside.chat request"] });
+    // Beside a job that sends, a request of an action is what another service gets.
+    const two = defineAddon({
+      ...reminders((send) => send("ana")).definition,
+      outside: {
+        ...outside,
+        crm: { address: { url: "https://crm.example.com/api" }, sends: ["a contact"] },
+      },
+      actions: {
+        contact: action({
+          async handler(ctx) {
+            const services = ctx.outside as Record<string, { fetch: typeof fetch }>;
+            return json({ ok: (await services.crm!.fetch("/", { method: "POST" })).ok });
+          },
+        }),
+      },
+    });
+    const both = await checkInvariants({
+      addon: two,
+      ...suite([anyRule]),
+      setup: async (world) => void (await world.action("/actions/contact")),
+    });
+    expect(both.ok, formatInvariantReport(both)).toBe(true);
     // The generated suite of the projections has no rule about messages.
     expect((await checkInvariants({ addon, ...suite() })).ok).toBe(true);
   });

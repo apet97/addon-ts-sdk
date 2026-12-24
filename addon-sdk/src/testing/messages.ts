@@ -64,6 +64,8 @@ export interface WatchedMessages {
   attach(receiver: OutsideReceiver): OutsideReceiver;
   /** A person changes something now. The change can give the runs at this time more messages, or fewer. */
   changes(): void;
+  /** The service of each message that arrived, also when the service refused it. */
+  readonly arrived: readonly string[];
   /** Each job and service that had a message. A run that failed at its only message does not say how many it had. */
   senders(): MessageSender[];
   /** Whether the run whose first message was refused has ended. */
@@ -154,6 +156,7 @@ export function watchMessages(
       await ctx.sleep(HOLD_TICK_MS);
     }
   }
+  const arrived: string[] = [];
   const watched =
     <C extends Pick<AddonJobContext, "deliver" | "fence" | "now" | "sleep" | "workspaceId">>(
       job: string,
@@ -238,6 +241,7 @@ export function watchMessages(
         const accept = async () => scripted ?? own(call);
         if (!message) return accept();
         message.sent = true;
+        arrived.push(message.service);
         const first = target();
         if (message.service === first?.service && message.id === first.id) return 422;
         return first || scripted !== undefined ? accept() : answer(message, accept, call.body);
@@ -251,6 +255,7 @@ export function watchMessages(
     changes() {
       for (const run of runs) if (!run.ended) run.changed = true;
     },
+    arrived,
     senders() {
       const found = new Map<string, MessageSender>();
       for (const [run, { job, messages, ended, failed, changed }] of runs.entries())

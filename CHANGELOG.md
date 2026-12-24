@@ -768,6 +768,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- `checkInvariants` passed a job that never sends when something else called the same outside service, such as the
+  connection test of a settings page or a GET before the message. When the add-on sends with `ctx.deliver`, only a
+  message of a job counts in `report.writes` as `outside.mail request`. With several such services, a write with
+  `ctx.outside.<id>.fetch` counts too once a job was seen to send.
 - `checkInvariants` failed a right job with `concurrency: "parallel"` when the run beside it took the other messages
   each time that a service refused one: "only another run at the same time sent its other messages". The same steps come
   again at the same moments, so a repeat showed nothing. Now the runs beside it wait in the last repeat until the run
