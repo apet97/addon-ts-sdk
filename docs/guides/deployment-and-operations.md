@@ -146,8 +146,7 @@ sqlite3 addon.sqlite ".backup backup.sqlite"
 A backup needs the `ADDON_KEY` of its time. Stop the add-on, keep a copy of the present database, restore and start. With SQLite, move the present files away together. After a crash, `addon.sqlite-wal` stays, and SQLite would write its rows into the backup or break it:
 
 ```bash
-mkdir present && mv addon.sqlite* present/
-cp backup.sqlite addon.sqlite
+mkdir present && mv addon.sqlite* present/ && cp backup.sqlite addon.sqlite
 ```
 
 Then correct what happened after the backup:
