@@ -67,7 +67,7 @@ async function started() {
  * The examples whose proposal waits for the owner's approval, the first one or a new one. Remove the entry when the
  * owner has approved it: the test fails until then.
  */
-const awaitingApproval: readonly string[] = [];
+const awaitingApproval: readonly string[] = ["long-entry-flag", "short-entries"];
 
 async function refusal(promise: Promise<unknown>) {
   const error = await promise.then(
@@ -106,7 +106,10 @@ describe("request-to-add-on workflow", { timeout: 300_000 }, () => {
     expect(proposal).not.toMatch(/`tags.create` writes to Clockify .* must make it idempotent/);
     expect(proposal).toContain("- a short entry is tagged once: No entry gets two tags.");
     expect(proposal).toContain("Faults: clockify-429 on tags.create.");
-    expect(proposal).toContain("- Stored tables: none.\n");
+    // The proposal comes before the handlers, so a reader must not take "none" for "nothing is stored".
+    expect(proposal).toContain(
+      "- Stored tables of its own: none. Handlers can still keep data in `ctx.storage` and `ctx.secrets`, which this proposal does not list. Uninstall deletes it.\n",
+    );
   });
 
   it("starts with a valid manifest key when the directory name is too short for one", async () => {
@@ -462,7 +465,7 @@ describe("request-to-add-on workflow", { timeout: 300_000 }, () => {
     );
   });
 
-  it("packages a Worker preview with its wrangler.toml and names the placeholder D1 database as a blocker", async () => {
+  it("leads a Worker preview to a test deployment with its own Worker and database", async () => {
     const { directory, at } = await started();
     await symlink(modules, at("node_modules"), "dir");
     await writeFile(
@@ -490,48 +493,14 @@ describe("request-to-add-on workflow", { timeout: 300_000 }, () => {
     expect(preview.blockers).toEqual([
       "Verification has not passed for the approved files and the current code. Run --workflow verify until it passes.",
       "The approval by Reviewer was recorded unattended (--unattended), so no person confirmed it at a terminal. Have a person run --workflow approve at a terminal before deploying.",
-      "wrangler.toml has the placeholder of the D1 database ID. Run npx wrangler d1 create tag-short-entries and write the ID that it prints there. This is the database for the preview.",
+      "To make wrangler.test.toml, copy wrangler.toml and give the copy another name, another database_name and the database_id 00000000-0000-0000-0000-000000000000. Remove PUBLIC_BASE_URL, the routes and CLOCKIFY_PARENT_ORIGIN from it.",
     ]);
-    // The Worker can be deployed already, with a key that nobody saw. Another one makes its stored tokens unreadable.
-    expect(preview.deploy).toEqual([
-      "npx wrangler secret list --config dist/preview/wrangler.toml",
-      expect.stringContaining("Never replace the ADDON_KEY of a deployed Worker"),
-      // The condition stands in the line itself, for somebody who runs the lines in turn.
-      "Only if the list does not name ADDON_KEY: npx wrangler secret put ADDON_KEY --config dist/preview/wrangler.toml",
-      'npx wrangler versions upload --config dist/preview/wrangler.toml --preview-alias preview --var "PUBLIC_BASE_URL:https://preview-tag-short-entries.<subdomain>.workers.dev"',
-      expect.stringContaining(
-        "https://preview-tag-short-entries.<subdomain>.workers.dev/manifest in the developer",
-      ),
-    ]);
-    const wrangler = await readFile(at("dist/preview/wrangler.toml"), "utf8");
-    expect(wrangler.indexOf("no_bundle = true")).toBeLessThan(wrangler.indexOf("["));
-    expect(wrangler).toContain('main = "worker.js"');
+    // A version of the deployed Worker would apply the new migrations to the database of its customers.
+    expect(preview.deploy).toEqual(["npm run deploy -- --config wrangler.test.toml"]);
+    expect(preview.files).toEqual(["worker.js", "manifest.json"]);
 
-    // The project of a Worker that npm run deploy put into the production app. Its [vars] table is joined rather than
-    // repeated, with one value for each name, and its address is not that of the preview.
     const project = await readFile(at("wrangler.toml"), "utf8");
-    await writeFile(
-      at("wrangler.toml"),
-      project.replace("00000000-0000-0000-0000-000000000000", "preview-db") +
-        '\n[vars]\nPUBLIC_BASE_URL = "https://tag-short-entries.example.workers.dev"\nCLOCKIFY_PARENT_ORIGIN = "https://app.clockify.me"\nDEVELOPER_MODE = "false"\nOTHER = "kept"\n',
-    );
-    const ready = await buildPreview({ directory });
-    expect(ready.blockers).toEqual([
-      "Verification has not passed for the approved files and the current code. Run --workflow verify until it passes.",
-      "The approval by Reviewer was recorded unattended (--unattended), so no person confirmed it at a terminal. Have a person run --workflow approve at a terminal before deploying.",
-    ]);
-    const joined = await readFile(at("dist/preview/wrangler.toml"), "utf8");
-    expect(joined.match(/^\[vars\]/gm)).toHaveLength(1);
-    expect(joined).toContain(
-      '[vars]\nCLOCKIFY_PARENT_ORIGIN = "https://developer.clockify.me"\nDEVELOPER_MODE = "true"\nOTHER = "kept"\n',
-    );
-    expect(joined.match(/^(?:CLOCKIFY_PARENT_ORIGIN|DEVELOPER_MODE|PUBLIC_BASE_URL)\b/gm)).toEqual([
-      "CLOCKIFY_PARENT_ORIGIN",
-      "DEVELOPER_MODE",
-    ]);
-    expect(ready.deploy.slice(-2)).toEqual([
-      'npx wrangler versions upload --config dist/preview/wrangler.toml --preview-alias preview --var "PUBLIC_BASE_URL:https://preview-tag-short-entries.example.workers.dev"',
-      "Then add https://preview-tag-short-entries.example.workers.dev/manifest in the developer workspace's Developer Portal.",
-    ]);
+    await writeFile(at("wrangler.test.toml"), project.replaceAll("tag-short-entries", "tag-test"));
+    expect((await buildPreview({ directory })).blockers).toEqual(preview.blockers.slice(0, 2));
   });
 });

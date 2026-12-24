@@ -2,8 +2,9 @@ import { spawnSync } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { describe, expect, it, onTestFinished } from "vitest";
-import { AddonSpecError, deployAddon } from "create-clockify-addon";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { AddonSpecError, deployAddon, generateFromSpec } from "create-clockify-addon";
+import { workerConfig } from "../../create-clockify-addon/src/workflow.mjs";
 import { withWorkerVar } from "../../create-clockify-addon/src/wrangler-toml.mjs";
 import { migrate, sql } from "../src/stores/sql";
 import { createSqliteDatabase } from "../src/stores/sqlite";
@@ -16,22 +17,29 @@ const placeholder = "00000000-0000-0000-0000-000000000000";
 const databaseId = "11111111-2222-3333-4444-555555555555";
 
 /**
- * A stand-in wrangler on the project's PATH. It logs each call, knows the D1 database, finds no
- * Worker, and fails the deploy after echoing the secrets file, so the test can see what leaks.
+ * A stand-in wrangler on the project's PATH. It logs each call, knows the D1 database unless databases.json lists
+ * others, finds no Worker, and fails the deploy after echoing the secrets file, so the test can see what leaks. With
+ * url.txt, the deploy succeeds and prints that address. The database has no table, unless remote.json holds the migrations and installations.json the installations.
  */
 const fakeWrangler = `#!/bin/sh
 dir=$(cd "$(dirname "$0")/../.." && pwd)
 echo "$*" >> "$dir/wrangler.log"
 case "$1 $2" in
-  "d1 info") echo '{"uuid":"${databaseId}","name":"deploy-test"}' ;;
-  "d1 execute") cat "$dir/remote.json" 2>/dev/null || { echo "no such table: clockify_migration_digests" >&2; exit 1; } ;;
+  "d1 list") cat "$dir/databases.json" 2>/dev/null || echo '[{"uuid":"${databaseId}","name":"deploy-test"}]' ;;
+  "d1 create") echo '[[d1_databases]]'; echo 'database_id = "${databaseId}"' ;;
+  "d1 execute")
+    case "$*" in
+      *clockify_installations*) file=installations.json; table=clockify_installations ;;
+      *) file=remote.json; table=clockify_migration_digests ;;
+    esac
+    cat "$dir/$file" 2>/dev/null || { echo "no such table: $table: SQLITE_ERROR [code: 7500]" >&2; exit 1; } ;;
   "secret list") echo "workers.api.error.script_not_found [code: 10007]" >&2; exit 1 ;;
   deploy*)
     while [ $# -gt 0 ]; do
       if [ "$1" = --secrets-file ]; then cat "$2" | tee "$dir/secret.seen"; fi
       shift
     done
-    echo "deploy refused by the fake" >&2; exit 1 ;;
+    cat "$dir/url.txt" 2>/dev/null || { echo "deploy refused by the fake" >&2; exit 1; } ;;
 esac
 `;
 
@@ -169,17 +177,188 @@ describe("create-clockify-addon --deploy", { timeout: 300_000 }, () => {
     expect(Buffer.from(seen.ADDON_KEY, "base64")).toHaveLength(32);
     expect(reason).toContain("[secret]");
     expect([reason, ...lines].join("\n")).not.toContain(seen.ADDON_KEY);
+    expect(lines.join("\n")).toContain("This key exists only in the Worker deploy-test");
     // The existing D1 database was found and its ID kept in wrangler.toml.
     expect(await readFile(at("wrangler.toml"), "utf8")).toContain(`database_id = "${databaseId}"`);
     expect((await calls()).split("\n")).toEqual([
-      "d1 info deploy-test --json",
+      "d1 list --json",
       "secret list --name deploy-test --format json",
+      "d1 execute deploy-test --remote --json --command SELECT COUNT(*) AS installations FROM clockify_installations",
       expect.stringMatching(
         /^deploy --config dist\/deploy\/wrangler.toml --secrets-file \S+ --var CLOCKIFY_PARENT_ORIGIN:https:\/\/developer.clockify.me --var DEVELOPER_MODE:true$/,
       ),
     ]);
     // The bundle is built and its config points at it.
     expect(await readFile(at("dist/deploy/wrangler.toml"), "utf8")).toContain('main = "worker.js"');
+  });
+
+  it("makes no new ADDON_KEY for a database whose installations use another one", async () => {
+    const { directory, at, calls } = await project({ verify: "true" });
+    // The Worker of these installations had another name. This checkout still has the placeholder of the database.
+    const wrangler = await readFile(at("wrangler.toml"), "utf8");
+    await writeFile(
+      at("wrangler.toml"),
+      wrangler.replace('name = "deploy-test"', 'name = "renamed"'),
+    );
+    const has = (results: unknown) =>
+      writeFile(at("installations.json"), JSON.stringify([{ results, success: true, meta: {} }]));
+    await has([{ installations: 2 }]);
+    const reason = await refusal(deployAddon({ directory }));
+    expect(reason).toContain(
+      "The D1 database deploy-test has 2 installations, but the Worker renamed has no ADDON_KEY.",
+    );
+    expect(reason).toContain("Nothing was deployed.");
+    // An answer that says nothing about the installations is no reason to believe that there are none.
+    for (const answer of ["Unauthorized", "[]", '[{"results":[]}]']) {
+      await writeFile(at("installations.json"), answer);
+      expect(await refusal(deployAddon({ directory })), answer).toContain(
+        "so nobody knows whether the D1 database deploy-test has installations",
+      );
+    }
+    expect(await calls()).not.toContain("deploy --config");
+
+    await has([{ installations: 0 }]);
+    expect(await refusal(deployAddon({ directory }))).toContain("wrangler deploy failed");
+    await has([{ installations: 2 }]);
+    process.env.ADDON_KEY = Buffer.alloc(32, 7).toString("base64");
+    onTestFinished(() => {
+      delete process.env.ADDON_KEY;
+    });
+    const lines: string[] = [];
+    const deployed = await refusal(deployAddon({ directory, log: (line) => lines.push(line) }));
+    expect(deployed).toContain("wrangler deploy failed");
+    expect(JSON.parse(await readFile(at("secret.seen"), "utf8"))).toEqual({
+      ADDON_KEY: process.env.ADDON_KEY,
+    });
+    expect([deployed, ...lines].join("\n")).not.toContain(process.env.ADDON_KEY);
+    expect(lines.join("\n")).not.toContain("This key exists only in the Worker");
+  });
+
+  it("says that the database it creates has no jurisdiction, and creates none when wrangler.toml has the ID", async () => {
+    const { directory, at, calls } = await project({ verify: "true" });
+    await writeFile(
+      at("databases.json"),
+      JSON.stringify([{ uuid: "other", name: "deploy-test-2" }]),
+    );
+    const lines: string[] = [];
+    const deploy = () => refusal(deployAddon({ directory, log: (line) => lines.push(line) }));
+    await deploy();
+    expect(lines).toContain(
+      `Created the D1 database deploy-test (${databaseId}). It has no jurisdiction, such as the EU, and Cloudflare cannot add one later.`,
+    );
+    expect(await readFile(at("wrangler.toml"), "utf8")).toContain(`database_id = "${databaseId}"`);
+    await rm(at("wrangler.log"));
+    await deploy();
+    expect(await calls()).not.toMatch(/d1 (list|create)/);
+    // Without an answer about the databases, it makes no second one.
+    const text = await readFile(at("wrangler.toml"), "utf8");
+    await writeFile(at("wrangler.toml"), text.replace(databaseId, placeholder));
+    await writeFile(at("databases.json"), "Unauthorized");
+    expect(await deploy()).toContain("wrangler d1 list failed");
+    expect(await calls()).not.toContain("d1 create");
+  });
+
+  it("deploys a test Worker from a file of its own and leaves the live one alone", async () => {
+    const { directory, at, calls } = await project({ verify: "true" });
+    const template = await readFile(at("wrangler.toml"), "utf8");
+    const liveUrl = "https://hours.example.com";
+    const live =
+      template
+        .replace(placeholder, databaseId)
+        .replace("\n[[", '\nroute = "hours.example.com/*"\n\n[[') +
+      `\n[vars]\nPUBLIC_BASE_URL = "${liveUrl}"\nCLOCKIFY_PARENT_ORIGIN = "https://app.clockify.me"\n`;
+    await writeFile(at("wrangler.toml"), live);
+    const config = "wrangler.test.toml";
+    const deploy = (log?: (line: string) => void) => deployAddon({ directory, config, log });
+
+    expect(await refusal(deploy())).toBe(
+      `To make ${config}, copy wrangler.toml and give the copy another name, another database_name and the database_id ${placeholder}. Remove PUBLIC_BASE_URL, the routes and CLOCKIFY_PARENT_ORIGIN from it.`,
+    );
+    const test = template.replaceAll('name = "deploy-test"', 'name = "deploy-test-2"');
+    for (const [text, shared] of [
+      [
+        live,
+        `the Worker name deploy-test and the database_name deploy-test and the database ID ${databaseId} and the address hours.example.com`,
+      ],
+      [
+        test.replace('name = "deploy-test-2"', "name = 'deploy-test'"),
+        "the Worker name deploy-test",
+      ],
+      [
+        test.replace('database_name = "deploy-test-2"', 'database_name = "deploy-test"'),
+        "the database_name deploy-test",
+      ],
+      [
+        test.replace('database_name = "deploy-test-2"', '"database_name" = "deploy-test"'),
+        "the database_name deploy-test",
+      ],
+      [test.replace(placeholder, databaseId), `the database ID ${databaseId}`],
+      [
+        `${test}\n[[routes]]\npattern = "hours.example.com"\ncustom_domain = true\n`,
+        "the address hours.example.com",
+      ],
+    ] as const) {
+      await writeFile(at(config), text);
+      expect(await refusal(deploy())).toContain(`${config} has ${shared} of wrangler.toml, so`);
+    }
+    expect(await refusal(deployAddon({ directory, config: "../wrangler.test.toml" }))).toContain(
+      "must be a file beside wrangler.toml",
+    );
+    expect(await calls()).toBe("");
+
+    // A comment changes nothing.
+    await writeFile(at(config), `# A copy of deploy-test, hours.example.com\n${test}`);
+    await writeFile(
+      at("databases.json"),
+      JSON.stringify([{ uuid: databaseId, name: "deploy-test" }]),
+    );
+    const testId = databaseId.replace("1", "9");
+    const wrangler = await readFile(at("node_modules/.bin/wrangler"), "utf8");
+    await writeFile(
+      at("node_modules/.bin/wrangler"),
+      wrangler.replace(`database_id = "${databaseId}"`, `database_id = "${testId}"`),
+    );
+    const url = "https://deploy-test-2.hours.workers.dev";
+    await writeFile(at("url.txt"), url);
+    const asked = vi.fn(async (address: string) => {
+      expect(address).toBe(`${url}/manifest`);
+      return Response.json({});
+    });
+    vi.stubGlobal("fetch", asked);
+    onTestFinished(() => void vi.unstubAllGlobals());
+    const lines: string[] = [];
+    expect(await deploy((line) => lines.push(line))).toMatchObject({
+      worker: "deploy-test-2",
+      url,
+    });
+    expect(asked).toHaveBeenCalledOnce();
+    expect(lines.join("\n")).toContain("Deploying for a developer workspace");
+    expect(await readFile(at("wrangler.toml"), "utf8")).toBe(live);
+    const written = await readFile(at(config), "utf8");
+    expect(written).toContain(`database_id = "${testId}"`);
+    expect(written).toContain(`PUBLIC_BASE_URL = "${url}"`);
+    expect(await readFile(at("dist/deploy/wrangler.toml"), "utf8")).toContain(testId);
+    const ran = (await calls()).split("\n");
+    expect(ran.slice(0, 4)).toEqual([
+      `d1 list --json --config ${config}`,
+      `d1 create deploy-test-2 --config ${config}`,
+      `secret list --name deploy-test-2 --format json --config ${config}`,
+      `d1 execute deploy-test-2 --remote --json --command SELECT COUNT(*) AS installations FROM clockify_installations --config ${config}`,
+    ]);
+    expect(
+      ran.slice(4).every((call) => call.startsWith("deploy --config dist/deploy/wrangler.toml ")),
+    ).toBe(true);
+    // The next deploy of the same file keeps its database and its address.
+    await rm(at("wrangler.log"));
+    await deploy();
+    expect(await calls()).not.toContain("d1 create");
+
+    // A copy of the live rows must reach no workspace, so nobody may be sent for the live key or the live name.
+    await writeFile(at("installations.json"), '[{"results":[{"installations":2}]}]');
+    const copied = await refusal(deploy());
+    expect(copied).toContain("The D1 database deploy-test-2 has 2 installations");
+    expect(copied).toContain("give a new key in the environment variable ADDON_KEY");
+    expect(copied).not.toMatch(/present key|put that name back/);
   });
 
   it("refuses an address that the add-on would not start with, before it deploys", async () => {
@@ -322,6 +501,26 @@ describe("create-clockify-addon --deploy", { timeout: 300_000 }, () => {
     await refusal(deployAddon({ directory, force: true, log: (line) => lines.push(line) }));
     expect(await calls()).toContain("--var DEVELOPER_MODE:true");
     expect(lines.join("\n")).toContain("Deploying for a developer workspace");
+  });
+
+  it("keeps the logs of a new Worker with and without a database, also in the copy that a deploy sends", async () => {
+    for (const store of ["d1", "memory"] as const) {
+      const directory = await mkdtemp(join(tmpdir(), "deploy-new-"));
+      onTestFinished(() => rm(directory, { recursive: true, force: true }));
+      await generateFromSpec({
+        directory,
+        spec: { specVersion: 2, key: "logs", name: "Logs", runtime: "worker", store },
+      });
+      const text = await readFile(join(directory, "wrangler.toml"), "utf8");
+      const table = "\n\n[observability]\nenabled = true\n";
+      expect(text.endsWith(table), store).toBe(true);
+      for (const sent of [text, withWorkerVar(text, "PUBLIC_BASE_URL", "https://a.example")]) {
+        const built = workerConfig(sent, "worker.js");
+        expect(built, store).toContain(table);
+        // Wrangler reads no_bundle only above the first table.
+        expect(built.slice(0, built.search(/^\[/m)), store).toContain("\nno_bundle = true\n");
+      }
+    }
   });
 
   it("writes a variable into the one [vars] table, also when a person wrote the table", () => {

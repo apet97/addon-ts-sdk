@@ -3,6 +3,11 @@
  * can have single quotes, and a comment can follow.
  */
 
+/** The file of the deployed Worker, which wrangler reads by itself. */
+export const liveConfig = "wrangler.toml";
+/** The ID that stands in the file until the first deploy. */
+export const placeholderD1 = "00000000-0000-0000-0000-000000000000";
+
 const text = String.raw`("(?:[^"\\\n]|\\.)*"|'[^'\n]*')`;
 const end = String.raw`[ \t]*(?:#.*)?$`;
 const line = (name) =>
@@ -79,3 +84,50 @@ export function withWorkerVar(toml, name, value) {
     toml.slice(place.to)
   );
 }
+
+/** Each text with this name, in a line of its own or inside `{ … }`. */
+const allTexts = (toml, name) =>
+  [
+    ...toml.matchAll(
+      new RegExp(
+        `(?<![\\w-])${name}["']?[ \\t]*=[ \\t]*("[^"\\n]*"|'[^'\\n]*')`,
+        "g",
+      ),
+    ),
+  ].map(([, quoted]) => quoted.slice(1, -1));
+
+const address = (toml) => workerVar(toml, "PUBLIC_BASE_URL", () => undefined);
+
+/** What the file of a test deployment has in common with that of the live Worker, in words. A deploy would change it. */
+export function sharedWithLive(live, test) {
+  const [ours, theirs] = [live, test].map((toml) =>
+    toml.replace(/^[ \t]*#.*$/gm, ""),
+  );
+  const worker = tomlText(theirs, "name");
+  const names = allTexts(ours, "database_name");
+  const ids = ours.match(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/g) ?? [];
+  // The host is in PUBLIC_BASE_URL and in the route of a domain of one's own, which a deploy gives to the new Worker.
+  const host = address(ours)
+    ?.replace(/^https?:\/\//, "")
+    .replace(/[/:].*$/, "");
+  return [
+    allTexts(ours, "name").includes(worker) && `the Worker name ${worker}`,
+    ...allTexts(theirs, "database_name")
+      .filter((name) => names.includes(name))
+      .map((name) => `the database_name ${name}`),
+    ...new Set(
+      ids
+        .filter((id) => id !== placeholderD1 && theirs.includes(id))
+        .map((id) => `the database ID ${id}`),
+    ),
+    theirs.split(/[^\w.-]+/).includes(host) && `the address ${host}`,
+  ].filter(Boolean);
+}
+
+/** How to make the file of a test deployment. */
+export const testConfigSteps = (file, live) =>
+  `To make ${file}, copy ${liveConfig} and give the copy another name${
+    /database_name/.test(live)
+      ? `, another database_name and the database_id ${placeholderD1}`
+      : ""
+  }. Remove PUBLIC_BASE_URL, the routes and CLOCKIFY_PARENT_ORIGIN from it.`;

@@ -505,6 +505,17 @@ describe("the generated handler stub", () => {
     expect(stub).toContain("`${period.from}T00:00:00Z`");
   });
 
+  it("says at the call that a new entry or expense without billable is not billable", async () => {
+    const said = "without billable as not billable, also on a billable project";
+    for (const [name, record] of [
+      ["timeEntries.create", "an entry"],
+      ["timeEntries.createForUser", "an entry"],
+      ["expenses.create", "an expense"],
+    ] as const)
+      expect(await stubOf([name]), name).toContain(`Clockify saves ${record} ${said}`);
+    expect(await stubOf(["timeEntries.get", "expenses.get"])).not.toContain("as not billable");
+  });
+
   it("says at the call that the amount of an expense is in major units, and nowhere that all amounts are in minor units", async () => {
     const lines = (await stubOf(["expenses.create", "expenses.update", "workspaces.get"])).split(
       "\n",

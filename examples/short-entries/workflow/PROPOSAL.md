@@ -6,7 +6,9 @@ Review the request, the spec, the plan of API effects and the invariants below. 
 
 ## Changes since the approval
 
-The approval by Your Name on 2026-12-19T21:12:28.880Z keeps no intact copy of what it approved, so the changes are unknown. Review the whole proposal.
+The approval by repository owner, in chat on 2026-12-23, recorded by agent on 2026-12-23T01:40:20.162Z does not cover this proposal. These parts changed since then:
+
+- Changed only what the tool says about the same files. Review the whole proposal.
 
 ## Request
 
@@ -131,5 +133,5 @@ Built in: every page answers and shows names instead of IDs, one record that fai
 
 ## Risks to review
 
-- `webhooks.entries` follows time entries, and no scheduled job reads them again. A bulk edit in Clockify can send one event for each entry, or none, and Clockify stops sending a refused delivery again after 24 hours. What the add-on misses stays wrong until that entry changes again. Accept this, or add a job with `every` that uses `timeEntries.listForUser`.
+- `webhooks.entries` follows time entries, and no scheduled job reads them again. A bulk edit in Clockify can send one event for each entry, or none, and by its documentation Clockify sends a refused delivery again at most four times, the last one 72 hours later. What the add-on misses stays wrong until that entry changes again. Accept this, or add a job with `every` that uses `timeEntries.listForUser`.
 - The audit will warn about the Marketplace listing. Add to addon.spec.json: iconPath.

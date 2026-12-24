@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
+import { refuse } from "./schema.mjs";
 
 /** Where a module of a package is, seen from the project, the creator or the current folder. */
 export function locate(name, directory) {
@@ -30,8 +31,17 @@ export function load(name, directory) {
   return found?.load(found.file);
 }
 
-/** TypeScript, or undefined before npm install. */
-export const loadTypeScript = (directory) => load("typescript", directory);
+/** TypeScript, or undefined before npm install. Version 7 has no API in its package, which the checks need. */
+export function loadTypeScript(directory) {
+  const ts = load("typescript", directory);
+  if (ts && !ts.createProgram)
+    refuse(
+      "E_SPEC_PEER",
+      "typescript",
+      `This project has TypeScript ${ts.version}. The checks need TypeScript 6. Run npm install -D typescript@^6.0.3.`,
+    );
+  return ts;
+}
 
 /**
  * The environment for a command that checks a project. `node --test` marks its own processes with NODE_TEST_CONTEXT,

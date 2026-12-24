@@ -307,6 +307,19 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Changed
 
+- `workflow/PROPOSAL.md` of an add-on without tables no longer says "Stored tables: none". It says that handlers can keep
+  data in `ctx.storage` and `ctx.secrets`. The risk of an add-on that follows time entries without a job names the
+  documented repeats of a refused delivery: at most four, the last one 72 hours later. Before, it said 24 hours. An
+  approved add-on with one of these texts needs one new approval.
+- The generated `wrangler.toml` turns on `[observability]`, so Cloudflare keeps the log of the Worker. The operations
+  guide told authors to keep that table, and no project had it. Add it by hand to a project that `npm run deploy` has
+  changed.
+- The note of a new handler with `timeEntries.create`, `timeEntries.createForUser` or `expenses.create` in `uses` says
+  that Clockify saves the record as not billable when the call sends no `billable`, also on a billable project.
+- `--workflow preview` gives a Worker project the command of a test deployment,
+  `npm run deploy -- --config wrangler.test.toml`. Before, it uploaded a version of the deployed Worker, which applied
+  the new migrations to the database of its customers and told the author to replace its `ADDON_KEY`. `dist/preview` has
+  no `wrangler.toml` now. A missing `wrangler.test.toml` is a blocker that says how to make the file.
 - `create-clockify-addon` formats with Prettier 3.10.3 (before: 3.10.1), and a new project pins the same version. Both
   versions format the files of the examples the same way.
 - The SDK needs `jose` 6.3.1 or later (before: 6.2.12). It copies the header and the payload that it gives to a key
@@ -771,6 +784,14 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   has text.
 - The page script no longer sets `aria-busy` on a form that waits for its answer. "Working…" stands inside that form, and
   a screen reader may hold back the text of a busy element, so a person could hear nothing during a long action.
+- The checks of a project with TypeScript 7 end with `E_SPEC_PEER`, which names the version and the command that installs
+  TypeScript 6. Its package has no API for them, so `npm run spec:check` and `npm run verify` ended with a `TypeError`.
+- `npm run deploy` makes no new `ADDON_KEY` for a D1 database that has installations. A Worker with a new name, or one
+  that somebody had deleted, got a random key. The add-on then opened no stored token of its customers. The command
+  now stops before the deploy and says how to go on. After it makes a random key, it says that only the Worker has it.
+- `npm run deploy` finds a D1 database that exists while `wrangler.toml` still has the placeholder ID. `wrangler d1 info`
+  took the placeholder for the ID, so the command tried to create the database again and stopped. When it creates one,
+  it now says that the database has no jurisdiction, such as the EU, and that Cloudflare cannot add one later.
 - The step in the `workflow/invariants.ts` that `create-clockify-addon` writes returns when nobody is free. It acted
   as the installing user then.
 - The guide says that a job of the installation runs after `startTwin` has returned, and that `twin.addPerson` sends
@@ -1881,6 +1902,10 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 
 ### Added
 
+- `npm run deploy -- --config wrangler.test.toml` (`deployAddon({ config })`) deploys a Worker add-on a second time, as
+  its own Worker with its own database, so that you can try the next version before customers get it. The file is a copy
+  of `wrangler.toml` with other names. The command refuses a file that has the Worker name, a database or the address of
+  `wrangler.toml`.
 - `ctx.deliver` takes `notReceived: true` when a person looked at the receiver and the message is not there. With a higher
   `attempt`, a message with the status `unknown` then goes out once more under its ID, also when the spec says `leave`.
   Before, only a new ID could send it, which a receiver cannot recognize as a repeat. The add-on itself still never sends

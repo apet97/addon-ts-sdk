@@ -1303,9 +1303,9 @@ export function startAddonTunnel(options: {
 
 export interface DeployResult {
   readonly directory: string;
-  /** The Worker name from wrangler.toml. */
+  /** The Worker name from wrangler.toml, or from `config`. */
   readonly worker: string;
-  /** The deployed public origin, kept as PUBLIC_BASE_URL in wrangler.toml. */
+  /** The deployed public origin, kept as PUBLIC_BASE_URL in the same file. */
   readonly url: string;
   /** The D1 database name, when the project binds one. */
   readonly database?: string;
@@ -1322,11 +1322,17 @@ export interface DeployResult {
  * Deploy a Workers spec project with wrangler to the Worker named in wrangler.toml, then check that its
  * /manifest answers 200 and validates. It refuses (E_DEPLOY) while a decision or a question of the spec is
  * open. Without `force` it runs npm run verify first and refuses when that fails. It creates the D1 database on
- * the first deploy, sets ADDON_KEY as a Worker secret when the Worker has none, and never prints a secret.
+ * the first deploy, sets ADDON_KEY as a Worker secret when the Worker has none, and never prints a secret. It makes
+ * no new ADDON_KEY for a database that has installations.
  */
 export function deployAddon(options?: {
   readonly directory?: string;
   readonly force?: boolean;
+  /**
+   * The file of a test deployment beside wrangler.toml, such as wrangler.test.toml. It is refused when it has the Worker
+   * name, a database or the address of wrangler.toml. Default: wrangler.toml.
+   */
+  readonly config?: string;
   /** Each progress line. */
   readonly log?: (line: string) => void;
 }): Promise<DeployResult>;
@@ -1588,7 +1594,7 @@ export interface PreviewResult {
   readonly files: readonly string[];
   /** The exact deploy commands. The workflow never runs them. */
   readonly deploy: readonly string[];
-  /** What must change before a real deploy, such as a placeholder D1 ID or an unattended approval. */
+  /** What must change before a real deploy, such as a missing wrangler.test.toml or an unattended approval. */
   readonly blockers: readonly string[];
   readonly dryRun?: {
     readonly ok: boolean;

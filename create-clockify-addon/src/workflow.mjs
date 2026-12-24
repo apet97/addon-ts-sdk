@@ -86,12 +86,7 @@ import {
   unnamedRisk,
 } from "./unnamed-records.mjs";
 import { recordRisks } from "./webhook-records.mjs";
-import {
-  setsName,
-  tomlText,
-  withWorkerVar,
-  workerVar,
-} from "./wrangler-toml.mjs";
+import { liveConfig, setsName, testConfigSteps } from "./wrangler-toml.mjs";
 
 const client = "@apet97/clockify115-sdk";
 
@@ -111,6 +106,8 @@ export const workflowSteps = Object.freeze([
 ]);
 
 const previewFolder = "dist/preview";
+/** The file of the test deployment, in the command that the preview gives for a Worker. */
+const testConfig = "wrangler.test.toml";
 const outputTail = 40;
 
 const code = (value) => "`" + value + "`";
@@ -1329,8 +1326,6 @@ function freePort() {
   });
 }
 
-export const placeholderD1 = "00000000-0000-0000-0000-000000000000";
-
 /** Start the Node bundle offline with throwaway settings and compare its served manifest with manifest.json. */
 async function tryNodeBundle(bundle, manifest, { store, outside, variables }) {
   const scratch = await mkdtemp(join(tmpdir(), "clockify-preview-"));
@@ -1440,23 +1435,17 @@ export async function bundleAddon(target, out, spec) {
   return entry;
 }
 
-/**
- * The project's wrangler.toml, pointed at the built bundle, with `vars` in its one [vars] table in place of its own
- * values for these names. A name without a value is taken out.
- */
-export function workerConfig(wrangler, entry, vars = {}) {
+/** The project's wrangler.toml, pointed at the built bundle. */
+export const workerConfig = (wrangler, entry) =>
   // Top-level keys must come before the first table, so no_bundle goes right after main.
-  const bundled = wrangler.replace(
+  wrangler.replace(
     /^[ \t]*main[ \t]*=.*$/m,
     `main = "${entry}"\n# The bundle is already built; deploy it as is.\nno_bundle = true`,
   );
-  return Object.entries(vars)
-    .reverse()
-    .reduce((toml, [name, value]) => withWorkerVar(toml, name, value), bundled);
-}
 
 /**
- * Build the deployable preview bundle in dist/preview and return the exact deploy command.
+ * Build the deployable preview bundle in dist/preview and return the exact deploy command. For a Worker, this is the
+ * test deployment: a version of the deployed Worker would run on its database.
  * It never deploys. With dryRun it also starts the bundle offline and checks what it serves.
  */
 export async function buildPreview({ directory = ".", dryRun = false } = {}) {
@@ -1494,46 +1483,22 @@ export async function buildPreview({ directory = ".", dryRun = false } = {}) {
     JSON.stringify(manifest, null, 2),
   );
   if (worker) {
-    const wrangler = (await read(target, "wrangler.toml")) ?? "";
-    if (wrangler.includes(placeholderD1)) {
-      const name = tomlText(wrangler, "database_name");
+    const test = await read(target, testConfig);
+    if (test === undefined)
       blockers.push(
-        `wrangler.toml has the placeholder of the D1 database ID. Run npx wrangler d1 create ${name ?? "<name>"} and write the ID that it prints there. This is the database for the preview.`,
+        testConfigSteps(testConfig, (await read(target, liveConfig)) ?? ""),
       );
-    }
-    // PUBLIC_BASE_URL in wrangler.toml is the address of the deployed Worker, and npm run deploy keeps it. The upload
-    // gets the address of the preview in its command, so it never stands in the project.
-    const name = tomlText(wrangler, "name") ?? "<name>";
-    const [, deployed, subdomain] =
-      /^https:\/\/([^./]+)\.([a-z0-9-]+)\.workers\.dev\/?$/.exec(
-        workerVar(wrangler, "PUBLIC_BASE_URL", () => undefined) ?? "",
-      ) ?? [];
-    const account = deployed === name ? subdomain : undefined;
-    const url = `https://preview-${name}.${account ?? "<subdomain>"}.workers.dev`;
     for (const { name } of variables.filter((item) => !isWorkerSecret(item)))
-      if (!setsName(wrangler, name))
-        blockers.push(`Set ${name} under [vars] in wrangler.toml.`);
-    await writeFile(
-      join(out, "wrangler.toml"),
-      workerConfig(wrangler, entry, {
-        CLOCKIFY_PARENT_ORIGIN: "https://developer.clockify.me",
-        DEVELOPER_MODE: "true",
-        PUBLIC_BASE_URL: undefined,
-      }),
-    );
-    files.push("wrangler.toml");
+      if (!setsName(test ?? "", name))
+        blockers.push(`Set ${name} under [vars] in ${testConfig}.`);
+    const secrets = variables.filter(isWorkerSecret).map(({ name }) => name);
     deploy = [
-      `npx wrangler secret list --config ${previewFolder}/wrangler.toml`,
-      "A Worker that does not exist yet has no secrets. Never replace the ADDON_KEY of a deployed Worker: nothing can read its stored tokens then.",
-      ...[
-        "ADDON_KEY",
-        ...variables.filter(isWorkerSecret).map(({ name }) => name),
-      ].map(
-        (name) =>
-          `Only if the list does not name ${name}: npx wrangler secret put ${name} --config ${previewFolder}/wrangler.toml`,
-      ),
-      `npx wrangler versions upload --config ${previewFolder}/wrangler.toml --preview-alias preview --var "PUBLIC_BASE_URL:${url}"`,
-      `Then add ${url}/manifest in the developer workspace's Developer Portal.${account ? "" : " <subdomain> is the workers.dev subdomain of the Cloudflare account."}`,
+      ...(secrets.length
+        ? [
+            `Set ${secrets.join(", ")} in the environment of the next command. It stores them in the test Worker.`,
+          ]
+        : []),
+      `npm run deploy -- --config ${testConfig}`,
     ];
   } else {
     await writeFile(
@@ -1578,7 +1543,7 @@ CMD ["node", "${entry}"]
       ? {
           ok: (await readFile(join(out, entry), "utf8")).includes("export"),
           message:
-            "The Worker bundle was built. Run it with wrangler dev to try it; the dry run does not start workerd.",
+            "The Worker bundle was built. The dry run does not start it. npm start runs the Worker on this machine.",
         }
       : await tryNodeBundle(join(out, entry), manifest, spec);
   return {

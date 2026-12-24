@@ -38,7 +38,7 @@ export function recordRisks(spec) {
     )
     .map(
       ([id]) =>
-        `\`webhooks.${id}\` follows time entries, and no scheduled job reads them again. A bulk edit in Clockify can send one event for each entry, or none, and Clockify stops sending a refused delivery again after 24 hours. What the add-on misses stays wrong until that entry changes again. Accept this, or add a job with \`every\` that uses \`${entryList}\`.`,
+        `\`webhooks.${id}\` follows time entries, and no scheduled job reads them again. A bulk edit in Clockify can send one event for each entry, or none, and by its documentation Clockify sends a refused delivery again at most four times, the last one 72 hours later. What the add-on misses stays wrong until that entry changes again. Accept this, or add a job with \`every\` that uses \`${entryList}\`.`,
     );
 }
 

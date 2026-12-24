@@ -5,7 +5,13 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { describe, expect, it, onTestFinished } from "vitest";
-import { load, removeFolder, run } from "../../create-clockify-addon/src/project-tools.mjs";
+import { generateFromSpec } from "create-clockify-addon";
+import {
+  load,
+  loadTypeScript,
+  removeFolder,
+  run,
+} from "../../create-clockify-addon/src/project-tools.mjs";
 
 const module = pathToFileURL(
   join(process.cwd(), "../create-clockify-addon/src/project-tools.mjs"),
@@ -26,6 +32,31 @@ describe("the shared tools of the creator", () => {
     await mkdir(own, { recursive: true });
     await writeFile(join(own, "index.js"), 'module.exports = { version: "own" };');
     expect(load("typescript", directory).version).toBe("own");
+  });
+
+  it("names TypeScript 7 as the cause, which has no API for the checks", async () => {
+    const directory = await folder();
+    await generateFromSpec({
+      directory,
+      spec: { specVersion: 2, key: "types", name: "Types", runtime: "node", store: "memory" },
+    });
+    const own = join(directory, "node_modules/typescript");
+    await mkdir(own, { recursive: true });
+    await writeFile(
+      join(own, "index.js"),
+      'module.exports = { version: "7.1.2", versionMajorMinor: "7.1" };',
+    );
+    const said =
+      "E_SPEC_PEER typescript — This project has TypeScript 7.1.2. The checks need TypeScript 6. Run npm install -D typescript@^6.0.3.";
+    expect(() => loadTypeScript(directory)).toThrow(said);
+    const check = await run(
+      process.execPath,
+      [join(process.cwd(), "../create-clockify-addon/bin/create-clockify-addon.mjs"), "--check"],
+      directory,
+    );
+    expect(check).toMatchObject({ code: 1, stdout: "" });
+    expect(check.stderr).toContain(said);
+    expect(check.stderr).not.toContain("TypeError");
   });
 
   it("deletes a folder in which a process still writes its last files", async () => {

@@ -61,7 +61,7 @@ const HELP = `Usage: create-clockify-addon <directory> --request <text|@file> [-
        create-clockify-addon [directory] --impact <operation[,operation]|@drift-report.json> [--json]
        create-clockify-addon [directory] --verify
        create-clockify-addon [directory] --planted [--within <seconds>] [--part <number>/<of>] [--json]
-       create-clockify-addon [directory] --deploy [--force]
+       create-clockify-addon [directory] --deploy [--config <file>] [--force]
        create-clockify-addon [directory] --studio [--port <port>]
        create-clockify-addon [directory] --tunnel <hostname> [--tunnel-name <name>] [--port <port>]
        create-clockify-addon [directory] --host [--offline] [--screenshots <dir>] [--trigger <event>]... [--role <role>] [--plan <plan>] [--currency <code>] [--time-zone <zone>]
@@ -100,6 +100,9 @@ ${shapes.map(({ name, take }) => `                               ${name}: ${take
   --deploy                     Worker projects: run npm run verify, build, create the D1 database on the
                                first deploy, deploy with wrangler as the Worker named in wrangler.toml,
                                then check that the deployed /manifest answers 200 and validates.
+  --config <file>              With --deploy: deploy a test Worker with its own database, from a copy of
+                               wrangler.toml with other names, such as wrangler.test.toml. It refuses a file
+                               that shares a name, a database or an address with wrangler.toml.
   --force                      With --deploy: deploy even when npm run verify fails.
   --studio                     Run the add-on in the emulator with page previews, events and checks.
   --host                       Install the add-on in a simulated workspace, open each page (in Chrome with --screenshots),
@@ -359,6 +362,7 @@ try {
       within: { type: "string" },
       part: { type: "string" },
       force: { type: "boolean" },
+      config: { type: "string" },
       json: { type: "boolean" },
       studio: { type: "boolean" },
       host: { type: "boolean" },
@@ -524,12 +528,17 @@ try {
   } else if (values.deploy) {
     if (
       positionals.length > 1 ||
-      Object.keys(values).some((key) => !["deploy", "force"].includes(key))
+      Object.keys(values).some(
+        (key) => !["deploy", "force", "config"].includes(key),
+      )
     )
-      throw new Error("Use --deploy with at most one directory and --force.");
+      throw new Error(
+        "Use --deploy with at most one directory, --config and --force.",
+      );
     const result = await deployAddon({
       directory: positionals[0],
       force: values.force,
+      config: values.config,
       log: (line) => console.log(line),
     });
     if (!result.ok) process.exitCode = 1;

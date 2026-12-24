@@ -92,11 +92,12 @@ export const isWorkerSecret = ({ type }) =>
 
 /**
  * The secrets of the operator that a Worker deploy must send, taken from `env`. Refuses, by name, a variable that is
- * missing or malformed. `stored` names the secrets that the Worker has already.
+ * missing or malformed. `vars` reads the others from `file`, and `stored` names the secrets that the Worker has already.
  */
 export function workerVariables({
   spec,
   directory,
+  file,
   vars,
   env,
   stored = () => false,
@@ -118,7 +119,7 @@ export function workerVariables({
     .filter(({ name }) => values[name] || !stored(name));
   if (problems.length)
     fail(
-      `${problems.map(({ message }) => message).join(" ")} Set a secret or an address in the environment of this command, and another variable under [vars] in wrangler.toml.`,
+      `${problems.map(({ message }) => message).join(" ")} Set a secret or an address in the environment of this command, and another variable under [vars] in ${file}.`,
     );
   return Object.fromEntries(
     Object.entries(values).filter(
