@@ -70,13 +70,7 @@ export const shapes = Object.freeze([
     leave:
       "Not when the add-on must push a file to another system (SFTP, a bucket, a mail). Start that without a shape.",
     shared: {
-      "data-feeds": [
-        "icon.svg",
-        "src/handlers/actions.revoke.ts",
-        "src/handlers/actions.rotate.ts",
-        "src/lib/access.ts",
-        "src/lib/stored.ts",
-      ],
+      "data-feeds": ["icon.svg", "src/lib/access.ts", "src/lib/stored.ts"],
     },
   },
 ]);
