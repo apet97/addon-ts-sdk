@@ -632,20 +632,22 @@ try {
     const report = await checkAddonReadiness({
       directory: positionals[0],
       ...(values.plan && { plan: values.plan }),
+      // All of them take minutes, and the first failure can be there after seconds.
+      ...(!values.json && {
+        onCheck({ status, id, message, guidance }) {
+          console.log(`${status.padEnd(4)}  ${id.padEnd(19)} ${message}`);
+          if (status === "fail" && guidance)
+            console.log(`${" ".repeat(26)}Guidance: ${guidance}`);
+        },
+      }),
     });
     if (values.json) console.log(JSON.stringify(report, null, 2));
-    else {
-      for (const { status, id, message, guidance } of report.checks) {
-        console.log(`${status.padEnd(4)}  ${id.padEnd(19)} ${message}`);
-        if (status === "fail" && guidance)
-          console.log(`${" ".repeat(26)}Guidance: ${guidance}`);
-      }
+    else
       console.log(
         report.ready
           ? "\nNo check failed. This did not run npm run verify, which checks the types, the lint rules and all tests. In the Developer Portal, add the descriptions, privacy policy, screenshots and pricing yourself."
           : "\nFix each fail line, then run --ready again.",
       );
-    }
     if (!report.ready) process.exitCode = 1;
   } else if (
     values.spec !== undefined ||

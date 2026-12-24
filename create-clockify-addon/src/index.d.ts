@@ -598,6 +598,8 @@ export interface ReadinessOptions {
   readonly invariants?: boolean;
   /** Plant bugs and run the project's tests against each, which can take some minutes. Defaults to true. */
   readonly planted?: boolean;
+  /** Called with each check as soon as its verdict is there. All checks together can take minutes. */
+  readonly onCheck?: (check: ReadinessCheck) => void;
   /** Stop the checks and their processes. The call then rejects with the abort reason. */
   readonly signal?: AbortSignal;
 }

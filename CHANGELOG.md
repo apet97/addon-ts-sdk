@@ -768,6 +768,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- `--ready` prints each check when it has ended. It printed nothing until all of them had ended, for 6 minutes and more
+  in a Worker project with rules, although a failure such as an open question was known after seconds. `--json` still
+  prints one report at the end, and `checkAddonReadiness` takes `onCheck`.
 - `checkInvariants` runs an add-on with the memory store on SQLite in memory. It opened that database and then refused it
   with "The configured store does not match the database", so in a project with `store: memory` the generated test of
   the rules, and with it `npm run verify`, could not pass.

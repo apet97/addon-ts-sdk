@@ -2,7 +2,10 @@ import { spawnSync } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { expect, it, onTestFinished, vi } from "vitest";
-import { checkAddonReadiness } from "../../create-clockify-addon/src/index.mjs";
+import {
+  checkAddonReadiness,
+  type ReadinessCheck,
+} from "../../create-clockify-addon/src/index.mjs";
 import { excerpt } from "../../create-clockify-addon/src/ready.mjs";
 import {
   auditHandler,
@@ -12,6 +15,7 @@ import {
   project,
   ready,
   readinessTimeoutMs,
+  writeHandlers,
 } from "./readiness-projects";
 
 const pollMs = 20;
@@ -350,6 +354,44 @@ it.runIf(postgres)(
     controller.abort();
     expect(await outcome).toMatchObject({ name: "AbortError" });
     expect(await schemas()).toEqual([]);
+  },
+  readinessTimeoutMs,
+);
+
+it(
+  "tells each check when it has ended, so an open question shows before the add-on runs",
+  async () => {
+    const { decisions } = project;
+    const { directory, at } = await generated({
+      ...project,
+      decisions: {
+        "period.runningTimers": { ...decisions["period.runningTimers"], by: "open" },
+      },
+    });
+    await writeHandlers(at);
+    const quick = { directory, audit: false, planted: false, invariants: false };
+    const seen: ReadinessCheck[] = [];
+    const early = new AbortController();
+    const stopped = checkAddonReadiness({
+      ...quick,
+      signal: early.signal,
+      onCheck(check) {
+        seen.push(check);
+        if (check.status === "fail") early.abort();
+      },
+    });
+    await expect(stopped).rejects.toThrow();
+    expect(seen.at(-1)).toMatchObject({ id: "decisions", status: "fail" });
+
+    // The whole run tells each check once, with its last verdict.
+    const told: ReadinessCheck[] = [];
+    const report = await checkAddonReadiness({
+      ...quick,
+      onCheck: (check) => void told.push(check),
+    });
+    const byId = (checks: readonly ReadinessCheck[]) =>
+      checks.toSorted((a, b) => a.id.localeCompare(b.id));
+    expect(byId(told)).toEqual(byId(report.checks));
   },
   readinessTimeoutMs,
 );
