@@ -1069,7 +1069,7 @@ a Worker project answers 503. The log names everything that is missing or wrong.
 ## Runtime commands
 
 - Node projects run `npm start`, which listens on `PORT` or `8080`. `PORT` must be an integer from `0` through
-  `65535`; `0` asks the OS for a free port.
+  `65535`; `0` asks the OS for a free port. The address is `127.0.0.1`; in a container, set `LISTEN_HOST=0.0.0.0`.
 - Worker projects run `npm start`, which runs `wrangler dev` with the generated `wrangler.toml`.
 
 Both serve `GET /manifest` and `GET /healthz`. On `SIGTERM` or `SIGINT`, Node waits for active requests and jobs

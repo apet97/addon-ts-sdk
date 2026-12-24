@@ -93,7 +93,7 @@ The SDK stores each installation with encrypted tokens, checks the token of each
 npm start
 ```
 
-`PORT` must be a decimal integer in `0..65535`. The default is `8080`. With `PORT=0`, the OS assigns a free port.
+`PORT` must be a decimal integer in `0..65535`. The default is `8080`. With `PORT=0`, the OS assigns a free port. The add-on listens on `127.0.0.1`. In a container, set `LISTEN_HOST=0.0.0.0`.
 
 In a second terminal, request `GET /manifest`:
 

@@ -305,6 +305,8 @@ const variables = {
   ADDON_KEY_NEW:
     "The next `ADDON_KEY`, only while you change the key: the start saves all stored tokens and secrets with it.",
   PORT: "The listen port. The default is 8080. `0` takes a free port.",
+  LISTEN_HOST:
+    "The listen address. The default is `127.0.0.1`, for a proxy on the same machine. A container needs `0.0.0.0`.",
   DATABASE_URL: "The PostgreSQL connection URL.",
   DATABASE_PATH: "The SQLite file.",
   ALLOW_EPHEMERAL_STORAGE:

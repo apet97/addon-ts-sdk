@@ -12,6 +12,7 @@ On Node, `npm start` runs `node --env-file-if-exists=.env --import tsx src/index
 | `DEVELOPER_MODE` | Node, Worker | `true` only with the parent origin `https://developer.clockify.me`. Startup refuses any other pair. |
 | `ADDON_KEY_NEW` | Node, Worker | The next `ADDON_KEY`, only while you change the key: the start saves all stored tokens and secrets with it. |
 | `PORT` | Node | The listen port. The default is 8080. `0` takes a free port. |
+| `LISTEN_HOST` | Node | The listen address. The default is `127.0.0.1`, for a proxy on the same machine. A container needs `0.0.0.0`. |
 | `DATABASE_URL` | Node | The PostgreSQL connection URL. |
 | `DATABASE_PATH` | Node | The SQLite file. |
 | `ALLOW_EPHEMERAL_STORAGE` | Node, Worker | `true` keeps data in memory when no database is set. The data is lost when the process stops. Local development only. |

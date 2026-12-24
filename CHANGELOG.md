@@ -732,6 +732,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- The Docker preview of a Node add-on answers on its published port. `serve` listened on 127.0.0.1 of the container, which
+  Docker does not reach. `serve` reads its listen address from `LISTEN_HOST`, which the Dockerfile of
+  `--workflow preview` sets to 0.0.0.0. The default stays 127.0.0.1. A variable of an add-on cannot have this name.
 - `--workflow propose` formats `workflow/request.md`, as it does the invariants. Before, `npm run format` changed an untidy
   request after the approval, and a person had to approve the same words again.
 - The settings form of Add-on Studio shows the values that the add-on has stored, also after a restart, a change of the
