@@ -391,7 +391,8 @@ describe("which add-ons and handlers use an operation", { timeout: 300_000 }, ()
         `  jobs.lone (job, started by lifecycle.installed)\n${read("jobs.lone")}`,
         `  links.sheet (link page)\n${read("links.sheet")}`,
         `  links.sheet.submit (form of a link page)\n${read("links.sheet.submit")}`,
-        "  settings lists timeEntries.get in uses, but no call was found. Read the handler.",
+        // A variable of type any that starts as ctx.clockify is still the client.
+        `  settings (settings page)\n    read  timeEntries.get at ${at("settings", 6)}`,
         "  actions.tidy lists timeEntries.get in uses, but no call was found. Read the handler.",
         `  actions.tidy picks an operation by a computed name at ${at("actions.tidy")}. Read that line.`,
       ].toSorted(),
@@ -399,6 +400,11 @@ describe("which add-ons and handlers use an operation", { timeout: 300_000 }, ()
     expect(end).toBe("1 of 1 add-ons uses them.");
 
     // Without a call that the tool sees, the last line does not say that the add-on is free of the operation.
+    const settings = join(directory, "src/handlers/settings.ts");
+    await writeFile(
+      settings,
+      (await readFile(settings, "utf8")).replace("timeEntries.get(", 'timeEntries["ge" + "t"]('),
+    );
     await writeFile(
       join(directory, "addon.spec.json"),
       JSON.stringify({
