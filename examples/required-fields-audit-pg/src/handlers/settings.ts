@@ -23,7 +23,7 @@ const handler: ComponentHandler<"settings"> = async (ctx) => {
     .map((row) => {
       const userId = sqlText(row.user_id, "user_id");
       return {
-        name: names.get(userId) ?? userId,
+        name: names.get(userId) ?? "Someone who left the workspace",
         missing: sqlInt(row.missing, "missing"),
       };
     })

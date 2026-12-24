@@ -1,5 +1,5 @@
 import type { WorkspaceData } from "@apet97/clockify-addon-sdk/define";
-import { CONFIG, PEOPLE } from "./periods.js";
+import { CONFIG, PEOPLE, SYSTEM } from "./periods.js";
 
 /** Who may do what, and where confirmed periods go. Only an admin changes it, on the settings page. */
 export interface People {
@@ -13,9 +13,10 @@ export interface People {
   readonly names?: Readonly<Record<string, string>>;
 }
 
-/** The name of a person with a duty, or the ID when no save found one. */
+/** The name of a person with a duty, or of the add-on itself. An ID in its place would tell the reader nothing. */
 export function nameOf({ names }: People, userId: string): string {
-  return names?.[userId] ?? userId;
+  if (userId === SYSTEM) return SYSTEM;
+  return names?.[userId] ?? "Someone without a stored name";
 }
 
 const NOBODY: People = { managers: [], payroll: [], destination: "" };

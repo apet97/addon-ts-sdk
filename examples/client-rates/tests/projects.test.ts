@@ -395,6 +395,25 @@ test("a deleted project or client leaves the page, and a project that a list mis
   assert.deepEqual(await lab.rows(RATES), []);
 });
 
+test("the page shows no ID for a client that is deleted and a person who is gone, before the next comparison", async (t) => {
+  const lab = await startLab(t);
+  const acme = await lab.client("Acme");
+  await lab.save(acme, 60, lab.other);
+  const { clients, users } = lab.state;
+  clients.splice(
+    clients.findIndex(({ id }) => id === acme),
+    1,
+  );
+  users.splice(
+    users.findIndex(({ id }) => id === lab.other),
+    1,
+  );
+  assert.deepEqual(
+    (await lab.rows(RATES)).map((cells) => cells.slice(0, 2)),
+    [["A deleted client", "Someone who left the workspace"]],
+  );
+});
+
 test("every project of a long list gets the rate, and the page shows each one in parts", async (t) => {
   const lab = await startLab(t);
   const acme = await lab.client("Acme");

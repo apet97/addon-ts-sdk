@@ -761,6 +761,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- Three examples show words in place of a bare ID when a record is gone: `required-fields-audit` for a person who left
+  the workspace, `client-rates` for such a person and for a client that was deleted before the next comparison, and
+  `approval-payroll` for a person of whom its settings have no name. `checkInvariants` fails a page that shows such an
+  ID.
 - `approval-payroll`: the hourly check reads the week of a person again before it calls it changed. It reads half a
   year of a person in pages, and an entry that somebody deleted between two pages hid an entry of another week. That
   week lost its approval, or was flagged as changed after the export, although nobody had touched it.
