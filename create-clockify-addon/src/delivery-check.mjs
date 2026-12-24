@@ -1,6 +1,6 @@
 import { onSchedule, visitHandler } from "./job-starts.mjs";
 import { isChoice } from "./resource-flow.mjs";
-import { bare, returned } from "./syntax.mjs";
+import { bare, returned, wraps } from "./syntax.mjs";
 
 const decision = "delivery.lostAnswer";
 /** Functions of the language and the kit that give each value of a list to a function, and drop or hand on its answer. */
@@ -81,12 +81,128 @@ function answersIn(analysis, input, seen = new Set()) {
     .flatMap((each) => returned(ts, each).flatMap(of));
 }
 
-/** What makes the ID of a message another one in each call: the time or a random part. */
-function changesIn(analysis, input, inMessage, instant = true) {
+/** Whether one node is inside another one. */
+const holds = (outer, node) => outer.pos <= node.pos && node.end <= outer.end;
+
+/** Every other place in its file that names the same variable or function. */
+function usesOf({ ts, checker }, name) {
+  const symbol = checker.getSymbolAtLocation(name);
+  const uses = [];
+  const look = (node) => {
+    if (
+      ts.isIdentifier(node) &&
+      node.text === name.text &&
+      node !== name &&
+      [
+        checker.getSymbolAtLocation(node),
+        checker.getShorthandAssignmentValueSymbol(node.parent),
+      ].includes(symbol)
+    )
+      uses.push(node);
+    ts.forEachChild(node, look);
+  };
+  look(name.getSourceFile());
+  return uses;
+}
+
+/**
+ * Where the function that declares a value comes to `node`: the node itself, and for one in a function inside it each
+ * place that calls or hands on that function. A function without a name runs where it stands. Code that only keeps a
+ * function can run it later, so with `last` such a node stays where it is, and nothing is known to come after it.
+ */
+function reachedAt(analysis, node, value, last = false, seen = new Set()) {
+  const { ts } = analysis;
+  const around = ts.findAncestor(node.parent, ts.isFunctionLike);
+  if (
+    !around ||
+    holds(around, value) ||
+    !ts.findAncestor(around.parent, ts.isFunctionLike)
+  )
+    return [node];
+  if (seen.has(around)) return [];
+  seen.add(around);
+  const { name } = ts.isVariableDeclaration(around.parent)
+    ? around.parent
+    : around;
+  const uses =
+    name && ts.isIdentifier(name) ? usesOf(analysis, name) : [around];
+  return uses.flatMap((use) => {
+    let at = use;
+    while (wraps(ts, at.parent)) at = at.parent;
+    const call = ts.isCallExpression(at.parent) ? at.parent : undefined;
+    const isCalled = call?.expression === at;
+    if (last && !isCalled && !(call && overEach.has(calledName(ts, call))))
+      return [node];
+    return reachedAt(analysis, isCalled ? call : at, value, last, seen);
+  });
+}
+
+/**
+ * Whether a loop comes to `use` only in another round than to `send`, because the round of the send ends before it or
+ * takes another branch. With a value from before the loop, an earlier round can have stored it.
+ */
+function inOtherRound({ ts }, use, send, value) {
+  const loop = ts.findAncestor(
+    send,
+    (node) => ts.isIterationStatement(node, false) && holds(node, use),
+  );
+  if (!loop || holds(loop, value)) return false;
+  const ends = (statement) =>
+    statement &&
+    (ts.isReturnStatement(statement) ||
+      ts.isThrowStatement(statement) ||
+      ts.isContinueStatement(statement) ||
+      (ts.isBreakStatement(statement) &&
+        ts.isIterationStatement(
+          ts.findAncestor(
+            statement,
+            (node) =>
+              ts.isIterationStatement(node, false) ||
+              ts.isSwitchStatement(node),
+          ),
+          false,
+        )));
+  for (let part = send; part !== loop.statement; part = part.parent) {
+    if (holds(part, use)) return false;
+    const { parent } = part;
+    if (
+      ts.isIfStatement(parent) &&
+      part !== parent.expression &&
+      holds(parent, use)
+    )
+      return true;
+    if (ts.isBlock(part) && ends(part.statements.at(-1))) return true;
+  }
+  return false;
+}
+
+/** Whether the code comes to a use of a value only after the send: a run that stops between the two forgets the value. */
+function isLate(analysis, use, send, value) {
+  const { ts } = analysis;
+  const around = (node) => ts.findAncestor(node.parent, ts.isFunctionLike);
+  const sends = reachedAt(analysis, send, value, true);
+  return (
+    sends.length > 0 &&
+    reachedAt(analysis, use, value).every((at) =>
+      sends.every(
+        (sent) =>
+          at.pos >= sent.end &&
+          around(at) === around(sent) &&
+          !inOtherRound(analysis, at, sent, value),
+      ),
+    )
+  );
+}
+
+/**
+ * What makes the ID of a message another one in each call: the time or a random part. `message` tells whether a node is
+ * in a message, and holds the `send` that the ID goes into. `through` holds the values of the names that led here.
+ */
+function changesIn(analysis, input, message, instant = true, through = []) {
   const { ts, checker } = analysis;
   const node = bare(ts, input);
   const of = (part, keeps = instant) =>
-    changesIn(analysis, part, inMessage, keeps);
+    changesIn(analysis, part, message, keeps, through);
   if (ts.isTemplateExpression(node))
     return node.templateSpans
       .map(({ expression }) => of(expression))
@@ -124,43 +240,48 @@ function changesIn(analysis, input, inMessage, instant = true) {
     !(from.parent.flags & ts.NodeFlags.Const)
   )
     return;
-  const sent = sendOf(analysis, node);
-  let elsewhere = false;
-  const look = (use) => {
-    // The code that follows the send in its function comes too late: a run that stops between the two forgets the ID.
-    if (sent && use.pos >= sent.end && use.end <= sent.within.end) return;
-    if (
-      ts.isIdentifier(use) &&
-      use.text === node.text &&
-      use !== from.name &&
-      !inMessage(use) &&
-      [
-        checker.getSymbolAtLocation(use),
-        checker.getShorthandAssignmentValueSymbol(use.parent),
-      ].includes(symbol)
-    )
-      elsewhere = true;
-    ts.forEachChild(use, look);
+  /** Whether a use only makes the next name of the ID. A function that gets the value there can store it. */
+  const isPart = (use) => {
+    const next = through.find((value) => holds(value, use));
+    let part = use;
+    while (part !== next && next) {
+      const { parent } = part;
+      if (
+        ts.isCallExpression(parent) &&
+        parent.expression !== part &&
+        !keepsInstant.has(calledName(ts, parent))
+      )
+        return false;
+      part = parent;
+    }
+    return Boolean(next);
   };
-  look(from.getSourceFile());
-  return elsewhere ? undefined : of(from.initializer);
+  const { inMessage, send } = message;
+  const elsewhere = usesOf(analysis, from.name).some(
+    (use) =>
+      !inMessage(use) &&
+      !isPart(use) &&
+      !(send && isLate(analysis, use, send, from)),
+  );
+  return elsewhere
+    ? undefined
+    : changesIn(analysis, from.initializer, message, instant, [
+        ...through,
+        from.initializer,
+      ]);
 }
 
-/** The call of `ctx.deliver` that a value goes into, with its end and the function around it. */
+/** The call of `ctx.deliver` that a value goes into. */
 function sendOf({ ts, checker }, node) {
-  let call = node.parent;
-  while (call && !ts.isCallExpression(call) && !ts.isFunctionLike(call))
-    call = call.parent;
-  if (
-    !call ||
-    !ts.isCallExpression(call) ||
-    !isDeliver(checker, call.expression)
-  )
-    return;
-  let within = call.parent;
-  while (!ts.isFunctionLike(within) && !ts.isSourceFile(within))
-    within = within.parent;
-  return { end: call.end, within };
+  const call = ts.findAncestor(
+    node.parent,
+    (up) => ts.isCallExpression(up) || ts.isFunctionLike(up),
+  );
+  return call &&
+    ts.isCallExpression(call) &&
+    isDeliver(checker, call.expression)
+    ? call
+    : undefined;
 }
 
 /** A message that nobody learns about, or that no later call can find again. */
@@ -191,7 +312,9 @@ function messageFindings(analysis, item, node) {
       if (isMessage(up)) return true;
     return false;
   };
-  const changes = value && changesIn(analysis, value, inMessage);
+  const changes =
+    value &&
+    changesIn(analysis, value, { inMessage, send: sendOf(analysis, value) });
   if (!changes) return [];
   const at = where(value);
   return [

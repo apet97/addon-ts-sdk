@@ -218,7 +218,7 @@ which writes were sent, so that the next run leaves them out. A webhook has the 
 failed delivery again. `writeOnce` in its handler helps only when an answer is lost. So let the handler insert a row with
 a unique key (`ON CONFLICT DO NOTHING`), which also covers two deliveries at the same time, and start a job that sends the
 write. In a job, send a new record with `ctx.processRow`, which stores the key before the send. `--check` reports such a
-write of a job or a webhook without a helper as `E_BARE_WRITE`.
+write of a job, a webhook or an incoming call without a helper as `E_BARE_WRITE`.
 
 An update replaces the record, or a whole list such as the members of a project. Clockify resets what the body leaves
 out, and its answer does not say so: `projects.update` with a name and a rate makes the project private and not

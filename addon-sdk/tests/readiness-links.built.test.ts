@@ -147,6 +147,66 @@ it(
 );
 
 it(
+  "warns about an incoming call that nothing tried, until a test of the project sends one with success",
+  async () => {
+    const incoming = {
+      specVersion: 2,
+      key: "crm-calls",
+      name: "CRM calls",
+      runtime: "node",
+      store: "sqlite",
+      components: { crm: { type: "sidebar", accessLevel: "ADMINS", actions: { connect: {} } } },
+      links: { deals: { feed: true, submit: true } },
+    };
+    const project = (submit: string) => async (at: At) => {
+      const connect = "components.crm.actions.connect";
+      for (const [name, text] of Object.entries({
+        [connect]: handlerFile(
+          "Action",
+          connect,
+          'return { message: await ctx.links.url("deals", { subject: "crm" }) };',
+        ),
+        "links.deals": handlerFile(
+          "Link",
+          "links.deals",
+          "return json({ ok: true });",
+          define("json"),
+        ),
+        "links.deals.submit": handlerFile("LinkSubmit", "links.deals.submit", submit),
+      }))
+        await writeFile(at(`src/handlers/${name}.ts`), text);
+      await writeFile(
+        at("tests/deals.test.ts"),
+        `import { test } from "node:test";
+import { startTwin } from "./twin.js";
+test("a deal comes in", async (t) => {
+  const twin = await startTwin(t);
+  const { body } = await twin.call("/actions/connect", { method: "POST", body: {} });
+  await twin.open((body as { message: string }).message, { id: 7 }).catch(() => undefined);
+});
+`,
+      );
+    };
+    const [broken, right] = await Promise.all([
+      ready(
+        incoming,
+        project('if (ctx.now() > 0) throw new Error("broken"); return { ok: true };'),
+      ),
+      ready(incoming, project("return { ok: ctx.body !== undefined };")),
+    ]);
+    expect(broken.found("links.open")).toMatchObject({
+      status: "warn",
+      message: expect.stringContaining("cannot know what the sender writes: POST /links/deals."),
+    });
+    expect(right.found("links.open")).toMatchObject({
+      status: "pass",
+      message: expect.stringContaining("Your own tests show the calls of another system."),
+    });
+  },
+  readinessTimeoutMs,
+);
+
+it(
   "fails a link page that breaks, and one whose form breaks",
   async () => {
     const broken = 'if (ctx.now() > 0) throw new Error("broken page");';

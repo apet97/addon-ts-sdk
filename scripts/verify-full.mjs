@@ -81,7 +81,9 @@ function lane(name, { cmd, args }) {
         CLOCKIFY_API_KEY: "",
         CLOCKIFY_WORKSPACE_ID: "",
         CLOCKIFY_ADDON_TOKEN: "",
-        FORCE_COLOR: "0",
+        // Any FORCE_COLOR, also "0", makes TypeScript colour its output, and tests compare that text.
+        NO_COLOR: "1",
+        FORCE_COLOR: undefined,
       },
     });
     child.stdout.on("data", (d) => chunks.push(d));

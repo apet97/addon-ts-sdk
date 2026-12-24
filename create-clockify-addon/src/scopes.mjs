@@ -33,7 +33,14 @@ import { rowFindings } from "./row-scope.mjs";
 import { clientless, givesReason, refuse } from "./schema.mjs";
 import { storedTables } from "./stored-tables.mjs";
 import { handlerStubs, logicSlots } from "./stubs.mjs";
-import { bare, elementName, memberName, returned, wraps } from "./syntax.mjs";
+import {
+  bare,
+  elementName,
+  givenValue,
+  memberName,
+  returned,
+  wraps,
+} from "./syntax.mjs";
 import { timeChecks } from "./time-checks.mjs";
 import { timeText, timeTextAdvice } from "./time-text.mjs";
 import { valueReader } from "./values.mjs";
@@ -637,11 +644,41 @@ function analyse(ts, directory, catalog, library = false) {
     const [name, row] = fieldRead(node);
     return name === "amount" && isReportRow(row) ? name : undefined;
   }
-  /** The report row whose `id` a node reads, if it does. `row._id ?? row.id` is right. */
+  /**
+   * Whether the code takes `_id` of the same row where `id` is missing: `row._id ?? row.id`, a choice between the two,
+   * `{ id = row._id }`, or a pattern with both. A comparison or an object that only names `_id` beside it does not.
+   */
+  function takesRealId(node) {
+    /** The text of the row, which a pattern does not name in its elements. */
+    const row = node.expression && bare(ts, node.expression).getText();
+    const reads = (part) =>
+      ts.isConditionalExpression(part)
+        ? reads(part.whenTrue) || reads(part.whenFalse)
+        : (memberName(ts, part) === "_id" &&
+            [undefined, bare(ts, part.expression).getText()].includes(row)) ||
+          Boolean(ts.forEachChild(part, reads));
+    if (ts.isBindingElement(node))
+      return (
+        Boolean(node.initializer && reads(node.initializer)) ||
+        node.parent.elements.some(
+          (element) => elementName(ts, element) === "_id",
+        )
+      );
+    const { BarBarToken, QuestionQuestionToken } = ts.SyntaxKind;
+    const isPart = (child, { operatorToken, condition }) =>
+      operatorToken
+        ? [BarBarToken, QuestionQuestionToken].includes(operatorToken.kind)
+        : Boolean(condition) && child !== condition;
+    let whole = node;
+    while (wraps(ts, whole.parent) || isPart(whole, whole.parent))
+      whole = whole.parent;
+    return reads(whole);
+  }
+  /** The report row whose `id` a node reads, if it does. */
   function rowId(node) {
     const [name, row] = fieldRead(node);
-    if (name !== "id" || /\b_id\b/.test(node.parent.getText())) return;
-    return reportRows[reportRow(row)];
+    const kind = name === "id" && reportRows[reportRow(row)];
+    return kind && !takesRealId(node) ? kind : undefined;
   }
 
   /** The values that the code assigns to a variable after its declaration. */
@@ -711,12 +748,10 @@ function analyse(ts, directory, catalog, library = false) {
     if (dayWindows.includes(dayHelper(node)))
       return name === "start" || name === "end";
     if (ts.isObjectLiteralExpression(node))
-      return node.properties.some(
-        (item) =>
-          ts.isPropertyAssignment(item) &&
-          item.name.getText() === name &&
-          isDayStart(item.initializer, seen),
-      );
+      return node.properties.some((item) => {
+        const value = givenValue(ts, item, name);
+        return value && isDayStart(value, seen);
+      });
     return sourcesOf(node).some((item) => isDayBound(item, name, seen));
   }
   /** Whether an expression is the start of a local day: what a day helper gives, as text, a Date or milliseconds. */
@@ -755,7 +790,7 @@ function analyse(ts, directory, catalog, library = false) {
         return node.arguments.some((item) => isDayStart(item, seen));
     }
     if (ts.isIdentifier(node)) {
-      const declaration = checker.getSymbolAtLocation(node)?.valueDeclaration;
+      const declaration = declarationOf(node);
       if (
         declaration &&
         ts.isBindingElement(declaration) &&
@@ -871,16 +906,16 @@ function analyse(ts, directory, catalog, library = false) {
     const property = (argument, key) => {
       const object = argument && bare(ts, argument);
       return object && ts.isObjectLiteralExpression(object)
-        ? object.properties.find(
-            (item) =>
-              ts.isPropertyAssignment(item) && item.name.getText() === key,
-          )?.initializer
+        ? object.properties
+            .map((item) => givenValue(ts, item, key))
+            .find(Boolean)
         : undefined;
     };
     if (name === "timeEntriesIn") {
       const options = call.arguments[2];
       const types =
         options && member(checker.getTypeAtLocation(options), "types", options);
+      const written = property(options, "types");
       const element =
         types && checker.getIndexTypeOfType(types, ts.IndexKind.Number);
       const reading =
@@ -897,7 +932,7 @@ function analyse(ts, directory, catalog, library = false) {
         reading && {
           decision: "period.entryTypes",
           reading,
-          how: `timeEntriesIn with types: ${property(options, "types")?.getText() ?? checker.typeToString(types)}`,
+          how: `timeEntriesIn with types: ${written && !ts.isIdentifier(written) ? written.getText() : checker.typeToString(types)}`,
         }
       );
     }
@@ -1777,7 +1812,7 @@ function scopeFindings(
  * nobody reads although an open run can refuse it (`// start-unread: <reason>`), an update that resets what its body
  * leaves out (`// partial-update: <reason>`), a CSV file that the code writes without `csv` (`// raw-csv: <reason>`),
  * a list of which the code reads only the first page
- * (`// first-page: <reason>`), a write of a job or a webhook that Clockify applies again each time that it comes
+ * (`// first-page: <reason>`), a write of a job, a webhook or a feed that Clockify applies again each time that it comes
  * (`// bare-write: <reason>`), and a write that a helper sends again and that the code does not show
  * (`// stale-resend: <reason>`). The result lists the accepted ones as escapes.
  * So is a handler that nobody wrote: it still has the code of the generated stub.

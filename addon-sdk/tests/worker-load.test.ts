@@ -239,6 +239,58 @@ it("follows the schedules through a week, and fails a job that has too much to d
   });
 });
 
+it("tries 2,000 people at the hour of the week at which a job has its work, or says that it could not", async () => {
+  const time = vi.spyOn(performance, "now").mockReturnValue(0);
+  onTestFinished(() => time.mockRestore());
+  const monday = Date.UTC(2026, 10, 9);
+  const hourMs = 3_600_000;
+  const week = 168 * hourMs;
+  /** The verdict about two jobs. `report` has its work at one hour, and later it does it `again` or has done it. */
+  const checked = async (again: boolean) => {
+    let now = monday;
+    let large = false;
+    const work = () => {
+      const due = (now - monday) % week === 9 * hourMs && (again || now < monday + week);
+      return large && due ? stopped("", 128) : run(due ? 304 : 2);
+    };
+    const start = async (at: number) => {
+      now = at;
+      return [[run(1)], [work()]];
+    };
+    return peopleCheck(
+      ["other", "report"].map((job) => ({ job, worked: true })),
+      async (jobs: { job: string }[]) => jobs.map(({ job }) => [job === "other" ? run(1) : work()]),
+      {
+        week: {
+          steps: 168,
+          unit: "hour",
+          now: () => now,
+          next: (step: number) => start(monday + (step + 1) * hourMs),
+          again: (at: number) => start(at + week),
+          follow: () => start(now + hourMs / 60),
+        },
+        withoutStop: (act: () => Promise<unknown>) => act(),
+        async asIf(times: number, act: () => Promise<unknown>) {
+          expect(times).toBe(2_000 / 300);
+          large = true;
+          await act();
+        },
+        done: async () => "",
+      },
+    );
+  };
+  expect(await checked(true)).toMatchObject({
+    status: "warn",
+    message: expect.stringContaining("would not come to their end: report (304 queries"),
+  });
+  expect(await checked(false)).toMatchObject({
+    status: "pass",
+    message: expect.stringContaining(
+      "did not try these with 2,000 people, because they had little to do when it started them once more: report.",
+    ),
+  });
+});
+
 it("ends the week when its time is up, and says how many hours it saw", async () => {
   const { status, message, steps } = await weekVerdict(4_000, () => run(300));
   expect(status).toBe("pass");

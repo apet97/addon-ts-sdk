@@ -362,7 +362,7 @@ derive the exact sorted set from all handlers. If supplied, it must match.
 | `E_STALE_RESEND`                                   | Give `writeOnce` a `read` that reads the record last, and build the body from what it returns. An update that waits after a 429, or after another call, would overwrite what a person changed meanwhile.                                                                                |
 | `E_PARTIAL_UPDATE`                                 | Build the body with the helper that the message names, such as `projectUpdate.body(current, …)`. Clockify resets what the body leaves out. A `// partial-update: <reason>` comment accepts a body that the check misjudges.                                                             |
 | `E_FIRST_PAGE`                                     | Read the whole list with `listAll`, or ask for the next pages of a report. Clockify's rows do not say that there are more. A `// first-page: <reason>` comment accepts a list of which one page is enough.                                                                              |
-| `E_BARE_WRITE`                                     | Send a new record with `ctx.processRow` and a change with `writeOnce`, in a webhook from a job that it starts. A job runs again after an error, Clockify sends a failed delivery again, and each repeat is applied. A `// bare-write: <reason>` comment accepts a harmless repeat.      |
+| `E_BARE_WRITE`                                     | Send a new record with `ctx.processRow` and a change with `writeOnce`, in a webhook or a `feed` link from a job that it starts. A job runs again after an error, a sender repeats a failed call, and each is applied. A `// bare-write: <reason>` comment accepts a harmless repeat.    |
 | `E_HOURS_FRACTION`                                 | Convert a limit in hours with `hoursToMilliseconds`. A product such as `8.2 * 3600000` is not a whole number. A `// hours-fraction: <reason>` comment accepts a product that is no such limit.                                                                                          |
 | `E_ROUNDED_AMOUNT`                                 | Read the money of a detailed report row with `detailedAmount`. Clockify rounds `amount`, so its sum differs from the total.                                                                                                                                                             |
 | `E_REPORT_ROW_ID`                                  | Read the ID of a report group from `_id`, and of a detailed or expense row with `detailedRowId`. Clockify sends no `id` there, although the type has one.                                                                                                                               |
@@ -558,8 +558,8 @@ that a tool can read. The checks are:
   An update whose body leaves out a field that Clockify then resets fails with
   `E_PARTIAL_UPDATE` (`// partial-update: <reason>`), and a call that reads the
   first page of a list and never the next one with `E_FIRST_PAGE`
-  (`// first-page: <reason>`). A write of a job or a webhook that Clockify applies
-  again each time that it comes, sent without `writeOnce`, fails with `E_BARE_WRITE`
+  (`// first-page: <reason>`). A write of a job, a webhook or a link with `feed` that
+  Clockify applies again each time that it comes, sent without `writeOnce`, fails with `E_BARE_WRITE`
   (`// bare-write: <reason>`).
   A limit in hours with a fraction fails with `E_HOURS_FRACTION`, unless a
   `// hours-fraction: <reason>` comment above it says why the number is whole or
@@ -663,8 +663,10 @@ that a tool can read. The checks are:
   the page. A link page or a form that answers HTTP 500 fails, and so does a feed
   with a calendar (`text/calendar`) in which two events have the same `UID` or one
   ends before it starts. A link page to which
-  the run made no link is a warning, because nothing shows that it opens. An add-on
-  without `links` has no such line.
+  the run made no link is a warning, because nothing shows that it opens. So is a
+  link with `feed` and `submit` whose call no test of the project sent with success:
+  the check cannot know what the other system writes. An add-on without `links` has
+  no such line.
 - `names.escaped`: in the emulator, the name of each client, project, task and
   person and the description of each time entry end with `&lt;b&gt;"Avalon's"`. A
   page, a link page or an HTML message to an outside service that turns this into
@@ -724,8 +726,9 @@ that a tool can read. The checks are:
   with 300 fails too, for example because D1 takes at most 100 parameters in one
   query. The check gives the error of the job, and the weekday and hour when it
   failed in that week. A job that sends about one query for each person runs once
-  more, and there the kit stops it as early as with 2,000 people. A warning names
-  one whose next runs would then not do the rest.
+  more, at the hour of the week at which it sent the most, and there the kit stops
+  it as early as with 2,000 people. A warning names one whose next runs would then
+  not do the rest. The line says so when a job had nothing to do in that run.
 - `work.seen`: names each write to Clockify that the run saw, with its number and
   its money as Clockify shows it, such as `1 expense of 2,500.00 USD`. Compare the
   amount with the one that you meant. When the run saw none of

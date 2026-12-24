@@ -3,6 +3,7 @@
  * customers of an add-on.
  */
 import { textReader, unknown } from "./code-texts.mjs";
+import { givenValue } from "./syntax.mjs";
 
 const generated = /\/src\/generated\//;
 const query = /^\s*(?:SELECT|WITH|UPDATE|DELETE)\b/i;
@@ -165,13 +166,12 @@ export function rowFindings({ ts, program, checker, own, where, tables }) {
     });
   };
   const visit = (node) => {
+    const statement = givenValue(ts, node, "sql");
     if (
-      ts.isPropertyAssignment(node) &&
-      node.name.getText() === "sql" &&
-      checker.getTypeAtLocation(node.initializer).flags &
-        ts.TypeFlags.StringLike
+      statement &&
+      checker.getTypeAtLocation(statement).flags & ts.TypeFlags.StringLike
     )
-      judge(node.initializer);
+      judge(statement);
     if (ts.isCallExpression(node) && node.arguments.length) {
       const declaration = checker.getResolvedSignature(node)?.declaration;
       if (

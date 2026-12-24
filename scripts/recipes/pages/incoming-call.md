@@ -13,7 +13,7 @@ Declare a link with `feed` and `submit`. An action makes the URL with `ctx.links
 ## Rules
 
 - **The URL is the credential.** Only a call with the `key` in it, or with `Authorization: Bearer <key>`, reaches the handler. Every other call answers 401. The URL has no end. A new URL for the same `subject` replaces it, and `ctx.links.revoke` stops it. Use one `subject` for each sender. Do not store the URL or log it.
-- **Answer fast, and work in a job.** A sender waits a few seconds, for Slack 3, and calls again when it gets no 2xx. It can also send the same call twice. So make the job safe to repeat for the same record (`background-job.md`). A run that has ended starts again with the data of its first start.
+- **Answer fast, and work in a job.** A sender waits a few seconds, for Slack 3, and calls again when it gets no 2xx. It can also send the same call twice. So make the job safe to repeat for the same record (`background-job.md`). `--check` refuses a create in the submit handler itself (`E_BARE_WRITE`). A run that has ended starts again with the data of its first start.
 - **Check the body.** `ctx.body` is the parsed JSON, or the text of any other body. A Slack command and many forms send fields: `new URLSearchParams(String(ctx.body)).get("text")`.
 - **The answer** goes back to the sender as JSON, so a Slack command shows `{ text: "Timer started." }`.
 - **A GET** goes to `src/handlers/links.<id>.ts`. Return `json({ ok: true })` there, or what the service wants to see when it checks the URL.

@@ -1095,11 +1095,13 @@ answers`.
 - A start names everything that is missing or wrong. Before, it stopped at the first variable, so a new project needed a
   start for each of them. The `.env` of "Getting started" missed `DEVELOPER_MODE=true`. `codec` of `serve` and `worker`
   also takes a function, which runs with these checks. A project gets it with a new `src/index.ts`:
-  `codec: () => tokenCodec(process.env.ADDON_KEY)`.
+  `codec: () => tokenCodec(process.env.ADDON_KEY)`. White space around `ADDON_KEY`, such as the line break of a file, is no
+  part of the key, as in `ADDON_KEY_NEW`.
 - `create-clockify-addon --check` refuses a time that is text and becomes a number with `+` or `Number`, such as
   `ctx.now() < +clockHourIn(day, 15, zone)`, with `E_TIME_TEXT`. The type check accepts it, the result is `NaN`, and each
   comparison with it is false. `propose` refuses it in `workflow/invariants.ts`, where such a rule never fails.
-  Migration: write `Date.parse(text)`.
+  Migration: write `Date.parse(text)`. A variable that gets another text before the use, as in
+  `let hour = start; hour = hour.slice(11, 13); Number(hour)`, is no finding.
 - `ctx.storage.put` takes a value whose type is an `interface`. Before, TypeScript refused it as
   `JsonValue`, and its message did not name the way out. A Date, a function or `undefined` in the value is refused as before.
 - `--workflow propose` lists the open questions in two groups: those for the requester, and those with a usual value that
@@ -1115,7 +1117,9 @@ answers`.
   `invariants`, or one that gives the add-on a receiver of its own, is not asked.
 - `checkInvariants` fails a job that stops at a refused message also when another run beside it sends the other messages.
 - `E_MESSAGE_ID` reports an ID with the time or a random part that the code stores only after the send. A run that stops
-  between the two sends the message again under another ID.
+  between the two sends the message again under another ID. It finds such an ID also when the time has a name of its own
+  (`const at = ctx.now(); const id = `report-${at}`;`), and when a function of the handler sends or stores it: the place of
+  its calls counts, not its place in the text.
 - `pages.outage` also fails a page that hides a failure of Clockify and shows the time, a number or an ID that changes on
   each request.
 - `E_OUTSIDE_UNDECLARED` reports a program or a connection that comes from a `require` of the add-on's own, such as
@@ -1123,7 +1127,9 @@ answers`.
 - `calendar-import` offers no second entry for an event that waits for the person after its series moved into other weeks.
 - `jobs.people` of `--ready` starts the jobs at 09:00 UTC of each day first, and goes on with the next hour when a run sends
   more queries than ever before. Before, the 30 seconds could end before the busiest hour. The check warns when they end
-  before the seventh day. That stood in a line with `pass`.
+  before the seventh day. That stood in a line with `pass`. The part with 2,000 people starts a job at the hour of the week
+  at which it sent the most queries, so it also warns about a weekly report. Before, such a job had nothing to do in that
+  run, and passed.
 - `--deploy` warns when nobody has approved the proposal, as `--ready` does.
 - `updates.kept` of `--ready` also looks at the updates of a job or an action that got a form value which the check
   made up. Before, an Apply button after a preview could reset the project of each entry, and the report said that the
@@ -1855,9 +1861,13 @@ run local:new`. Before, it named an `npx` command for packages that npm does not
   again.
 - `create-clockify-addon --check` reports `E_BARE_WRITE` in the `changed` handler of a projection too. Clockify sends its
   delivery again after an error, as for a webhook, so such an add-on made an expense twice without a word from the check.
+  The same holds for a link with `feed` and `submit`: the system that calls it calls again when it gets no 2xx.
 - `--check` reads a query that the code builds in steps (`let text = "SELECT …"; text += " WHERE workspace_id = ?"`) with
   the steps before its use. It read only the first one, so it refused a right query with `E_ROWS_UNSCOPED`. A query that
   gets its `workspace_id` only in an `if`, or loses it in a later step, is a finding.
+- `--check` reads the short form of an object as it reads the long one: `{ sql, params }` for `E_ROWS_UNSCOPED` and
+  `E_SQL_VALUE`, `{ start }` for `E_RAW_DAY_HOUR`, and `localPeriod(day, { timeZone })` for the decision about the time zone.
+  Before, a query on the rows of every customer passed when its text stood in a variable with the name `sql`.
 - `E_BODY_UNDECLARED` looks only at the body of the request. It also took `const { subject, body } = reminder()` for it.
 - The questions and risks of a proposal count an add-on that keeps the time entries in a projection. `period.lateTime` is
   asked for a scheduled job that reads only the projection, `records.handEdits` for a write in `changed` or `reconciled`,
@@ -1868,6 +1878,8 @@ run local:new`. Before, it named an `npx` command for packages that npm does not
   and a `// running-timers: <reason>` comment accepts a clock that no total takes, as in a warning about a long timer.
 - A `type` of the add-on's own data, such as the lines of a message, no longer stands for the check that leaves breaks and
   time off out of the rows of a detailed report. Only the `type` of a row does.
+- `links.open` of `--ready` warns about a link with `feed` and `submit` when no test of the project sent it a call with
+  success. Before, it passed an incoming call that always answered 500.
 - `actions.access` of `--ready` no longer passes an action that it could not try. An action whose declared body refused
   every value is a warning. A handler that reads `ctx.request.body`, or gives `ctx` to a function of the project, is tried
   with the forms of the pages, as one that reads `ctx.body`. Such an add-on passed although a plain member could change the
@@ -1875,6 +1887,9 @@ run local:new`. Before, it named an `npx` command for packages that npm does not
 - `input.wrong` of `--ready` sends a wrong value for each query parameter alone, beside all of them together, also for the
   fields of a filter that the page shows, and for a view that reads a query which the spec does not declare. Before, a
   page passed that checks one parameter and breaks on the next.
+- `E_REPORT_ROW_ID` of `--check` also finds a read of `id` beside an `_id`, as in `old._id === group.id` or
+  `{ _id: group.id }`. Only `_id` of the same row in its place, as in `group._id ?? group.id`, is right. Before, a comparison
+  of two reports passed as soon as one side was corrected, and it still found nothing.
 - `E_PARTIAL_UPDATE` of `--check` also finds a member list that the code builds again from the user IDs, as in
   `project.memberships.map(({ userId }) => ({ userId }))`: it keeps each member and clears the hourly and cost rate of all.
   It also follows the bodies that `list.push(…)` adds to the list of a bulk update.
@@ -1933,6 +1948,8 @@ run local:new`. Before, it named an `npx` command for packages that npm does not
   changes, and a creator whose range does not accept the SDK. Before, it accepted 1.4.0 with all of them.
 - `ci:sdk` runs `pair:test` and `harness:test`, which no CI job ran. A test fails when a `:test` script of the root is in
   no job. The harness test expects the signed API URL of the developer environment, which has no version.
+- `npm run verify:full` and `verify:quick` run each step with `NO_COLOR`. They set `FORCE_COLOR` to `0`, which TypeScript
+  takes as a wish for colour, so right tests that read its output failed.
 - The lint reports a name in an `.mjs` file that no import and no global of Node gives.
 - `npm run bench:agents:dry-run` fails when the deliberately wrong solution does not start or is not graded completely.
 - Both CI workflows get the Clockify SDK with `npm run local:setup`, as a fresh clone does. The

@@ -3,7 +3,7 @@ import { wraps } from "./syntax.mjs";
 
 /**
  * The handlers that run again after an error: a job by itself, and one that gets a delivery because Clockify sends the
- * delivery again.
+ * delivery again. So does a feed, because another system calls it again.
  */
 const repeated = [
   "Job",
@@ -12,6 +12,14 @@ const repeated = [
   "Webhook",
 ];
 const getsDelivery = /^(?:webhooks\.|projections\.[^.]+\.changed$)/;
+const isLink = (id) => id.startsWith("links.");
+const isFeed = (id, { links }) =>
+  isLink(id) && Boolean(links?.[id.slice("links.".length)]?.feed);
+/** The handler files of an ID. The page of a link and what takes its calls have one ID. */
+const filesOf = (id) =>
+  (isLink(id) ? [id, id + ".submit"] : [id]).map(
+    (name) => `src/handlers/${name}.ts`,
+  );
 
 /** The operations that make a new record. The other writes change one that exists. */
 const makesRecord = /\.(?:create|duplicate|copy|submit)/;
@@ -41,7 +49,9 @@ export function writeChecks(analysis) {
    * "hidden" for one that the code does not show. A run through a helper adds nothing.
    */
   function waysOf(access, id) {
-    const nodes = new Set(reach(`src/handlers/${id}.ts`)?.nodes);
+    const nodes = new Set(
+      filesOf(id).flatMap((file) => reach(file)?.nodes ?? []),
+    );
     const inside = (node) =>
       ts.findAncestor(node, (item) => nodes.has(item)) !== undefined;
     const seen = new Set();
@@ -117,7 +127,7 @@ export function writeChecks(analysis) {
     return runs(access);
   }
 
-  /** A write of a job or a webhook that is not safe to repeat and that goes through no helper. */
+  /** A write of a job, a webhook or a feed that is not safe to repeat and that goes through no helper. */
   function bareWrite(operation, access) {
     behavior ??= peer(client + "/behavior", directory).behavior;
     findOperation ??= peer(client + "/operations", directory).findOperation;
@@ -127,19 +137,30 @@ export function writeChecks(analysis) {
       code: "E_BARE_WRITE",
       operation,
       escape: "bare-write",
-      applies: (id, { slots }) =>
-        slots.some((slot) => slot.id === id && repeated.includes(slot.type)) &&
+      applies: (id, { slots, spec }) =>
+        (isFeed(id, spec) ||
+          slots.some(
+            (slot) => slot.id === id && repeated.includes(slot.type),
+          )) &&
         waysOf(access, id).length > 0,
       says: (id, at) =>
         `${id} sends ${operation} at ${at} ${waysOf(access, id).includes("bare") ? "without writeOnce" : "in a function that the check cannot follow to writeOnce"}, and Clockify applies this write again each time that it comes.`,
       advice: (id) => {
-        const inWebhook = getsDelivery.test(id);
+        /** Who sends the call of the handler again, and what the call is. */
+        const [again, call] = isLink(id)
+          ? [
+              "The sender calls again when it gets no 2xx, and can send the same call twice",
+              "call",
+            ]
+          : getsDelivery.test(id)
+            ? ["Clockify sends a failed delivery again", "delivery"]
+            : [];
         const unnamed = findOperation(operation)?.actsOnCurrent !== undefined;
         const send = makesRecord.test(operation)
           ? `Send a new record with ctx.processRow({ rowKey, marker, send, readBack }), which stores the key before the send and sends once for each key. Its send makes the create with runWrite(() => ctx.clockify.${operation}(…)) from "${client}/write-outcome".`
           : `Send it with writeOnce(${unnamed ? "(current)" : "()"} => ctx.clockify.${operation}(…), { ${unnamed ? "read, readBack" : "readBack"} }) from "${sdk}/define", in the function where the write is or in one that you give it by name.${unnamed ? " The request does not name the record that it changes, so another one can be in its place at the next send. read finds the record again directly before each send and returns undefined when it is gone. Take what the request points at, such as the order of an invoice line, from current and from nowhere else. Without read, writeOnce does not send it again after a 429." : ""} Store which writes were sent, so that the next run leaves them out.`;
-        const how = inWebhook
-          ? `Clockify sends a failed delivery again, so a lost answer or a later error makes the change twice. Insert a row with a unique key (ON CONFLICT DO NOTHING) and start a job: then a delivery that comes again, or a second one at the same time, adds no second write. In the job: ${send} This check also accepts writeOnce in the handler, but that helps only when an answer is lost.`
+        const how = again
+          ? `${again}, so a lost answer or a later error makes the change twice. Insert a row with a unique key (ON CONFLICT DO NOTHING) and start a job: then a ${call} that comes again, or a second one at the same time, adds no second write. In the job: ${send} This check also accepts writeOnce in the handler, but that helps only when an answer is lost.`
           : `A job runs again after an error, so a lost answer or a later error makes the change twice. ${send}`;
         return `${how} If a repeat does no harm here, write a // bare-write: <reason> comment above the line.`;
       },

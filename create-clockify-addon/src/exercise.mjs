@@ -1061,6 +1061,7 @@ export function createExercise(options) {
       id: id.replace(/^links\./, ""),
       path: link.path,
       feed: descriptor.feed,
+      submit: Boolean(descriptor.submit),
       uses,
     }));
     // A link can end when its form is sent, and later in the run each one has.
@@ -1254,7 +1255,10 @@ export function createExercise(options) {
       const daily = everies.every((every) => every === "day");
       const from = clock.now();
       const shortest = Math.min(...everies.map(minutesOf)) * 60_000;
-      const startAt = async (at) => {
+      /** A job that the kit stopped can have moved the clock past that hour. The same hour of the week comes again. */
+      const startAt = async (time) => {
+        let at = time;
+        while (at <= clock.now()) at += weekHours * hourMs;
         await there(async () => {
           await clock.advance(at - clock.now());
           await runSchedules();
@@ -1266,14 +1270,11 @@ export function createExercise(options) {
         steps: daily ? 7 : weekHours,
         unit: daily ? "day" : "hour",
         now: () => clock.now(),
-        next(step) {
-          let at = daily
-            ? from + (step + 1) * 25 * hourMs
-            : weekStep(step, from);
-          // A job that the kit stopped can have moved the clock past that hour. The same hour comes again.
-          while (at <= clock.now()) at += weekHours * hourMs;
-          return startAt(at);
-        },
+        next: (step) =>
+          startAt(
+            daily ? from + (step + 1) * 25 * hourMs : weekStep(step, from),
+          ),
+        again: startAt,
         follow: () => startAt(clock.now() + shortest),
       };
     };

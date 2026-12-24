@@ -55,6 +55,8 @@ it("takes a window in a fixed zone as a contradiction, not the dates of one, and
   return { from: week.from, week };`,
     taken: `  const { from, start } = localPeriod(day, { timeZone: "UTC", period: "week" });
   return { from, start };`,
+    named: `  const timeZone = "UTC";
+  read(localPeriod(day, { timeZone, period: "week" }));`,
     direct: `  read(dayWindow(day, day, "UTC"));`,
     noReason: `  // wide-window:
   read(dayWindow("2026-01-11", "2026-01-13", "UTC"));`,
@@ -65,6 +67,9 @@ it("takes a window in a fixed zone as a contradiction, not the dates of one, and
     person: `  const person: WorkingPerson = { timeZone: ["Europe/Belgrade"][0] ?? "UTC", workingDays: ["MONDAY"] };
   const { timeZone } = person;
   return [read(dayWindow(day, day, person.timeZone)), read(dayWindow(day, day, timeZone))];`,
+    short: `  const person: WorkingPerson = { timeZone: ["Europe/Belgrade"][0] ?? "UTC", workingDays: ["MONDAY"] };
+  const { timeZone } = person;
+  return read(localPeriod(day, { timeZone, period: "week" }));`,
     names: `  const { from, through: last } = localPeriod(day, { timeZone: "UTC", period: "week" });
   return [from, last];`,
     text: `  const week = localPeriod(day, { timeZone: "UTC", period: "week" });

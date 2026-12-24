@@ -115,6 +115,28 @@ it.each(["node", "worker"] as const)(
   },
 );
 
+it("takes a key with a line break behind it, as a file or a secret store gives it, in both variables", async () => {
+  const run = await bench("node");
+  // The codec that the creator writes into each add-on.
+  const file = new URL("../../examples/short-entries/src/generated/codec.ts", import.meta.url);
+  const { tokenCodec } = (await import(file.href)) as {
+    tokenCodec: (secret: unknown) => ClockifyTokenCodec;
+  };
+  const start = (keys: Readonly<Record<string, string>>) =>
+    run.start(keys, tokenCodec(keys.ADDON_KEY));
+  const [old, next] = [`${newKey()}\n`, ` ${newKey()}\r\n`];
+  await start({ ADDON_KEY: old });
+  await run.clock.sendLifecycle("INSTALLED");
+  await run.act("save");
+  await start({ ADDON_KEY: old, ADDON_KEY_NEW: next });
+  expect(run.errors).toEqual([expect.stringMatching(DONE)]);
+  // The operator does what the message says.
+  await start({ ADDON_KEY: next });
+  expect(await run.act("read")).toEqual(good);
+  for (const wrong of ["", "\n", "c2hvcnQ=\n", undefined])
+    expect(() => tokenCodec(wrong)).toThrow("Set ADDON_KEY to 32 random bytes in base64");
+});
+
 it("does the same for a codec of your own, changes no row twice, and names what neither key opens", async () => {
   const run = await bench("node");
   const [first, second, other] = await Promise.all([newKey(), newKey(), newKey()].map(codecOf));

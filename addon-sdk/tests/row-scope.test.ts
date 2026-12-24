@@ -49,6 +49,7 @@ const wrong = [
   // Only some of the ways add the workspace.
   "sql(maybe, [id])",
   "sql(either, [id])",
+  '(() => { const sql = "DELETE FROM notes WHERE id = ?"; return { sql, params: [id] }; })()',
 ];
 const right = [
   'sql("SELECT text FROM notes WHERE workspace_id = ?", [id])',
@@ -74,6 +75,8 @@ const right = [
   "sql(open)",
   "sql(branches, [id])",
   "sql(chosen, [id])",
+  '(() => { const sql = "DELETE FROM notes WHERE workspace_id = ?"; return { sql, params: [id] }; })()',
+  "((sql: string) => ({ sql, params: [id] }))(query)",
   // No query, only a text about one.
   '{ sql: "", params: [], label: "Delete from notes" }',
 ];
@@ -146,6 +149,7 @@ const inside = [
   "{ sql: `DELETE FROM notes WHERE workspace_id = ? AND id = ${form(ctx.body).id}`, params: [id] }",
   "sql(`INSERT INTO notes (workspace_id, id, text) VALUES (?, ?, '${ctx.params.text.trim()}')`, [id, id])",
   "sql(steps, [id])",
+  "(() => { const sql = `DELETE FROM notes WHERE workspace_id = ? AND id = ${ctx.query.id}`; return { sql, params: [id] }; })()",
 ];
 const apart = [
   'sql("SELECT text FROM notes WHERE workspace_id = ? AND text LIKE ?", [id, `%${ctx.query.find}%`])',
@@ -155,6 +159,7 @@ const apart = [
   "sql(`SELECT text FROM notes WHERE workspace_id = ? AND text <> '' LIMIT ${ids.length}`, [id])",
   'sql(`SELECT text FROM notes WHERE workspace_id = ? AND text = \'${ctx.query.kind === "a" ? "a" : "b"}\'`, [id])',
   "sql(tested, [id])",
+  '(() => { const sql = "DELETE FROM notes WHERE workspace_id = ? AND id = ?"; return { sql, params: [id, ctx.query.id] }; })()',
 ];
 
 it("finds a query that has a value of a request in its text", async () => {

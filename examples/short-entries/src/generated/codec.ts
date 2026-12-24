@@ -6,11 +6,12 @@ import {
 import { AddonDefinitionError } from "@apet97/clockify-addon-sdk/define";
 
 export function tokenCodec(secret: unknown): ClockifyTokenCodec {
-  if (typeof secret !== "string" || !/^[A-Za-z0-9+/]{43}=?$/.test(secret))
+  const text = typeof secret === "string" ? secret.trim() : "";
+  if (!/^[A-Za-z0-9+/]{43}=?$/.test(text))
     throw new AddonDefinitionError(
       "Set ADDON_KEY to 32 random bytes in base64, for example from: openssl rand -base64 32",
     );
-  const bytes = Uint8Array.from(atob(secret), (char) => char.charCodeAt(0));
+  const bytes = Uint8Array.from(atob(text), (char) => char.charCodeAt(0));
   let pending: Promise<ClockifyTokenCodec> | undefined;
   const load = () =>
     (pending ??= crypto.subtle
