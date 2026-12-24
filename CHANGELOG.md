@@ -226,7 +226,7 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - A `NUMBER` setting takes whole numbers only, unless it has `fractions: true` in the spec or in `number()`. Clockify's
   form accepts any number, and a fraction failed later, in the job that stored it in an integer column. The add-on now
   answers `SETTINGS_UPDATED` with 400 and a message that names the field, and keeps the earlier settings. The `number`
-  field of a form follows the same rule. A default that is not whole does not compile without `fractions`. The proposal
+  field of a form follows the same rule. Without `fractions`, a default that is not whole stops the generator or the start of the add-on. The proposal
   shows "whole numbers only" or "fractions allowed". The generated form of an action allows fractions for a `body`
   field of the type `number`.
 - `create-clockify-addon --check` reports `E_ROUNDED_AMOUNT` for a read of `amount` of a detailed report row, which
