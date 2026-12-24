@@ -1524,13 +1524,13 @@ export async function buildPreview({ directory = ".", dryRun = false } = {}) {
     files.push("wrangler.toml");
     deploy = [
       `npx wrangler secret list --config ${previewFolder}/wrangler.toml`,
-      "Set only the secrets that this list does not name. A Worker that does not exist yet has none. Never replace the ADDON_KEY of a deployed Worker: nothing can read its stored tokens then.",
+      "A Worker that does not exist yet has no secrets. Never replace the ADDON_KEY of a deployed Worker: nothing can read its stored tokens then.",
       ...[
         "ADDON_KEY",
         ...variables.filter(isWorkerSecret).map(({ name }) => name),
       ].map(
         (name) =>
-          `npx wrangler secret put ${name} --config ${previewFolder}/wrangler.toml`,
+          `Only if the list does not name ${name}: npx wrangler secret put ${name} --config ${previewFolder}/wrangler.toml`,
       ),
       `npx wrangler versions upload --config ${previewFolder}/wrangler.toml --preview-alias preview --var "PUBLIC_BASE_URL:${url}"`,
       `Then add ${url}/manifest in the developer workspace's Developer Portal.${account ? "" : " <subdomain> is the workers.dev subdomain of the Cloudflare account."}`,

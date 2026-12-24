@@ -885,6 +885,9 @@ answers`.
 - The Worker preview of `--workflow preview` leaves the deployed Worker as it is. Its commands list the secrets first and
   say to set only those that are missing. Before, they told the developer to set `ADDON_KEY` again, and the stored tokens
   of the deployed Worker became unreadable. The upload command gives the preview its own address. Before, a blocker asked
+- The Worker preview of `--workflow preview` leaves the deployed Worker as it is. Its commands list the secrets first, and
+  each command that sets one says to run it only if the list does not name it. Before, they told the developer to set
+  `ADDON_KEY` again, and the stored tokens of the deployed Worker became unreadable. The upload command gives the preview its own address. Before, a blocker asked
   for it in the project's `wrangler.toml`, and the next `npm run deploy` took it for the address of the Worker. A project
   with `CLOCKIFY_PARENT_ORIGIN` or `DEVELOPER_MODE` under `[vars]` gets one value for each, where wrangler refused the file.
 - The Docker preview of a Node add-on answers on its published port. `serve` listened on 127.0.0.1 of the container, which
@@ -905,7 +908,8 @@ answers`.
   installation. Before, they said that nothing is installed.
 - `startLocalHost` closes its server and gives `fetch` back when the add-on does not compile, so a test run ends and shows
   the error. The first screenshots taken in parallel share one Chrome. Before, the second one stayed open after `close()`,
-  and the process did not end.
+  and the process did not end. `page()` opens the page also while `url()` or `screenshot()` signs a URL. Before, it could
+  answer an empty 204.
 - `create-clockify-addon --tunnel` no longer says that the new add-on is live while an older process of it answers. It
   refuses a port that is in use, and it stops at once when the add-on or cloudflared ends during the start. When a signal
   such as SIGKILL ends one of them, the command closes the rest and names the signal. Before, it waited forever, and

@@ -120,6 +120,12 @@ it("lets the browser send a fraction", async () => {
   expect(await page.save()).toMatchObject({ hours: 7.5, note: "none" });
 });
 
+it("keeps a stored value in which the server hides a token", async () => {
+  const page = await studio({ note: "https://example.com/?key=[token]" });
+  expect(page.form().inside).toContain("Note (stored, not shown) ");
+  expect(await page.save()).not.toHaveProperty("note");
+});
+
 it("keeps a stored secret that it does not show, until somebody enters another one", async () => {
   const page = await studio({ apiKeySecret: "[redacted]" });
   expect(page.form().inside).toContain("Key (stored, not shown) ");

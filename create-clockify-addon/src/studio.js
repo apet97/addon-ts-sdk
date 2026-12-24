@@ -1,6 +1,6 @@
 const pollMs = 1500;
-/** What the server shows in place of a value whose name says that it is a secret. */
-const mask = "[redacted]";
+/** What the server shows in place of a secret or a token, for a whole value or a part of it. */
+const mask = /\[(?:redacted|secret|token)\]/;
 const $ = (id) => document.getElementById(id);
 let state;
 let shown;
@@ -92,7 +92,7 @@ function settingsForm(definition, users, saved = {}) {
     ])
     .map((setting) => {
       const value = saved[setting.id] ?? setting.value;
-      const row = { setting, masked: value === mask };
+      const row = { setting, masked: mask.test(value) };
       const [input, read] = field(
         { ...setting, value: row.masked ? undefined : value },
         users,

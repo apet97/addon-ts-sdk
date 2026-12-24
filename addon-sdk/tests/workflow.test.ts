@@ -495,8 +495,9 @@ describe("request-to-add-on workflow", { timeout: 300_000 }, () => {
     // The Worker can be deployed already, with a key that nobody saw. Another one makes its stored tokens unreadable.
     expect(preview.deploy).toEqual([
       "npx wrangler secret list --config dist/preview/wrangler.toml",
-      expect.stringMatching(/^Set only the secrets that this list does not name\./),
-      "npx wrangler secret put ADDON_KEY --config dist/preview/wrangler.toml",
+      expect.stringContaining("Never replace the ADDON_KEY of a deployed Worker"),
+      // The condition stands in the line itself, for somebody who runs the lines in turn.
+      "Only if the list does not name ADDON_KEY: npx wrangler secret put ADDON_KEY --config dist/preview/wrangler.toml",
       'npx wrangler versions upload --config dist/preview/wrangler.toml --preview-alias preview --var "PUBLIC_BASE_URL:https://preview-tag-short-entries.<subdomain>.workers.dev"',
       expect.stringContaining(
         "https://preview-tag-short-entries.<subdomain>.workers.dev/manifest in the developer",
