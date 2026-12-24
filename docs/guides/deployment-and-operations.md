@@ -41,7 +41,7 @@ Output from Wrangler and `npm run verify` appears only on a failure, with tokens
 
 The command refuses a file that has the Worker name, a database or the address of `wrangler.toml`. It gives the test Worker its own `ADDON_KEY`.
 
-To try the migrations with the rows of your customers, fill the test database before its first deploy. In a spec with `outside`, first set `OUTSIDE_LOCAL_ORIGIN = "http://127.0.0.1:9"` under `[vars]` in `wrangler.test.toml`, so that no message goes out. The export blocks the live database while it runs.
+To try the migrations with the rows of your customers, fill the test database before its first deploy. In a spec with `outside`, first set `OUTSIDE_LOCAL_ORIGIN = "http://127.0.0.1:9"` under `[vars]` in `wrangler.test.toml`, so that no message goes out. The export blocks the live database while it runs. If the live database has a jurisdiction, create the test one with the same `--jurisdiction`.
 
 ```bash
 npx wrangler d1 export <live database> --remote --output live.sql
@@ -203,7 +203,7 @@ export default worker(addon, {
 
 ### Run failed webhooks again
 
-Clockify's last repeat comes about 73 hours after the event. A handler that stays broken for longer leaves its deliveries in the database. The add-on deletes one 30 days after its first failure, at its next start or when another webhook fails. List the installations that have some:
+Clockify documents its last repeat about 73 hours after the event. A handler that stays broken for longer leaves its deliveries in the database. The add-on deletes one 30 days after its first failure, at its next start or when another webhook fails. List the installations that have some:
 
 ```sql
 SELECT workspace_id, addon_id, COUNT(*) FROM clockify_addon_webhook_failures GROUP BY workspace_id, addon_id;
@@ -326,7 +326,7 @@ Backups and logs keep their copies until you delete them. On D1, [Time Travel](h
 
 **"What do you store about us?":** `AddonInstance.residualData({ workspaceId, addonId })` counts the rows of the workspace in each table. The kit stores the installation with its encrypted tokens, the saved settings, `ctx.storage` and `ctx.secrets` (`clockify_addon_data`), the data, results, refused rows and progress messages of jobs (`clockify_job_subjects`, `clockify_job_receipts`, `clockify_job_rows`, `clockify_addon_job_progress`), failed webhooks with their content (`clockify_addon_webhook_failures`), which the add-on deletes 30 days after the failure, at its next start or when another webhook fails, and messages to other services (`clockify_addon_deliveries`). Add your own tables, and select each by `workspace_id`.
 
-**"What do you store about this person?":** these statements find the person in the tables of the kit. The first `?` is the workspace ID and the second is `%<user ID>%`. Run them again with the name and the email address, because some values have no ID. Add your own tables.
+**"What do you store about this person?":** these statements find the person in the tables of the kit. The first `?` is the workspace ID and the second is `%<user ID>%`. Run them again with the name and the email address, because some values have no ID. D1 takes at most 50 bytes in a pattern, so search for a part of a longer text. On PostgreSQL, write `ILIKE`, because `LIKE` finds no other capital letters there. Add your own tables.
 
 ```sql
 -- The person who installed the add-on
@@ -335,7 +335,7 @@ SELECT addon_id, installed_at FROM clockify_installations WHERE workspace_id = ?
 SELECT collection, item_key, value_json FROM clockify_addon_data WHERE workspace_id = ? AND item_key || ' ' || value_json LIKE ?;
 SELECT data_json FROM clockify_settings WHERE workspace_id = ? AND data_json LIKE ?;
 SELECT event, failed_at, payload_json FROM clockify_addon_webhook_failures WHERE workspace_id = ? AND payload_json LIKE ?;
-SELECT service, message_id, body FROM clockify_addon_deliveries WHERE workspace_id = ? AND message_id || ' ' || COALESCE(body, '') LIKE ?;
+SELECT service, message_id, body, reason FROM clockify_addon_deliveries WHERE workspace_id = ? AND message_id || ' ' || COALESCE(body, '') || ' ' || COALESCE(reason, '') LIKE ?;
 SELECT id, data_json FROM clockify_job_subjects WHERE workspace_id = ? AND id || ' ' || data_json LIKE ?;
 SELECT kind, started_at, result_json FROM clockify_job_receipts WHERE workspace_id = ? AND result_json LIKE ?;
 SELECT row_key, reason FROM clockify_job_rows WHERE workspace_id = ? AND row_key || ' ' || COALESCE(reason, '') LIKE ?;

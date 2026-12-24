@@ -412,6 +412,9 @@ describe("published distribution docs", () => {
     );
     const answers = guide.split("### Answer a customer about data")[1]!.split("\n## ")[0]!;
     expect(answers).toContain("Time Travel");
+    // D1 refuses a longer pattern, such as a long email address.
+    expect(answers).toContain("50 bytes");
+    expect(answers).toContain("On PostgreSQL, write `ILIKE`");
     const [, workspace] = /\*\*"What do you store about us\?":\*\*(.*)/.exec(answers)!;
     for (const table of [
       "clockify_job_subjects",
@@ -464,7 +467,8 @@ describe("published distribution docs", () => {
         const id = { workspace_id: workspace, addon_id: `addon-${person}` };
         const own = `${workspace}-${person}`;
         const at = { updated_at: 1 };
-        const value = JSON.stringify([{ userId: person, hours: 8 }]);
+        const email = `${person === ann ? "Ann" : "Bob"}@Example.com`;
+        const value = JSON.stringify([{ userId: person, email, hours: 8 }]);
         await insert("clockify_installations", {
           ...id,
           ...at,
@@ -513,6 +517,12 @@ describe("published distribution docs", () => {
           message_id: `hello-${person}`,
           state: "delivered",
         });
+        await insert("clockify_addon_deliveries", {
+          ...sent,
+          message_id: "week-51",
+          state: "refused",
+          reason: `No user ${person}`,
+        });
         const job = { ...id, kind: "import", generation };
         await insert("clockify_job_subjects", {
           ...job,
@@ -547,23 +557,37 @@ describe("published distribution docs", () => {
         });
       }
 
-      const counts = [];
-      for (const statement of statements) {
-        const rows = await db.run(sql(statement, ["w1", `%${ann}%`]));
-        // Bob's rows and those of the other workspace stay out.
-        expect(JSON.stringify(rows), statement).not.toMatch(new RegExp(`${bob}|w2`));
-        counts.push([/FROM (\w+)/.exec(statement)![1], rows.length]);
-      }
-      expect(counts).toEqual([
+      const find = async (text: string) => {
+        const counts: [string, number][] = [];
+        for (const statement of statements) {
+          const written =
+            store === "postgres" ? statement.replaceAll(" LIKE ", " ILIKE ") : statement;
+          const rows = await db.run(sql(written, ["w1", `%${text}%`]));
+          // Bob's rows and those of the other workspace stay out.
+          expect(JSON.stringify(rows), statement).not.toMatch(new RegExp(`${bob}|w2`));
+          counts.push([/FROM (\w+)/.exec(statement)![1]!, rows.length]);
+        }
+        return counts;
+      };
+      expect(await find(ann)).toEqual([
         ["clockify_installations", 1],
         ["clockify_addon_data", 2],
         ["clockify_settings", 1],
         ["clockify_addon_webhook_failures", 1],
-        ["clockify_addon_deliveries", 2],
+        ["clockify_addon_deliveries", 3],
         ["clockify_job_subjects", 1],
         ["clockify_job_receipts", 1],
         ["clockify_job_rows", 1],
         ["clockify_addon_job_progress", 1],
+      ]);
+      // A customer writes the address with other capital letters.
+      expect((await find("ann@example.com")).filter(([, rows]) => rows)).toEqual([
+        ["clockify_addon_data", 1],
+        ["clockify_settings", 1],
+        ["clockify_addon_webhook_failures", 1],
+        ["clockify_addon_deliveries", 1],
+        ["clockify_job_subjects", 1],
+        ["clockify_job_receipts", 1],
       ]);
     },
   );
