@@ -768,6 +768,11 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- After a crash, the next attempt of Clockify handles the webhook that was running. A delivery kept the turn of its record
+  for 60 seconds, but Clockify sends it again after 18 to 61 seconds and then only 11 minutes later. So the data of the
+  record stayed old for those minutes, and a newer change of it was accepted and not handled. The turn now lasts 15
+  seconds, twice the time of a webhook handler. A handler that runs longer than that can lose its turn, and a repeat can
+  then run beside it: `webhookLeaseMs` of `instantiate` gives it more. A replay of a failed webhook keeps the 60 seconds.
 - A form of the page script marks a date or a number that the browser cannot read, such as 31.02.2026 or a day and a month
   without a year, and sends nothing. The value of such a field is empty, so an optional date field went out as if nobody
   had typed in it, and the add-on answered for another period without a word.
