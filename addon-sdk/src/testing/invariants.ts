@@ -89,8 +89,6 @@ const REPAIR_RUNS = 3;
 /** What the report calls a request to an outside service, where a write to Clockify has its operation. */
 const REQUEST = "request";
 const REQUEST_BUDGET = { shared: false } as const;
-/** How often a world comes again when another run sent the messages after a refused one. */
-const UNCLEAR_PLAYS = 2;
 /** Virtual time between steps, so the twin's per-second rate limit applies to each step rather than to the whole run. */
 const STEP_MS = 1_000;
 /** A bound on redelivery rounds while the world settles, so a misbehaving twin cannot loop forever. */
@@ -1098,7 +1096,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     /** The one run in a big workspace. It has a default step in place of the author's. */
     big: boolean,
     /** A message that the service refuses for good. */
-    refuse?: FirstMessage & { readonly strict?: boolean },
+    refuse?: FirstMessage & { readonly alone?: boolean },
   ): Promise<{ failure: InvariantFailure | typeof AGAIN | undefined; jobs: WatchedMessages }> => {
     let failure: InvariantFailure | typeof AGAIN | undefined;
     const random = seededRandom(seed);
@@ -1551,7 +1549,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     /** End the run when the job whose message was refused has ended, because nothing later is to be shown. */
     const endWithRefused = (phase: InvariantPhase) => {
       if (!jobs.over) return;
-      const undone = jobs.leftUndone(refuse?.strict);
+      const undone = jobs.leftUndone();
       if (undone) fail(INVARIANT_REFUSED_MESSAGE, phase, undone);
       throw new Violation("The job went on.");
     };
@@ -2077,15 +2075,12 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       const before = counting;
       counting = false;
       let again = await attempt(seed, drawn, upgrade, undefined, big, first);
-      // Which run takes a message is a matter of a moment, and a job that goes on does not lose each time.
-      for (let left = UNCLEAR_PLAYS; left && !again.failure && again.jobs.unclear; left--)
-        again = await attempt(seed, drawn, upgrade, undefined, big, {
-          ...first,
-          strict: left === 1,
-        });
+      // Which run takes a message is a matter of a moment, so the runs beside it let it go first now.
+      if (!again.failure && again.jobs.unclear)
+        again = await attempt(seed, drawn, upgrade, undefined, big, { ...first, alone: true });
       counting = before;
       if (again.failure) return again.failure;
-      if (!again.jobs.judged) continue;
+      if (!again.jobs.judged || again.jobs.unclear) continue;
       sender.wentOn = true;
       checks++;
       count(faultCounts, FIRST_REFUSED.name);

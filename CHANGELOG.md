@@ -768,6 +768,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- `checkInvariants` failed a right job with `concurrency: "parallel"` when the run beside it took the other messages
+  each time that a service refused one: "only another run at the same time sent its other messages". The same steps come
+  again at the same moments, so a repeat showed nothing. Now the runs beside it wait in the last repeat until the run
+  with the refused message goes on or ends. A job that stops at a refused message still fails.
 - `npm run ready` gives the error of the failed test as the reason why the invariants fail. An error that the add-on
   logged with `console.error` came first in the output, so a rule that proved nothing was reported as "Request timed
   out", one of the outages that `checkInvariants` causes on purpose.

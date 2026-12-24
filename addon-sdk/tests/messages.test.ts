@@ -1,6 +1,7 @@
 import type { WebhookEventName } from "@apet97/clockify115-sdk/webhook-events";
 import { describe, expect, it, vi } from "vitest";
 import {
+  action,
   defineAddon,
   job,
   json,
@@ -313,6 +314,71 @@ describe("a refused message", { timeout: 120_000 }, () => {
         ),
       },
     ]);
+  });
+
+  describe("with two runs at the same time", () => {
+    /** Each run takes the next open message from a queue in the storage. */
+    const check = async (count: number, stops: boolean) => {
+      const addon = hourlyJob(async (ctx) => {
+        for (;;) {
+          const { items } = await ctx.storage.list<{ state: string }>("queue");
+          const next = items.find(({ value }) => value.state === "open");
+          if (!next) return;
+          const note = (state: string, expectedRevision?: number) =>
+            ctx.storage.put("queue", next.key, { state }, { expectedRevision });
+          if (!(await note("taken", next.revision)).ok) continue;
+          const message = { id: next.key, to: "messages", body: {} };
+          const { status } = await ctx.deliver("chat", message);
+          // The other run takes a message meanwhile.
+          if (status === "refused") await ctx.sleep(1_000);
+          await note(status);
+          if (stops && status === "refused") return;
+        }
+      });
+      const twice = {
+        name: "two events come at the same time",
+        async run(world: InvariantWorld) {
+          await world.action("/actions/fill", { count });
+          const starts = [world.action("/actions/again"), world.action("/actions/again")];
+          for (const started of await Promise.all(starts))
+            await world.finished(((await started.json()) as { subjectId: string }).subjectId);
+        },
+      };
+      return checkInvariants({
+        addon: redefineAddon(addon, {
+          actions: {
+            ...addon.definition.actions,
+            fill: action({
+              body: { count: "integer" },
+              async handler(ctx) {
+                for (let index = 0; index < ctx.body.count; index++)
+                  await ctx.storage.put("queue", `message-${index}`, { state: "open" });
+                return json({});
+              },
+            }),
+          },
+        }),
+        ...suite(),
+        steps: [twice],
+        runs: 3,
+        length: 1,
+        faultRate: 0,
+      });
+    };
+
+    it.each([3, 5])(
+      "passes a job that goes on, although the other run is quicker each time (%i messages)",
+      async (count) => {
+        const report = await check(count, false);
+        expect(report.ok, formatInvariantReport(report)).toBe(true);
+      },
+    );
+
+    it.each([3, 5])("fails a job that stops at a refused message (%i messages)", async (count) => {
+      expect((await check(count, true)).failures).toMatchObject([
+        { invariant: INVARIANT_REFUSED_MESSAGE },
+      ]);
+    });
   });
 
   it("fails a job that leaves its other messages to the run an hour later", async () => {

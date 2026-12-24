@@ -40,6 +40,8 @@ export interface FirstMessage {
   readonly own: number;
   /** Whether another run of the job beside it had messages for the service. */
   readonly shared: boolean;
+  /** The lowest number among the run and the runs beside it. */
+  readonly from: number;
 }
 
 /** A job that had messages for a service. */
@@ -70,11 +72,15 @@ export interface WatchedMessages {
   readonly judged: boolean;
   /**
    * Whether that run sent none of its own other messages, and a run beside it sent them. A job that stops at a refusal
-   * does so each time. One that goes on does so only when the run beside it was quicker and left it one message.
+   * does so each time. One that goes on does so when the run beside it was quicker and left it one message, which can be
+   * each time too: the same steps come again at the same moments. Only a test with `alone` tells the two apart.
    */
   readonly unclear: boolean;
-  /** What that run left undone, as a sentence. With `strict`, that is also so when it is `unclear`. */
-  leftUndone(strict?: boolean): string | undefined;
+  /**
+   * What that run left undone, as a sentence. With `alone`, that is also so when only the runs beside it sent the other
+   * messages, because each of them began after this run had ended.
+   */
+  leftUndone(): string | undefined;
 }
 
 /** The request header that tells the receiver which message a call brings. */
@@ -101,15 +107,19 @@ function othersAfter(
  * schedule is no such run, because at least a minute lies between two of them.
  */
 const BESIDE_MS = 1_000;
+/** How long a run waits for the one with the refused message, and how often it looks. */
+const LONGEST_HOLD_MS = 600_000;
+const HOLD_TICK_MS = 250;
 
 /**
  * Note the messages of the add-on's jobs. `answer` decides what a service says to each. With `refused`, a message of
- * an earlier test with the same steps, the service refuses this one for good and then takes every other one.
+ * an earlier test with the same steps, the service refuses this one for good and then takes every other one. With
+ * `alone`, the runs beside its run begin only when that run has given its next message or has ended.
  */
 export function watchMessages(
   addon: CompiledAddon,
   answer: MessageAnswer = (_message, accept) => accept(),
-  refused?: FirstMessage,
+  refused?: FirstMessage & { readonly alone?: boolean },
 ): WatchedMessages {
   type Noted = { -readonly [Key in keyof JobMessage]: JobMessage[Key] };
   const runs: {
@@ -122,9 +132,30 @@ export function watchMessages(
     ended: boolean;
     failed: boolean;
     changed: boolean;
+    /** Whether it began when the run with the refused message had gone on or had ended. */
+    after: boolean;
   }[] = [];
+  /** Whether the run with the refused message has given its next one, or has ended. */
+  const wentOn = () => {
+    const run = refused && runs[refused.run];
+    return Boolean(
+      run &&
+      (run.stopped !== Number.POSITIVE_INFINITY ||
+        (run.messages.length > refused.place && othersAfter(run.messages, refused.place) > 0)),
+    );
+  };
+  /** Keep a run beside the one with the refused message from the messages that wait, so that it cannot be quicker. */
+  async function hold(job: string, run: number, ctx: Pick<AddonJobContext, "now" | "sleep">) {
+    if (!refused?.alone || job !== refused.job || run === refused.run || run < refused.from) return;
+    const began = ctx.now();
+    while (!wentOn()) {
+      const waited = ctx.now() - began;
+      if (waited >= (runs[refused.run] ? LONGEST_HOLD_MS : BESIDE_MS)) return;
+      await ctx.sleep(HOLD_TICK_MS);
+    }
+  }
   const watched =
-    <C extends Pick<AddonJobContext, "deliver" | "fence" | "now" | "workspaceId">>(
+    <C extends Pick<AddonJobContext, "deliver" | "fence" | "now" | "sleep" | "workspaceId">>(
       job: string,
       work: (ctx: C) => unknown,
     ) =>
@@ -139,6 +170,7 @@ export function watchMessages(
         ended: false,
         failed: false,
         changed: false,
+        after: false,
       };
       runs.push(noted);
       const deliver = (service: string, message: DeliveryMessage) => {
@@ -147,6 +179,8 @@ export function watchMessages(
         return ctx.deliver(service as never, { ...message, headers });
       };
       try {
+        await hold(job, run, ctx);
+        noted.after = wentOn();
         return await work({ ...ctx, deliver });
       } catch (error) {
         noted.failed = true;
@@ -234,9 +268,10 @@ export function watchMessages(
           const others = whole && place >= 0 ? othersAfter(messages, place, beside) : 0;
           const own = others && othersAfter(messages, place);
           const shared = beside.length > 0;
+          const from = Math.min(run, ...beside.map((other) => runs.indexOf(other)));
           const first =
             own && (!known?.first || (known.first.shared && !shared))
-              ? { job, service, run, place, others, own, shared }
+              ? { job, service, run, place, others, own, shared, from }
               : known?.first;
           const several = known?.several || othersAfter(messages, given) > 0;
           if (failed && !several) continue;
@@ -253,7 +288,7 @@ export function watchMessages(
     get unclear() {
       return unclear();
     },
-    leftUndone(strict) {
+    leftUndone() {
       if (!judged()) return undefined;
       const { job, service, run, place, others } = refused!;
       const { messages } = runs[run]!;
@@ -261,7 +296,7 @@ export function watchMessages(
       const refusal = `When ${service} refused the message ${JSON.stringify(messages[place]!.id)} of the job ${job} with HTTP 422, the job`;
       if (missing > 0)
         return `${refusal} did not send ${missing} of the ${others} other ${others === 1 ? "message" : "messages"} that it had for ${service}. Note the result of each message, and go on with the next one.`;
-      return strict && unclear()
+      return refused!.alone && unclear() && besides(run, service).every(({ after }) => after)
         ? `${refusal} ended, and only another run at the same time sent its other messages for ${service}. Without that run they stay unsent. Note the result of each message, and go on with the next one.`
         : undefined;
     },
