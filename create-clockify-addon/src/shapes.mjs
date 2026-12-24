@@ -105,11 +105,15 @@ export async function requireEmpty(directory, code, advice) {
   if (present.length) refuse(code, directory, advice);
 }
 
+/** The request in the text of workflow/request.md, which has a heading of its own. "# Requested change" is no such heading. */
+export const askedIn = (text) =>
+  text.replace(/^# Request[ \t]*(?:\r?\n|$)/, "").trim();
+
 /** The text of workflow/request.md. */
 export function requestText(request) {
   if (typeof request !== "string" || !request.trim())
     refuse("E_WORKFLOW", "request", "Give the feature request as text.");
-  return `# Request\n\n${request.replace(/^# Request\s*/, "").trim()}\n`;
+  return `# Request\n\n${askedIn(request)}\n`;
 }
 
 /** The rows for a reader who chooses a shape: `take` says when, `leave` when not. The guides show the same rows. */

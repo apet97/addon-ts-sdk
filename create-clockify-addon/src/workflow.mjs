@@ -62,7 +62,13 @@ import { load, loadTypeScript, onStop, run } from "./project-tools.mjs";
 import { runLocalHost } from "./host.mjs";
 import { AddonSpecError, refuse, validateSpec } from "./schema.mjs";
 import { changeLines, reviewChanges } from "./spec-diff.mjs";
-import { identityOf, requestText, requireEmpty, shapeRows } from "./shapes.mjs";
+import {
+  askedIn,
+  identityOf,
+  requestText,
+  requireEmpty,
+  shapeRows,
+} from "./shapes.mjs";
 import { generateFromSpec } from "./spec.mjs";
 import {
   keyRule,
@@ -603,7 +609,7 @@ async function draft(directory) {
       workflowFiles.invariants,
       "Export the suite as `export const invariants = defineInvariants({...})`.",
     );
-  const asked = request.replace(/^# Request\s*/, "").trim();
+  const asked = askedIn(request);
   const decisions = decisionsOf(spec, plan, asked);
   const { suite, findings } = await loadInvariants(directory, plan);
   if (!suite) {

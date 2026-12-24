@@ -88,7 +88,7 @@ const choicesOf = (decision) =>
  * The questions that the spec raises and that have no entry in it, as `--workflow propose` asks them. A project without
  * a proposal never sees that list.
  */
-function neverAsked(decisions) {
+export function neverAsked(decisions) {
   const missing = decisions.filter(({ open, by }) => open && !by);
   if (!missing.length) return;
   return [

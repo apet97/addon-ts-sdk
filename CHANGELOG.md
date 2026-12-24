@@ -1424,6 +1424,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - For PostgreSQL, the proposal and `E_ROWS_UNSCOPED` of `--check` read the columns of `CREATE TABLE x AS SELECT …` from the
   query, as for SQLite. A copy with `SELECT *` has the `workspace_id` of its source, and a query on it without the
   workspace is a finding.
+- `--shape` with `--request` tells the questions that the request itself raises, as `npm run workflow -- propose` does. `open` and
+  `decisions` of `createFromShape` have them too. A request that starts with a heading such as `# Requests from payroll`
+  stays whole.
 
 ### Maintainer tools
 
