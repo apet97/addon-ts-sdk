@@ -4,9 +4,6 @@ import type { Symptom } from "./model.js";
 import { MAX_DAYS } from "./model.js";
 import type { Question } from "./read.js";
 
-const DAY_MS = 86_400_000;
-const DEFAULT_DAYS = 7;
-
 const SYMPTOMS = {
   "Anything unexpected": "any",
   "Wrong amounts": "wrong-amounts",
@@ -40,21 +37,14 @@ export const questionFields = [
   }),
 ];
 
-/** Parse the form. Empty dates mean the last seven days up to today. */
+/** Parse the form. Empty dates stay empty: which day is today depends on the time zone of the member. */
 export function parseQuestion(
   body: unknown,
-  now: number,
 ): Question & { readonly symptom: Symptom } {
   const values = parseForm(questionFields, body ?? {});
   const symptom =
     (SYMPTOMS as Readonly<Partial<Record<string, Symptom>>>)[values.symptom] ??
     "any";
-  const to = values.to || new Date(now).toISOString().slice(0, 10);
-  const last = Date.parse(`${to}T00:00:00Z`);
-  const from =
-    values.from ||
-    (Number.isFinite(last)
-      ? new Date(last - (DEFAULT_DAYS - 1) * DAY_MS).toISOString().slice(0, 10)
-      : to);
-  return { symptom, member: values.member, from, to };
+  const { member, from, to } = values;
+  return { symptom, member, from, to };
 }

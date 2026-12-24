@@ -4,13 +4,13 @@ This add-on keeps a copy of every finished time entry in a workspace and shows t
 `create-clockify-addon` generated it from [`addon.spec.json`](addon.spec.json). It is the smallest example of a
 projection: it has no webhook, job or sync code of its own.
 
-| Spec feature           | Here                                                                                                          |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------- |
-| Projection             | `entries`: finished time entries. The SDK owns the table, the webhooks, the hourly job and the deletes        |
-| Component              | `components.ledger`, an admin sidebar with a `backfill` action that starts the projection's job               |
-| Settings               | Managed settings with one number, `minimumMinutes`, that can be a fraction                                    |
-| Storage and migrations | Migrations 1 to 3 hold the ledger of the first releases. Migration 4 moves it into the projection             |
-| Lifecycle              | `installed` (creates the workspace's row), `statusChanged`, `settingsUpdated` and `deleted` (removes the row) |
+| Spec feature           | Here                                                                                                   |
+| ---------------------- | ------------------------------------------------------------------------------------------------------ |
+| Projection             | `entries`: finished time entries. The SDK owns the table, the webhooks, the hourly job and the deletes |
+| Component              | `components.ledger`, an admin sidebar with a `backfill` action that starts the projection's job        |
+| Settings               | Managed settings with one number, `minimumMinutes`, that can be a fraction                             |
+| Storage and migrations | Migrations 1 to 3 hold the ledger of the first releases. Migration 4 moves it into the projection      |
+| Lifecycle              | `installed` (creates the workspace's row), `statusChanged` and `deleted` (removes the row)             |
 
 [`csv-time-import`](../csv-time-import/addon.spec.json) shows a job that resumes.
 
@@ -25,7 +25,8 @@ Clockify does not list a person who was removed from the workspace, a new instal
 entries. [Projections](../../docs/maintainers/projections.md) has the rules.
 
 **The page.** It counts the entries of the copy that are not shorter than the minimum, in one query. So a new minimum
-applies at once, and no stored total can go stale. The minimum can be a fraction: with 8.3 minutes, an entry of 8
+applies at once, and no stored total can go stale. The sentence names a minimum above 0. Until the hourly job has read
+every person, and after a run that failed, the page says that the total can be incomplete. The minimum can be a fraction: with 8.3 minutes, an entry of 8
 minutes and 18 seconds counts.
 
 **Upgrade.** Migration 4 copies the old ledger, which had no start times, so the count and hours are right before the

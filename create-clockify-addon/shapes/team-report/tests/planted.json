@@ -35,5 +35,11 @@
     "file": "src/lib/report.ts",
     "from": "await projectNames(clockify)",
     "to": "new Map(rows.map((row) => [row.projectId ?? \"\", row.projectName ?? \"\"]))"
+  },
+  {
+    "bug": "an add-on that adds up a report that changed while it read the pages",
+    "file": "src/lib/report.ts",
+    "from": "return right ? rows : undefined;",
+    "to": "return right || rows.length ? rows : undefined;"
   }
 ]

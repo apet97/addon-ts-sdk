@@ -393,6 +393,16 @@ export const invariants = defineInvariants({
         const run = await startFix(world, open);
         await dead;
         state.dies = undefined;
+        const second = await world.action("/actions/apply", {
+          entries: [state.offered.get(open[0]!.id)!],
+          text: TEXT,
+        });
+        const { status, message } = (await second.json()) as {
+          status?: string;
+          message?: string;
+        };
+        if (status !== "refused" || !message?.startsWith("Another fix runs."))
+          throw new Error(`A second fix got ${status}: ${message}`);
         await world.restart({ crash: true, laterMs: HOUR });
         const { caption } = await lastFix(world);
         if (!caption.includes("stopped"))

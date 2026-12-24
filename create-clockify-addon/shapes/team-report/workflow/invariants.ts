@@ -8,6 +8,11 @@ import {
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 const MEMBER = "0000000000000000000000b2";
+/** The rows that Clockify gives in one page of a report. */
+const PAGE = 200;
+
+/** What a person does to the entries when the add-on has read the first page of a report and there are more. */
+const changes = new WeakMap<object, () => Promise<unknown>>();
 
 /** The calendar day of an instant in a time zone, worked out here and not by the add-on. */
 const dayOf = (instant: number, timeZone: string) =>
@@ -92,6 +97,23 @@ function expected(world: InvariantWorld, from: string, to: string) {
   };
 }
 
+/** What the page for a range of days shows and Clockify does not have. */
+async function difference(world: InvariantWorld, from: string, to: string) {
+  const page = await read(world, from, to);
+  const wanted = expected(world, from, to);
+  world.note(`the page for ${from} to ${to}`);
+  if (page.total !== wanted.total)
+    return `From ${from} to ${to} the page shows ${page.total} hours. Clockify has ${wanted.total}.`;
+  if (sorted(page.rows) !== sorted(wanted.rows))
+    return `From ${from} to ${to} the page shows [${sorted(page.rows)}]. Clockify has [${sorted(wanted.rows)}].`;
+  // The first line of a table stands below its head, which has no number.
+  const low = page.rows.find(
+    ([, hours], at) => Number(hours) > Number(page.rows[at - 1]?.[1]),
+  );
+  if (low)
+    return `From ${from} to ${to} the line "${low.join(": ")}" stands below one with fewer hours.`;
+}
+
 const sorted = (rows: readonly (readonly string[])[]) =>
   rows
     .filter(([name]) => name !== "Name")
@@ -103,20 +125,20 @@ export const invariants = defineInvariants({
   // One run for each time zone that the seeds take in turn.
   runs: 6,
   length: 6,
-  // Entries that are there before the add-on: a break and an entry of the other member, on the day of the run.
+  // Entries that are there before the add-on: a break and more entries of the other member than one page of a report has.
   emulator: (_seed, { now }) => ({
     seed: {
-      entries: ["BREAK", "REGULAR"].map((type, index) => ({
-        id: `5eed0000000000000000000${index}`,
+      entries: Array.from({ length: PAGE + 5 }, (_, index) => ({
+        id: `5eed${String(index).padStart(20, "0")}`,
         userId: MEMBER,
-        type,
+        type: index ? "REGULAR" : "BREAK",
         projectId: null,
         billable: false,
         description: "Seeded",
         tagIds: [],
         timeInterval: {
-          start: new Date(Date.parse(now) - (index + 1) * HOUR).toISOString(),
-          end: new Date(Date.parse(now) - index * HOUR).toISOString(),
+          start: iso(Date.parse(now) - ((index + 1) * HOUR) / 3),
+          end: iso(Date.parse(now) - (index * HOUR) / 3),
         },
       })),
     },
@@ -153,6 +175,18 @@ export const invariants = defineInvariants({
       projectId,
     });
   },
+  async transport(request, next, world) {
+    const answer = await next(request);
+    const change = changes.get(world.clock);
+    if (!change || !request.url.endsWith("/reports/detailed")) return answer;
+    const { timeentries = [] } = (await answer.clone().json()) as {
+      timeentries?: readonly unknown[];
+    };
+    if (timeentries.length < PAGE) return answer;
+    changes.delete(world.clock);
+    await change();
+    return answer;
+  },
   invariants: [
     {
       name: "each line and the total are the hours that Clockify has",
@@ -162,19 +196,11 @@ export const invariants = defineInvariants({
         const today = dayOf(world.now(), world.setting.timeZone);
         const from = addDays(today, world.random.pick([-6, -1, 0])!);
         const to = addDays(today, world.random.pick([0, 1])!);
-        const page = await read(world, from, to);
-        const wanted = expected(world, from, to);
-        world.compared(wanted.rows.length, "working time of the last days");
-        if (page.total !== wanted.total)
-          return `From ${from} to ${to} the page shows ${page.total} hours. Clockify has ${wanted.total}.`;
-        if (sorted(page.rows) !== sorted(wanted.rows))
-          return `From ${from} to ${to} the page shows [${sorted(page.rows)}]. Clockify has [${sorted(wanted.rows)}].`;
-        // The first line of a table stands below its head, which has no number.
-        const low = page.rows.find(
-          ([, hours], at) => Number(hours) > Number(page.rows[at - 1]?.[1]),
+        world.compared(
+          expected(world, from, to).rows.length,
+          "working time of the last days",
         );
-        if (low)
-          return `From ${from} to ${to} the line "${low.join(": ")}" stands below one with fewer hours.`;
+        return difference(world, from, to);
       },
     },
     {
@@ -236,6 +262,32 @@ export const invariants = defineInvariants({
       },
     },
     {
+      name: "a person saves or deletes an entry while the page reads a long report",
+      weight: 2,
+      async run(world) {
+        const newest = world.clock.state.entries
+          .filter(({ id }) => id.startsWith("5eed"))
+          .sort((a, b) =>
+            b.timeInterval.start.localeCompare(a.timeInterval.start),
+          )[0];
+        changes.set(
+          world.clock,
+          newest && world.random.chance(0.5)
+            ? () => send(world, "DELETE", `time-entries/${newest.id}`)
+            : () =>
+                save(world, MEMBER, {
+                  start: iso(world.now() - HOUR / 2),
+                  end: iso(world.now()),
+                  description: "At the same time",
+                }),
+        );
+        const today = dayOf(world.now(), world.setting.timeZone);
+        const wrong = await difference(world, addDays(today, -6), today);
+        changes.delete(world.clock);
+        if (wrong) throw new Error(wrong);
+      },
+    },
+    {
       name: "a person starts a timer",
       run: (world) =>
         save(world, undefined, {
@@ -257,22 +309,33 @@ export const invariants = defineInvariants({
   ],
 });
 
-async function post(
+async function send(
+  world: InvariantWorld,
+  method: string,
+  path: string,
+  user?: string,
+  body?: object,
+) {
+  const response = await world.userFetch(user)(
+    new Request(`${world.clock.url}/workspaces/${world.workspaceId}/${path}`, {
+      method,
+      headers: { "x-api-key": "local", "content-type": "application/json" },
+      ...(body && { body: JSON.stringify(body) }),
+    }),
+  );
+  if (!response.ok) throw new Error(await response.text());
+  return response;
+}
+
+const post = async (
   world: InvariantWorld,
   path: string,
   user: string | undefined,
   body: object,
-) {
-  const response = await world.userFetch(user)(
-    new Request(`${world.clock.url}/workspaces/${world.workspaceId}/${path}`, {
-      method: "POST",
-      headers: { "x-api-key": "local", "content-type": "application/json" },
-      body: JSON.stringify(body),
-    }),
-  );
-  if (!response.ok) throw new Error(await response.text());
-  return (await response.json()) as { id: string };
-}
+) =>
+  (await (await send(world, "POST", path, user, body)).json()) as {
+    id: string;
+  };
 
 const save = (world: InvariantWorld, user: string | undefined, body: object) =>
   post(world, "time-entries", user, body);

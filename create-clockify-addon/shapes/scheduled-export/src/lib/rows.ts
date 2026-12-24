@@ -3,6 +3,7 @@ import {
   dayWindow,
   entryHours,
   projectNames,
+  round,
   timeEntriesIn,
   userNames,
   type HttpResult,
@@ -40,7 +41,8 @@ export async function csvOf(
     users.get(entry.userId) ?? entry.userId,
     entry.projectId ? (projects.get(entry.projectId) ?? entry.projectId) : "",
     entry.description ?? "",
-    entryHours(entry).toFixed(2),
+    // The other tool adds up the lines. Two decimals make 40 entries of 10 minutes 6.80 hours in place of 6.67.
+    round(entryHours(entry), 6),
   ]);
   return csv(COLUMNS, lines);
 }

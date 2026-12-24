@@ -89,6 +89,10 @@ const rowsTable = (rows: readonly ShownRow[]) =>
       },
       { label: "Start", value: (row) => row.mapping?.start },
       { label: "End", value: (row) => row.mapping?.end },
+      {
+        label: "Billable",
+        value: ({ mapping }) => mapping && (mapping.billable ? "yes" : "no"),
+      },
       { label: "Problem", value: (row) => row.problem },
     ],
   });

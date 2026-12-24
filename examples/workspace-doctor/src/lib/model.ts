@@ -69,6 +69,7 @@ export interface Entry {
   readonly end: string | undefined;
   readonly billable: boolean;
   readonly projectId: string | undefined;
+  readonly taskId: string | undefined;
   /** The rate stored on the entry, or null when the entry has none. */
   readonly hourlyRate: Money | null;
   readonly source: string;
@@ -104,6 +105,8 @@ export interface Snapshot {
     readonly round: RoundRule | undefined;
     readonly roundText: string | undefined;
     readonly timeRoundingInReports: boolean | undefined;
+    /** Whether a task can have a rate of its own, which goes before the rates of the member and the project. */
+    readonly taskRates: boolean;
     readonly source: string;
   };
   readonly viewer: Member | undefined;

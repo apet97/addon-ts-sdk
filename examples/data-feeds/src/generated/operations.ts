@@ -13,7 +13,7 @@ export const metadata = {
 } as const;
 export const operations = {
   "actions.create": ["users.list", "projects.list", "clients.list"],
-  "actions.rotate": [],
+  "actions.rotate": ["users.list"],
   "actions.revoke": [],
   "components.feeds": [
     "users.getCurrentUser",

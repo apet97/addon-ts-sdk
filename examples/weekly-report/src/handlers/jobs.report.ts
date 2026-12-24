@@ -8,6 +8,7 @@ import {
   database,
   MAX_BUILD_ATTEMPTS,
   readSettings,
+  recordRead,
   recordSend,
   reports,
   storeBuild,
@@ -75,8 +76,16 @@ async function buildDue(
   } catch (error) {
     const failure = await readFailure(error);
     if (!failure) throw error;
+    await recordRead(
+      owned(ctx),
+      installation,
+      failure.kind === "refused"
+        ? "Clockify did not let the add-on read the workspace."
+        : failure.problem,
+    );
     return { status: "unread", failure } as const;
   }
+  if (saved.readProblem) await recordRead(owned(ctx), installation, undefined);
   const weekStart = weekStartOf(workspace.workspaceSettings);
   const { day, hour, timeZone } = saved;
   const week = {

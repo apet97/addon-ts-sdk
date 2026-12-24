@@ -34,6 +34,12 @@ const handler: ActionHandler<"components.fix.actions.apply"> = async (ctx) => {
       run: run.id,
     };
   await ctx.storage.delete(RUNS, run.id);
-  return { message: "Another fix runs. Try again when it has ended." };
+  if (["already-running", "open-subject-exists"].includes(started.reason))
+    return {
+      status: "refused",
+      message: "Another fix runs. Try again when it has ended.",
+    };
+  // The page has a text for each other reason, such as too many jobs of other workspaces.
+  return { status: "refused", reason: started.reason };
 };
 export default handler;

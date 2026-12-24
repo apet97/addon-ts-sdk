@@ -100,5 +100,23 @@
     "file": "src/lib/alerts.ts",
     "from": "  sign: { header: \"x-alert-signature\", secret },\n",
     "to": ""
+  },
+  {
+    "bug": "an add-on that sends nothing for a new limit in the same month",
+    "file": "src/generated/addon.ts",
+    "from": "percent, limit_ms)",
+    "to": "percent)"
+  },
+  {
+    "bug": "an add-on that is silent about a check that failed",
+    "file": "src/handlers/components.alerts.ts",
+    "from": "[\"failed\", \"interrupted\"].includes(job.state)",
+    "to": "!job.state"
+  },
+  {
+    "bug": "an add-on that lists the limit of a deleted project",
+    "file": "src/handlers/components.alerts.ts",
+    "from": "names.has(projectId)",
+    "to": "projectId !== \"\""
   }
 ]

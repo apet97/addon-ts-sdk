@@ -34,7 +34,7 @@
     {
       "version": 1,
       "statements": [
-        "CREATE TABLE alerts (workspace_id TEXT NOT NULL, alert_id TEXT NOT NULL, project_id TEXT NOT NULL, project_name TEXT NOT NULL, percent INTEGER NOT NULL, period TEXT NOT NULL, used_ms BIGINT NOT NULL, limit_ms BIGINT NOT NULL, raised_at BIGINT NOT NULL, delivery TEXT NOT NULL CHECK (delivery IN ('waiting', 'delivered', 'refused', 'unknown', 'unsent')), reason TEXT, PRIMARY KEY (workspace_id, alert_id), UNIQUE (workspace_id, project_id, period, percent))"
+        "CREATE TABLE alerts (workspace_id TEXT NOT NULL, alert_id TEXT NOT NULL, project_id TEXT NOT NULL, project_name TEXT NOT NULL, percent INTEGER NOT NULL, period TEXT NOT NULL, used_ms BIGINT NOT NULL, limit_ms BIGINT NOT NULL, raised_at BIGINT NOT NULL, delivery TEXT NOT NULL CHECK (delivery IN ('waiting', 'delivered', 'refused', 'unknown', 'unsent')), reason TEXT, PRIMARY KEY (workspace_id, alert_id), UNIQUE (workspace_id, project_id, period, percent, limit_ms))"
       ]
     }
   ],
@@ -44,7 +44,7 @@
         "typedBy": "ADMINS"
       },
       "sends": [
-        "the name and ID of a project that reached a share of its limit",
+        "the name and ID of a project that reached a share of its limit, with the name of its client when two projects share a name",
         "its limit and its hours in the month"
       ]
     }
@@ -78,7 +78,7 @@
     "people.covered": {
       "choice": "everyone",
       "by": "open",
-      "reason": "The time of every person on the project counts."
+      "reason": "The time of every person on the project counts. Clockify documents that its list of people leaves out limited accounts, such as people who only use a kiosk. Their time can be missing."
     },
     "people.inactiveUsers": {
       "choice": "included",
@@ -141,12 +141,12 @@
     "again": {
       "question": "The total falls below a threshold and reaches it again in the same month. Is there a second message?",
       "options": {
-        "no": "No. Each threshold sends one message in a month.",
+        "no": "No. Each threshold of a limit sends one message in a month.",
         "yes": "Yes, one for each crossing."
       },
       "choice": "no",
       "by": "open",
-      "reason": "The table keeps one alert for each project, month and threshold."
+      "reason": "The table keeps one alert for each project, month, threshold and limit. After an admin changes the limit, the thresholds of the new limit send their messages."
     },
     "when": {
       "question": "How soon must the message come?",

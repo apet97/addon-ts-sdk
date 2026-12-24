@@ -21,7 +21,6 @@
         "tests/answers.test.ts": "4feccc2210fd9a59",
         "src/handlers/lifecycle.installed.ts": "45caa45145ce9589",
         "src/handlers/lifecycle.statusChanged.ts": "f9120e69390bd31b",
-        "src/handlers/lifecycle.settingsUpdated.ts": "2a2ffce433028c71",
         "src/handlers/lifecycle.deleted.ts": "a689e4c89a219888",
         "src/handlers/components.ledger.ts": "98381a211645ec41"
       },

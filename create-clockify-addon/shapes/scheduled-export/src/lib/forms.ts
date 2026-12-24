@@ -13,7 +13,8 @@ export const definitionFields = [
     name: "Days",
     value: 30,
     required: true,
-    description: "The file holds this many full days, up to yesterday.",
+    description:
+      "The file holds this many full days, up to yesterday. Choose at least one day more than the time between two fetches: work that still runs at a fetch, such as a night shift, comes in the next file. The other tool must then replace the days that it already has.",
   }),
   text({ id: "timeZone", name: "Time zone", value: "UTC", required: true }),
 ];

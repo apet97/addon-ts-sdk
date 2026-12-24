@@ -53,7 +53,7 @@ exports[`page /components/import 1`] = `
       "CSV import",
       "Choose a CSV file and press Preview. Check the rows, then press Start. The import runs in the background and continues after a restart.",
       "CSV file (required)",
-      "Save the file as UTF-8 text. It can have a maximum of 1000 rows and about 1 MB. Use these columns: user, project, task, tags, description, start, end, duration, billable. A time without an offset is in the time zone of the user.",
+      "Save the file as UTF-8 text. It can have a maximum of 1000 rows and about 1 MB. Use these columns: user, project, task, tags, description, start, end, duration, billable. A time without an offset is in the time zone of the user. A row without a value for billable is billable when its project is.",
       "Preview"
     ]
   },

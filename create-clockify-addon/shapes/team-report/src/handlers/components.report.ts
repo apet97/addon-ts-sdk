@@ -66,12 +66,18 @@ const handler: ComponentHandler<"components.report"> = async (ctx) => {
         submit: "Show",
         values: { from, to },
       }),
-      html`<p>
-        ${hours(report.seconds)} hours from ${from} to ${to}. The days are in
-        the time zone ${timeZone}.
-      </p>`,
-      linesTable("People", report.people),
-      linesTable("Projects", report.projects),
+      ...(report
+        ? [
+            html`<p>
+              ${hours(report.seconds)} hours from ${from} to ${to}. The days are
+              in the time zone ${timeZone}.
+            </p>`,
+            linesTable("People", report.people),
+            linesTable("Projects", report.projects),
+          ]
+        : [
+            "People changed time entries while the page read them. Press Show to read them again.",
+          ]),
     ],
   })(ctx);
 };

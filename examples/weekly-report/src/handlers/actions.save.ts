@@ -52,9 +52,26 @@ async function resolve(
   const found = new Map<string, Project>();
   const problems: string[] = [];
   for (const line of lines) {
-    const project =
-      known.find(({ name }) => name === line) ??
-      projects.find(({ id }) => id === line);
+    // A saved project keeps its line, also when it is archived now or past the read limit.
+    const named = known.filter(({ name }) => name === line);
+    const saved = named.length === 1 ? named[0] : undefined;
+    // After a rename or a delete, another project can have its name.
+    const renamed =
+      saved &&
+      !projects.some(({ id, name }) => id === saved.id && name === line);
+    const other =
+      renamed &&
+      projects.find(
+        ({ id, name, archived }) =>
+          name === line && id !== saved.id && !archived,
+      );
+    if (other) {
+      problems.push(
+        `The saved settings have the project ${saved.id} as ${line}, and the project ${other.id} has this name now. Enter the ID of the one to include.`,
+      );
+      continue;
+    }
+    const project = saved ?? projects.find(({ id }) => id === line);
     if (project) {
       found.set(project.id, { id: project.id, name: project.name });
       continue;

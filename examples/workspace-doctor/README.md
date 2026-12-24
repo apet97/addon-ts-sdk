@@ -18,7 +18,8 @@ Money always keeps its currency and amounts in different currencies are never ad
 stays unknown, never zero. Clockify sends 0 where nobody set a rate, so a billable entry with a rate of 0 counts as
 billable time without a rate. When the project, the member or the workspace has a rate now, the answer gives that rate
 and what the time would come to. An amount is the sum of the exact amounts of its entries, rounded once. The doctor
-does not know which rate applies to time without a project, and it reads the rates of at most 25 projects. For other
+does not know which rate applies to time without a project, or to time on a task when the workspace has task rates, and
+it reads the rates of at most 25 projects. For other
 time the answer says that the current rate is not known, gives no amount and does not ask for a new rate. Dates are calendar days in the member's
 profile time zone, at most 31 days, the audit window of the behaviour model. When a page of a list comes back empty or
 twice, the answer says what was not checked instead of concluding from missing records. The doctor reads at most 2,000

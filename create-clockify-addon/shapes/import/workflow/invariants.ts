@@ -13,6 +13,7 @@ const EMAIL = "mock@example.com";
 const OTHER_MEMBER = "0000000000000000000000b2";
 /** The name of a project that is archived before the first file. */
 const ARCHIVED = "Closed work";
+const PAID = "Paid project";
 const HEADER = "user,start,duration,description,project";
 const ROWS = 3;
 
@@ -26,6 +27,8 @@ interface Done {
   waiting: { readonly id: string; readonly rows: readonly Row[] } | undefined;
   last: readonly Row[];
   readonly wanted: Map<string, number>;
+  /** The billable project of one row in each file. The row has no value for billable. */
+  paid: string;
   /** The entries that are there before the first file. */
   others: ReadonlySet<string>;
   /** What the add-on sent to make an entry. */
@@ -42,6 +45,7 @@ function done(world: InvariantWorld): Done {
         waiting: undefined,
         last: [],
         wanted: new Map(),
+        paid: "",
         others: new Set(),
         sent: [],
       }),
@@ -84,6 +88,7 @@ async function preview(world: InvariantWorld, rows: readonly Row[]) {
       line(rows[0]!),
       "nobody@example.com,2026-01-12 09:00,1:00,Nobody,",
       `${EMAIL},2026-01-12 09:00,1:00,File of closed work,${ARCHIVED}`,
+      `${EMAIL},2026-01-12 10:00,1:00,Paid work,${PAID}`,
     ].join("\n"),
   });
   if (reply.status !== "previewed")
@@ -188,6 +193,8 @@ export const invariants = defineInvariants({
       ...project,
       archived: true,
     });
+    const paid = { name: PAID, billable: true };
+    done(world).paid = (await inClockify(world, "POST", "/projects", paid)).id;
     await preview(world, rows);
   },
   /** Keep what the add-on sends to make an entry. */
@@ -233,7 +240,7 @@ export const invariants = defineInvariants({
     {
       name: "a request has only what the file has",
       description:
-        "No valid row of the file names a project, a task or a tag, so no request and no row of the preview does.",
+        "One valid row of the file names a project, and none names a task or a tag. The requests and the rows of the preview agree.",
       async check(world) {
         const saved = await world.db.run({
           sql: "SELECT mapping FROM csv_import_rows WHERE mapping IS NOT NULL",
@@ -243,11 +250,34 @@ export const invariants = defineInvariants({
           ...done(world).sent,
           ...saved.map(({ mapping }) => JSON.parse(String(mapping))),
         ];
-        world.compared(rows.length, "a request or a row of the preview");
-        for (const row of rows)
+        const others = rows.filter(
+          (row) => !JSON.stringify(row).includes(done(world).paid),
+        );
+        world.compared(others.length, "a request or a row of the preview");
+        for (const row of others)
           for (const field of Object.keys(row))
             if (/project|task|tag/.test(field))
               return `The field ${field} is in ${JSON.stringify(row)}.`;
+      },
+    },
+    {
+      name: "a row without a value for billable is billable when its project is",
+      description:
+        "Clockify makes an entry without this field not billable, also on a billable project. The preview shows the value of each row before the start.",
+      async check(world) {
+        const page = await world.clock.sendComponent("/components/import");
+        const row = (await page.text())
+          .split("<tr")
+          .find((text) => text.includes(`>${PAID}<`));
+        world.compared(1, "a row on a billable project");
+        if (!row?.includes(">yes<"))
+          return "The preview does not say that the row on a billable project is billable.";
+        const wrong = world.clock.state.entries.find(
+          ({ projectId, billable }) =>
+            projectId === done(world).paid && !billable,
+        );
+        if (wrong)
+          return `The entry "${wrong.description}" on a billable project is not billable.`;
       },
     },
     {

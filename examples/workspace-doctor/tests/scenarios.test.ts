@@ -8,7 +8,7 @@ const WORDS = {
   rounding: /rounds time up to 15 minutes.*1 h 07 min shows as 1 h 15 min/s,
   rate: /50\.00 EUR\/h.*now 80\.00 EUR\/h.*150\.00 EUR, not the 240\.00 EUR/s,
   filtered:
-    /Ines Gone's membership is deactivated.*1 entry in this period is left out/s,
+    /Ines Gone's membership is deactivated\. A report whose team filter has only active members leaves them out, so it does not show their 1 entry in this period/,
 } as const;
 
 for (const [name, scenario] of Object.entries(SCENARIOS) as [

@@ -993,6 +993,34 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   apostrophe. Their lines end with a line feed alone, as those of `csv()` do.
 - The shape `team-report` shows the client beside a project name that two projects share, also when only one of them has
   time in the range. It asks for `projects.list`, and so for the scope `PROJECT_READ`.
+- The shape `team-report` reads a report of more than one page again when somebody saves or deletes an entry between two
+  pages. It left out or repeated an entry then, and the totals were wrong. After three reads it asks the person to press
+  Show again. A person who is missing from the user list has the name that the report gives, not an ID.
+- The shape `bulk-fix` gives the real reason when a fix does not start, such as too many jobs of other workspaces. It
+  always said "Another fix runs." Its page says that entries of limited accounts can be missing, as Clockify documents
+  for its list of people.
+- The shape `scheduled-export` writes hours with six decimals in place of two, so the sum of a file is right for entries
+  of some minutes. The help of Days says to fetch at least one day more than the interval. A new address of a feed whose
+  admin left says that it gives no data. The page says that entries of limited accounts can be missing.
+- The example workspace-doctor no longer says that the rate changed for time on a task when the workspace has task
+  rates. It cannot read the rate of a task, so it says that the current rate is not known. Without dates, a question is
+  about the last seven days in the member's time zone. It took today from UTC, so a member in Auckland missed the
+  morning.
+- The example data-feeds says when a new address of a feed gives no data, because the admin who made the feed is not an
+  admin any more. The action asks for `users.list`, which the add-on uses already.
+- The example weekly-report asks for the ID of a project when a saved project was renamed and another one has its old
+  name now, or when two saved projects have one name. It kept the wrong project or refused its own form. When Clockify
+  does not let the job read the workspace, the page says so. Migration 3 adds the column `read_problem`.
+- The example time-ledger says on its page when the last read of all entries did not finish, so that the total can be
+  incomplete, and names a minimum above 0. The page takes the minimum from the settings that the kit stores for the
+  installation. Its own copy could keep the value of an installation that was removed while the server was down.
+- The example csv-time-import and the shape `import` always send `billable`: the value of the row, or the setting of its
+  project when the cell is empty. They left it out then, and Clockify made each such entry non-billable. The preview has
+  a column Billable.
+- The shape `threshold-alert` sends an alert again when an admin changes the limit of a project in the same month. The
+  page says when the last check failed, and leaves out the limit of a deleted project. `scheduled-job.md` says how a
+  page tells a failed job from one that found nothing. An add-on that has the table needs a migration: its UNIQUE
+  constraint now includes `limit_ms`.
 - The advice of `E_BARE_WRITE` names the `read` of `writeOnce` for a write that does not name its record, such as
   `invoiceItems.delete`. Without it, `writeOnce` gives up after one refusal for the rate limit.
 - `npm run ready` no longer takes the word "since" in the title of a test for a test of the first day of a new rate

@@ -108,7 +108,8 @@ const handler: ComponentHandler<"components.fix"> = async (ctx) => {
         ${labels.size} entries have no description. The days are in the time
         zone ${timeZone}.
         ${labels.size > shown.length && `The list shows the first ${shown.length}.`}
-        Nothing changes before you choose entries and press Fix.
+        Entries of limited accounts, such as people who only use a kiosk, can be
+        missing. Nothing changes before you choose entries and press Fix.
       </p>`,
       shown.length === 0
         ? ""

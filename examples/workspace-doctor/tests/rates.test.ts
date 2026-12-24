@@ -13,6 +13,7 @@ const usd = (amount: number) => ({ amount, currency: "USD" });
 interface Tracked {
   readonly seconds: number;
   readonly projectId?: string | null;
+  readonly taskId?: string;
 }
 const WEBSITE = "000000000000000000000a31";
 const HOUR = 3600;
@@ -27,8 +28,9 @@ function workspace(
   memberRate: number,
   recorded: number,
   entries: readonly Tracked[],
+  { timeZone = "Europe/Belgrade", workspaceSettings = {} } = {},
 ) {
-  const user = member(OWNER, "Ann Owner", "Europe/Belgrade");
+  const user = member(OWNER, "Ann Owner", timeZone);
   const row = project(WEBSITE, "Website", usd(0), [
     { userId: OWNER, hourlyRate: null },
   ]);
@@ -41,7 +43,7 @@ function workspace(
         memberships: [
           { userId: OWNER, hourlyRate: usd(memberRate), costRate: null },
         ],
-        workspaceSettings: {},
+        workspaceSettings,
       }),
     },
     users: {
@@ -50,12 +52,13 @@ function workspace(
     },
     timeEntries: {
       listForUser: async () =>
-        entries.map(({ seconds, projectId = WEBSITE }, index) => ({
+        entries.map(({ seconds, projectId = WEBSITE, taskId }, index) => ({
           id: `0000000000000000000015${String(index + 1).padStart(2, "0")}`,
           description: "Design review",
           userId: OWNER,
           billable: true,
           projectId,
+          taskId: taskId ?? null,
           hourlyRate: usd(recorded),
           timeInterval: {
             start: "2026-12-05T09:00:00Z",
@@ -78,20 +81,19 @@ async function ask(
   memberRate: number,
   recorded = 1200,
   entries: readonly Tracked[] = [{ seconds: 2 * HOUR }],
+  workspaceSettings = {},
 ) {
-  const question = parseQuestion(
-    {
-      symptom: "Wrong amounts",
-      member: "",
-      from: "2026-12-05",
-      to: "2026-12-05",
-    },
-    Date.parse("2026-12-19T12:00:00Z"),
-  );
+  const question = parseQuestion({
+    symptom: "Wrong amounts",
+    member: "",
+    from: "2026-12-05",
+    to: "2026-12-05",
+  });
   const snapshot = await readSnapshot(
-    workspace(memberRate, recorded, entries) as never,
+    workspace(memberRate, recorded, entries, { workspaceSettings }) as never,
     OWNER,
     question,
+    Date.parse("2026-12-19T12:00:00Z"),
   );
   const diagnosis = diagnose(
     snapshot,
@@ -101,11 +103,64 @@ async function ask(
   return { snapshot, diagnosis };
 }
 
-test("a question without dates is about the seven days up to today, or up to its last day", () => {
-  const now = Date.parse("2026-12-19T12:00:00Z");
-  const { from, to } = parseQuestion({}, now);
-  assert.deepEqual([from, to], ["2026-12-13", "2026-12-19"]);
-  assert.equal(parseQuestion({ to: "2026-12-03" }, now).from, "2026-11-27");
+test("a question without dates is about the seven days up to the member's today, or up to its last day", async () => {
+  for (const [timeZone, now, asked, days] of [
+    ["UTC", "2026-12-19T12:00:00Z", {}, ["2026-12-13", "2026-12-19"]],
+    // In Auckland it is the next day already, and in Los Angeles it is still the day before.
+    [
+      "Pacific/Auckland",
+      "2026-11-03T22:00:00Z",
+      {},
+      ["2026-10-29", "2026-11-04"],
+    ],
+    [
+      "America/Los_Angeles",
+      "2026-11-04T02:00:00Z",
+      {},
+      ["2026-10-28", "2026-11-03"],
+    ],
+    [
+      "UTC",
+      "2026-12-19T12:00:00Z",
+      { to: "2026-12-03" },
+      ["2026-11-27", "2026-12-03"],
+    ],
+  ] as const) {
+    const { window } = await readSnapshot(
+      workspace(0, 0, [], { timeZone }) as never,
+      OWNER,
+      parseQuestion(asked),
+      Date.parse(now),
+    );
+    assert.deepEqual([window.from, window.to], days, timeZone);
+  }
+});
+
+test("with task rates on, the doctor does not know the current rate of time on a task", async () => {
+  const onTask = [{ seconds: 2 * HOUR, taskId: "000000000000000000000b01" }];
+  const taskRates = { taskRateEnabled: true };
+  // The entry has the rate of its task, 120.00, and the member's rate is 80.00. No rate changed.
+  const { diagnosis } = await ask(8000, 12000, onTask, taskRates);
+  assert.deepEqual(diagnosis.findings, []);
+  assert.match(
+    diagnosis.answer,
+    /Not checked: the current rate of 1 entry on a task, because the workspace has task rates\./,
+  );
+  const { diagnosis: unset } = await ask(8000, 0, onTask, taskRates);
+  assert.match(unset.answer, /does not know the current rate for this work/);
+  assert.doesNotMatch(unset.answer, /80\.00/);
+  // Time without a task, and a workspace without task rates, still have the member's rate.
+  const noTask = [{ seconds: 2 * HOUR }];
+  for (const [entries, settings] of [
+    [noTask, taskRates],
+    [onTask, {}],
+  ] as const) {
+    const { diagnosis: changed } = await ask(8000, 12000, entries, settings);
+    assert.deepEqual(
+      changed.findings.map(({ cause }) => cause),
+      ["rate-change"],
+    );
+  }
 });
 
 test("a project rate of 0 is no rate: new time falls back to the member's workspace rate", async () => {

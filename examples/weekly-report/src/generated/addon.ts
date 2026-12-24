@@ -34,6 +34,11 @@ export const addon = defineAddon({
         "DROP TABLE weekly_reports_before",
       ],
     },
+    {
+      version: 3,
+      description: "Keep why the last run could not read the workspace.",
+      statements: ["ALTER TABLE report_settings ADD COLUMN read_problem TEXT"],
+    },
   ],
   delivery: { lostAnswer: "send-again" },
   actions: {

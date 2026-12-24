@@ -14,7 +14,6 @@ export const metadata = {
 export const operations = {
   "lifecycle.installed": [],
   "lifecycle.statusChanged": [],
-  "lifecycle.settingsUpdated": [],
   "lifecycle.deleted": [],
   "components.ledger": [],
 } as const;

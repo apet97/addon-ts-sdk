@@ -532,6 +532,44 @@ for (const store of stores) {
     assert.equal(Number((await run.weeks()).at(0)?.attempts), 2);
   });
 
+  test(`${store}: the page says why the workspace cannot be read, until a good read`, async () => {
+    let status = 0;
+    await using run = await lab({
+      store,
+      transport: (clock) => async (input, init) => {
+        const request = new Request(input, init);
+        const path = new URL(request.url).pathname;
+        if (status && /\/workspaces\/[^/]+$/.test(path))
+          return Response.json(
+            { code: status, message: "No" },
+            { status, headers: { "retry-after": "0" } },
+          );
+        return clock.fetch(request);
+      },
+    });
+    assert.equal(
+      (await run.save({ ...TOKYO, destination: run.receiver.url })).code,
+      200,
+    );
+    for (const [code, problem] of [
+      [503, "Clockify did not answer."],
+      [403, "Clockify did not let the add-on read the workspace."],
+    ] as const) {
+      status = code;
+      await nextHour(run);
+      const page = (await run.page()).replace(/\s+/g, " ");
+      assert.ok(
+        page.includes(`${problem} The add-on tries again in one hour.`),
+        page,
+      );
+      assert.deepEqual(await run.weeks(), []);
+    }
+    status = 0;
+    await nextHour(run);
+    assert.doesNotMatch(await run.page(), /tries again/);
+    assert.equal((await run.weeks()).length, 1);
+  });
+
   test(`${store}: waits out a rate-limited report read in the same run`, async () => {
     await using run = await lab({
       store,

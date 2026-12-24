@@ -62,7 +62,7 @@ async function start(t: TestContext) {
     const reply = await clock.sendComponent("/components/ledger");
     assert.equal(reply.status, 200);
     const text = await reply.text();
-    const found = /(\d+) finished entr\w+, ([\d.]+) hours/.exec(text);
+    const found = /(\d+) finished entr[^,]+, ([\d.]+) hours/.exec(text);
     assert.ok(found, text);
     return `${found[1]} entries, ${found[2]} hours`;
   }
@@ -414,6 +414,37 @@ test("An entry of exactly a fractional minimum stays in the ledger", async (t) =
     entry("2026-11-02T11:00:00Z", "2026-11-02T11:08:17Z"),
   );
   assert.equal(await sidebar(), "1 entries, 0.14 hours");
+});
+
+test("The page says when the last read of all entries did not finish, and names a minimum", async (t) => {
+  const { clock, runDueJobs, nextHour } = await start(t);
+  const page = async () =>
+    (await (await clock.sendComponent("/components/ledger")).text()).replace(
+      /\s+/g,
+      " ",
+    );
+  const partial = /has not finished its last read of all entries/;
+  assert.match(await page(), partial);
+  assert.deepEqual(await runDueJobs(), ["succeeded"]);
+  assert.doesNotMatch(await page(), partial);
+  clock.inject({
+    kind: "server-error",
+    operation: "timeEntries.listForUser",
+    caller: "addon",
+    remaining: 1000,
+  });
+  assert.deepEqual(await nextHour(), ["failed"]);
+  assert.match(await page(), partial);
+  clock.clearFaults();
+  assert.deepEqual(await nextHour(), ["succeeded"]);
+  assert.doesNotMatch(await page(), partial);
+  assert.match(await page(), /2 finished entries, 2\.00 hours/);
+  const settings = [{ id: "minimumMinutes", name: "Minimum", value: 90 }];
+  assert.ok((await clock.sendLifecycle("SETTINGS_UPDATED", { settings })).ok);
+  assert.match(
+    await page(),
+    /0 finished entries of at least 90 minutes, 0\.00 hours/,
+  );
 });
 
 test("An admin can start the backfill, and a member can neither start it nor see the total", async (t) => {

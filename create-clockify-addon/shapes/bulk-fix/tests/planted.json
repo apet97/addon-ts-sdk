@@ -82,5 +82,11 @@
     "file": "src/handlers/components.fix.ts",
     "from": "\", which stopped. ",
     "to": "\". "
+  },
+  {
+    "bug": "an add-on that reports a fix that did not start as done",
+    "file": "src/handlers/components.fix.actions.apply.ts",
+    "from": "      status: \"refused\",\n      message:",
+    "to": "      message:"
   }
 ]

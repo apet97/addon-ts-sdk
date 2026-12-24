@@ -648,11 +648,12 @@ test("a search by email that reaches the 2,000 limit does not say that the email
     },
   };
   await assert.rejects(
-    readSnapshot(clockify as never, ANA, {
-      member: "mira",
-      from: "2026-10-28",
-      to: "2026-10-28",
-    }),
+    readSnapshot(
+      clockify as never,
+      ANA,
+      { member: "mira", from: "2026-10-28", to: "2026-10-28" },
+      0,
+    ),
     { field: "member", message: "Enter a member's email." },
   );
   assert.equal(page, 10);

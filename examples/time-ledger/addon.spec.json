@@ -35,12 +35,7 @@
     ]
   },
   "projections": { "entries": { "source": "timeEntries", "running": false } },
-  "lifecycle": {
-    "installed": {},
-    "statusChanged": {},
-    "settingsUpdated": {},
-    "deleted": {}
-  },
+  "lifecycle": { "installed": {}, "statusChanged": {}, "deleted": {} },
   "migrations": [
     {
       "version": 1,

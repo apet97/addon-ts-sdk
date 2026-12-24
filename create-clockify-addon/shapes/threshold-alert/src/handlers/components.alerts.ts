@@ -2,7 +2,7 @@ import {
   projectNames,
   viewerCalendar,
 } from "@apet97/clockify-addon-sdk/define";
-import { form, table } from "@apet97/clockify-addon-sdk/ui/blocks";
+import { form, html, table } from "@apet97/clockify-addon-sdk/ui/blocks";
 import { defineComponent } from "@apet97/clockify-addon-sdk/ui/component";
 import type { ComponentHandler } from "../generated/handlers.js";
 import { page } from "../generated/pages.js";
@@ -35,12 +35,26 @@ const handler: ComponentHandler<"components.alerts"> = async (ctx) => {
     settings ?? (await viewerCalendar(ctx.clockify, ctx.claims));
   const signed = (await ctx.secrets.get(SIGNING_SECRET)) !== undefined;
   const names = await projectNames(ctx.clockify);
+  const job = await ctx.jobs.status("check");
+  const time = new Intl.DateTimeFormat("en-GB", {
+    dateStyle: "medium",
+    timeStyle: "short",
+    timeZone,
+  });
   return defineComponent({
     ...page("components.alerts"),
     body: [
       settings
         ? "The add-on checks the hours of this month and of the month before once each hour."
         : "Save the settings to start the checks.",
+      job && ["failed", "interrupted"].includes(job.state)
+        ? html`<p>
+            <strong>
+              ${`The check at ${time.format(job.updatedAt)} failed, so alerts can be missing.`}
+              The add-on checks again within an hour.
+            </strong>
+          </p>`
+        : "",
       table({
         caption: "Alerts, newest first",
         rows: await alerts(db, ctx.workspaceId),
@@ -68,13 +82,16 @@ const handler: ComponentHandler<"components.alerts"> = async (ctx) => {
       }),
       table({
         caption: "Limits for each month",
-        rows: [...limitsOf(await stored<Limit>(ctx.storage, LIMITS))],
+        // Nobody can choose a deleted project in the form, so its limit is not listed.
+        rows: [...limitsOf(await stored<Limit>(ctx.storage, LIMITS))].filter(
+          ([projectId]) => names.has(projectId),
+        ),
         key: ([projectId]) => projectId,
         empty: "No project has a limit.",
         columns: [
           {
             label: "Project",
-            value: ([projectId]) => names.get(projectId) ?? projectId,
+            value: ([projectId]) => names.get(projectId),
             rowHeader: true,
           },
           { label: "Hours", value: ([, limit]) => limit },

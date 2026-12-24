@@ -54,6 +54,11 @@
         "INSERT INTO weekly_reports (workspace_id, addon_id, first_day, time_zone, report_id, status, attempts, summary, refusal, problem, delivery, sends, delivery_problem) SELECT workspace_id, addon_id, first_day, time_zone, report_id, status, attempts, summary, refusal, problem, delivery, sends, delivery_problem FROM weekly_reports_before",
         "DROP TABLE weekly_reports_before"
       ]
+    },
+    {
+      "version": 3,
+      "description": "Keep why the last run could not read the workspace.",
+      "statements": ["ALTER TABLE report_settings ADD COLUMN read_problem TEXT"]
     }
   ],
   "outside": {

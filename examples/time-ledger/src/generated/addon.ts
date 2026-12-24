@@ -7,7 +7,6 @@ import { assets } from "./pages.js";
 import { projections } from "./projections.js";
 import lifecycle$installed from "../handlers/lifecycle.installed.js";
 import lifecycle$statusChanged from "../handlers/lifecycle.statusChanged.js";
-import lifecycle$settingsUpdated from "../handlers/lifecycle.settingsUpdated.js";
 import lifecycle$deleted from "../handlers/lifecycle.deleted.js";
 import components$ledger from "../handlers/components.ledger.js";
 export const addon = defineAddon({
@@ -48,7 +47,6 @@ export const addon = defineAddon({
   projections: [projections.entries],
   onInstalled: { handler: lifecycle$installed },
   onStatusChanged: { handler: lifecycle$statusChanged },
-  onSettingsUpdated: { handler: lifecycle$settingsUpdated },
   onDeleted: lifecycle$deleted,
   components: {
     ledger: handlers.component.sidebar({

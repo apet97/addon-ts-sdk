@@ -26,6 +26,8 @@ The first row names the columns: `user`, `project`, `task`, `tags`, `description
 - A time that the clock change skips is not valid. A time that it repeats is the first of the two: write the offset to
   name the second one. A duration is real time: across a clock change, the end on the wall clock can differ.
 - When a row has an end and a duration, they must agree.
+- `billable` is `yes` or `no`. A row without it is billable when its project is, and not billable without a project. The
+  preview shows the value of each row.
 
 ## How it decides
 
