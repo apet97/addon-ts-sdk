@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { actionsScript } from "./compile.mjs";
 import { minutesOf } from "./cron.mjs";
 import { jobsEnded } from "./job-runs.mjs";
@@ -211,6 +212,40 @@ const crashed = async (response) =>
 /** What the kit's exampleDeliveries calls a record that the add-on cannot read. */
 const gone = "a record that is gone";
 
+/** How long Clockify waits before it delivers a failed event again: about one minute, and then 11 minutes. */
+const redeliveryMs = [60_000, 660_000];
+
+/** The IDs that Clockify gives records. */
+const newId = () => randomUUID().replaceAll("-", "").slice(0, 24);
+/**
+ * An example delivery about a new record like the one that it names, as it was in `early`. A handler that works once for
+ * each record has nothing to do for the old one.
+ */
+function newRecordOf(example, state, early) {
+  const { id } = example.payload;
+  const like = ([, rows]) =>
+    Array.isArray(rows) && rows.some((row) => row?.id === id);
+  const [table, rows] = Object.entries(early).find(like) ?? [];
+  // A person has records in several tables.
+  if (!id || !rows || table === "users") return example;
+  const record = {
+    ...structuredClone(rows.find((row) => row.id === id)),
+    id: newId(),
+  };
+  // A person has one timer, so the new one takes the place of the other.
+  const now = state[table].findIndex((row) => row.id === id);
+  if (record.timeInterval?.end === null && now >= 0)
+    state[table].splice(now, 1);
+  state[table].push(record);
+  // Clockify refuses a second record with the same name.
+  if (record.name) record.name += " 2";
+  const names = record.name !== undefined && { name: record.name };
+  return {
+    ...example,
+    payload: { ...example.payload, ...names, id: record.id },
+  };
+}
+
 /**
  * Use the add-on in a workspace that has records: call each view and action, deliver each webhook, run the jobs,
  * send wrong input, and let Clockify fail. Each check says what broke, and warns about what this run could not show.
@@ -233,6 +268,8 @@ export function createExercise(options) {
     clock.workspaceId,
   );
   const checks = [];
+  /** The records that the webhook examples are about, before the add-on worked on them. */
+  const early = structuredClone(clock.state);
   /** What the exercise causes itself is no finding of the checks "errors" and "twin.refusals". */
   async function expecting(act) {
     const from = errors.length;
@@ -1031,7 +1068,8 @@ export function createExercise(options) {
 
   /**
    * How long each request that writes takes while Clockify refuses its writes. A loop of the add-on's own that waits and
-   * tries again passes every check that refuses a write once, and is still busy when nobody waits for it any more.
+   * tries again passes every check that refuses a write once, and is still busy when nobody waits for it any more. The
+   * write of a webhook must also come later: when Clockify delivers a failed event again, or from a scheduled job.
    */
   async function limitedRequests() {
     const { limits, limited } = options;
@@ -1042,9 +1080,11 @@ export function createExercise(options) {
         options
           .exampleDeliveries(event, payload, clock.state)
           .filter(({ about }) => about !== gone)
+          .map((example) => newRecordOf(example, clock.state, early))
           .map((example) => ({
             name: event,
             most: eventMs,
+            event: true,
             send: () =>
               clock.sendWebhook(
                 event,
@@ -1062,13 +1102,36 @@ export function createExercise(options) {
         })),
     ];
     const failures = new Map();
+    const lost = new Map();
     let writes = false;
-    for (const { name, most, send } of requests) {
+    let events = false;
+    for (const { name, most, event, send } of requests) {
       if (failures.has(name)) continue;
       const { value: took } = await expecting(() =>
-        traffic.withoutTime(() => limits.whileLimited(send)),
+        traffic.withoutTime(async () => {
+          let answer;
+          const took = await limits.whileLimited(
+            send && (async () => (answer = await send())),
+          );
+          await runs.settle();
+          if (!event || !took.write) return took;
+          events = true;
+          for (const pause of redeliveryMs) {
+            if (answer?.ok || !took.missing().length) break;
+            await clock.advance(pause);
+            answer = await answered(send);
+            await runs.settle();
+          }
+          if (took.missing().length) {
+            await clock.advance(nextScheduleMs);
+            await runSchedules();
+            await runs.settle();
+          }
+          const [write] = took.missing();
+          if (write) lost.set(name, `${name} (${write})`);
+          return took;
+        }),
       );
-      await runs.settle();
       writes ||= took.write !== undefined;
       if (took.write && took.ms > most)
         failures.set(
@@ -1086,6 +1149,14 @@ export function createExercise(options) {
           "These requests wait and send a write again and again while Clockify refuses it for its rate limit (HTTP 429), so their answer comes when nobody waits for it any more. Clockify then sends a webhook again, and the change of a settings event can be lost. Start a job with ctx.jobs.start, and send each write there with writeOnce, which waits as long as Clockify asks. In a request, writeOnce stops in time. The requests:",
         passed:
           "Each request that writes answers in time, also while Clockify refuses its writes for the rate limit.",
+      }),
+      verdict("webhooks.limited", {
+        none: events ? undefined : "No webhook wrote to Clockify in this run.",
+        failures: [...lost.values()],
+        failed:
+          "Clockify refused a write of these webhooks for its rate limit (HTTP 429), and the write never came: not when Clockify delivered the event again, and not from a scheduled job. Clockify delivers an event again only when the handler fails, so do not hide the error, and do not note the event as done before its write. Or start a job with ctx.jobs.start, and send the write there with writeOnce. The webhooks:",
+        passed:
+          "Each write of a webhook that Clockify refused for its rate limit came later.",
       }),
     );
   }

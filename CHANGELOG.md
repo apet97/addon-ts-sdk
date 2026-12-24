@@ -780,6 +780,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- `requests.limited` of `--ready` gives each webhook a new record. A webhook that works once for each record had done its
+  work already, so the check said "No settings event, webhook or action wrote to Clockify in this run" and showed
+  nothing. The new check `webhooks.limited` fails when a write that Clockify refused for its rate limit never comes: not
+  when Clockify delivers the event again, and not from a scheduled job.
 - `--check` sees a call of Clockify through a value whose type is `any` or a type of the project, such as
   `interface Context { clockify: any }`. It said `E_OPERATION_UNUSED` about an operation that the code calls, and it did
   not see an undeclared one. Where it still cannot connect a call with the client, it names the place

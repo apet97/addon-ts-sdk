@@ -42,8 +42,12 @@ export interface LimitedSettings {
    * Send the add-on one request with `send`, and refuse each of its writes until it answers. Without `send`, an admin
    * saves the managed settings with other values. Returns the first refused write, and how long after it the answer came on
    * the emulator's clock, on which an add-on of `openTwin` pauses. The emulator ends a request that gets no answer.
+   * `missing` lists the refused writes that the add-on has not sent again since then. Ask after the event came again, and
+   * after the jobs that may repair it.
    */
-  whileLimited(send?: () => Promise<unknown>): Promise<{ readonly write?: string; ms: number }>;
+  whileLimited(
+    send?: () => Promise<unknown>,
+  ): Promise<{ readonly write?: string; ms: number; missing(): readonly string[] }>;
 }
 
 interface Refusal {
@@ -64,6 +68,8 @@ export function limitedSettings(clock: TwinEmulator, settings: unknown): Limited
   let limits = false;
   /** The writes that were refused while a request of `whileLimited` waits for its answer. */
   let refusals: Refusal[] | undefined;
+  /** The writes that `whileLimited` refused and that the add-on has not sent again since then. */
+  let missed = new Set<string>();
   const fetch: typeof send = async (input, init) => {
     const request = new Request(input, init);
     if (!isWrite(request) || !request.headers.has(TOKEN)) return send(request);
@@ -71,6 +77,7 @@ export function limitedSettings(clock: TwinEmulator, settings: unknown): Limited
     const write = `${request.method} ${path}`;
     if (refusals && refusals.length < MOST_REFUSALS) {
       refusals.push({ write, at: clock.now() });
+      missed.add(write);
       return limited();
     }
     const kind = write.replace(/[0-9a-f]{24}/g, "{id}");
@@ -82,6 +89,8 @@ export function limitedSettings(clock: TwinEmulator, settings: unknown): Limited
     }
     const response = await send(request);
     if (response.ok) waiting.delete(same);
+    // The add-on sent it again. The emulator can have no answer for a write.
+    missed.delete(write);
     return response;
   };
   Object.assign(clock, { fetch });
@@ -113,6 +122,7 @@ export function limitedSettings(clock: TwinEmulator, settings: unknown): Limited
     async whileLimited(send = () => save(3)) {
       const found: Refusal[] = [];
       refusals = found;
+      const mine = (missed = new Set());
       try {
         await send();
       } catch (error) {
@@ -122,7 +132,10 @@ export function limitedSettings(clock: TwinEmulator, settings: unknown): Limited
       }
       const first = found.at(0);
       // Clockify delivers a webhook some time after the change, and that time is not the add-on's.
-      return first ? { write: first.write, ms: clock.now() - first.at } : { ms: 0 };
+      const missing = () => [...mine];
+      return first
+        ? { write: first.write, ms: clock.now() - first.at, missing }
+        : { ms: 0, missing };
     },
   };
 }

@@ -168,3 +168,91 @@ it.for([
     expect(await readyWith(once, place)).toMatchObject({ status: "pass" });
   },
 );
+
+/** What `--ready` says about a webhook that marks each new project once, and sends the update with `send`. */
+async function marking(send: string, repairs = false) {
+  const calls = ["projects.get", "projects.update"];
+  const { directory, at } = await generated({
+    specVersion: 2,
+    key: "marked-projects",
+    name: "Marked projects",
+    runtime: "node",
+    store: "sqlite",
+    webhooks: { project: { events: ["NEW_PROJECT"], uses: calls } },
+    ...(repairs && {
+      jobs: { repair: { every: "hour", uses: ["projects.list", ...calls] } },
+    }),
+  });
+  const lib = `import { projectUpdate } from "@apet97/clockify115-sdk/updates";
+import type { WebhookHandler } from "./generated/handlers.js";
+type Client = Parameters<WebhookHandler<"webhooks.project">>[0]["clockify"];
+/** Mark the project, unless it has its mark. */
+export async function mark(clockify: Client, projectId: string) {
+  const current = await clockify.projects.get({ projectId });
+  if (current.name.endsWith(" *")) return;
+  await clockify.projects.update({ projectId, body: projectUpdate.body(current, { name: current.name + " *" }) });
+}
+`;
+  const uses = `${imports}import { mark } from "../mark.js";\n`;
+  await writeFile(at("src/mark.ts"), lib);
+  await writeFile(
+    at("src/handlers/webhooks.project.ts"),
+    handlerFile(
+      "Webhook",
+      "webhooks.project",
+      `const { id } = ctx.payload;\n  if (id) ${send}`,
+      uses,
+    ),
+  );
+  if (repairs)
+    await writeFile(
+      at("src/handlers/jobs.repair.ts"),
+      handlerFile(
+        "Job",
+        "jobs.repair",
+        "for (const { id } of await listAll(ctx.clockify.projects.list))\n    if (id) await mark(ctx.clockify, id);",
+        uses,
+      ),
+    );
+  const { checks } = await checkAddonReadiness({ directory, audit: false, planted: false });
+  const of = (id: string) => checks.find((check) => check.id === id);
+  return { answered: of("requests.limited"), lost: of("webhooks.limited") };
+}
+
+it.for([
+  ["throws, so that Clockify delivers the event again", "await mark(ctx.clockify, id);", false],
+  [
+    "hides the refusal, while a scheduled job repairs it",
+    "await mark(ctx.clockify, id).catch(() => undefined);",
+    true,
+  ],
+] as const)(
+  "sees the write of a webhook that works once for each record, and passes one that %s",
+  { timeout: readinessTimeoutMs },
+  async ([, send, repairs]) => {
+    const { answered, lost } = await marking(send, repairs);
+    expect(answered).toMatchObject({ status: "pass" });
+    expect(lost).toMatchObject({ status: "pass" });
+  },
+);
+
+it.for([
+  ["hides the refusal", "await mark(ctx.clockify, id).catch(() => undefined);"],
+  [
+    "remembers the event before its write",
+    `{
+    if (await ctx.storage.get("done", id)) return;
+    await ctx.storage.put("done", id, true);
+    await mark(ctx.clockify, id);
+  }`,
+  ],
+] as const)(
+  "fails --ready when a webhook %s, so the write never comes",
+  { timeout: readinessTimeoutMs },
+  async ([, send]) => {
+    expect((await marking(send)).lost).toMatchObject({
+      status: "fail",
+      message: expect.stringMatching(/writeOnce.*NEW_PROJECT \(PUT \/projects\/[0-9a-f]{24}\)/),
+    });
+  },
+);

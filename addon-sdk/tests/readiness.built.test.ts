@@ -66,6 +66,7 @@ it(
       "settings.limited": "skip",
       // None of its requests writes to Clockify.
       "requests.limited": "skip",
+      "webhooks.limited": "skip",
       "workspaces.apart": "pass",
       // The page shows only the workspace's own name.
       "names.escaped": "skip",

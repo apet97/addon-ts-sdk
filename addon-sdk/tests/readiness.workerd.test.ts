@@ -21,6 +21,7 @@ it(
       "lists.complete",
       // None of its requests writes to Clockify.
       "requests.limited",
+      "webhooks.limited",
       // Its settings page is its own, so Clockify sends no event for it.
       "settings.limited",
       // Only admins can call its one action.

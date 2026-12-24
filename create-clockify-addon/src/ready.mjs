@@ -159,6 +159,8 @@ export const readinessGuidance = {
     "local check: a write of the settings event comes again after a rate limit",
   "requests.limited":
     "local check: a request answers in time while Clockify refuses its writes",
+  "webhooks.limited":
+    "local check: a write of a webhook comes later when a rate limit refused it",
   "lifecycle.deleted": checklist + "#lifecycle",
   "lifecycle.cleanup": checklist + "#lifecycle",
   performance:

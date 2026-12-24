@@ -797,9 +797,13 @@ that a tool can read. The checks are:
 - `requests.limited`: Clockify refuses each write of a settings event, a webhook
   or an action until the add-on answers. The answer must come within 7 seconds for
   an event and 25 seconds for a person. A loop of your own that waits and tries
-  again fails. Let the request start a job, and use `writeOnce` there. A webhook
-  with `mode: "once"` is not shown, because it does not run twice, and neither
-  is an action whose write needs records that this run does not have.
+  again fails. Let the request start a job, and use `writeOnce` there. Each webhook
+  gets a new record. An action whose write needs records that this run does not
+  have is not shown.
+- `webhooks.limited`: the write that Clockify refused in `requests.limited` comes
+  later, when Clockify delivers the failed event again or from a scheduled job. A
+  webhook that hides the error, or that notes the event as done before its write,
+  fails, because nothing sends that write again.
 - `tokens.stored`: no table of the database holds the installation token in
   plain text, read just before removal.
 - `secrets.stored`: no table holds a secret that a person types in plain text, and no
