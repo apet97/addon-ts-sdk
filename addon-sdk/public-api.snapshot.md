@@ -39,7 +39,7 @@ export interface AddonErrorContext {
     readonly request?: AddonRequest;
     /** The job that failed, by its name in `jobs`. */
     readonly job?: string;
-    /** The workspace of the job or of the install migration that failed. */
+    /** The workspace of the job or of the install migration that failed, or of the webhook that was refused. */
     readonly workspaceId?: string;
     /** @deprecated Adapters omit native requests because they can contain credentials. */
     readonly nativeRequest?: unknown;
@@ -49,6 +49,10 @@ export interface AddonOptions {
     readonly onError?: AddonErrorReporter;
 }
 export declare function redactAddonRequest(request: AddonRequest): AddonRequest;
+/**
+ * Tell the reporter of the application. Nothing waits for it and nothing fails with it: a reporter that throws or
+ * rejects, such as one that sends an alert to a service that is down, gives one redacted line with both errors.
+ */
 export declare function reportAddonError(reporter: AddonErrorReporter | undefined, error: unknown, context: AddonErrorContext): void;
 export declare abstract class Addon<M> {
     #private;
@@ -13423,8 +13427,9 @@ type Delivery<E extends WebhookEventName> = {
     /** The event from the verified `clockify-webhook-event-type` header. */
     readonly event: E;
     /**
-     * When the delivery arrived, on the clock of `now()`. Clockify sends a refused delivery again for up to 24 hours. When
-     * this handler failed for it before, this is the time of the first attempt that failed.
+     * When the delivery arrived, on the clock of `now()`. Clockify documents that it sends a refused delivery again
+     * up to four times, the last one 72 hours later. When this handler failed for it before, this is the time of the first
+     * attempt that failed.
      */
     readonly receivedAt: number;
 };
@@ -13544,10 +13549,15 @@ export declare class AddonInstance extends ClockifyAddon<AddonPlan["manifest"]> 
      * cannot be read.
      */
     residualData(identity: Identity): Promise<Record<string, number>>;
-    /** Webhook deliveries of one installation whose handler threw or answered 5xx, each until an attempt succeeds. */
+    /** Webhook deliveries of one installation whose handler threw or answered 5xx, each until an attempt succeeds, for 30 days at most. */
     failedWebhooks(identity: Identity): Promise<WebhookFailure[]>;
-    /** Run each kept failed delivery again through the same deduplication. An answer of 2xx removes it. */
-    replayWebhooks(identity: Identity): Promise<ReplayOutcome[]>;
+    /**
+     * Run each kept failed delivery again through the same deduplication. An answer of 2xx removes it. On Workers, give
+     * the `waitUntil` of the invocation, so that a job that a handler starts can end.
+     */
+    replayWebhooks(identity: Identity, { waitUntil }?: {
+        readonly waitUntil?: WaitUntil;
+    }): Promise<ReplayOutcome[]>;
     /** Run pending install migrations for every stored installation. Startup does this once. Returns the failures, which are also reported. */
     migrateInstallations(): Promise<{
         workspaceId: string;
@@ -14420,11 +14430,11 @@ export declare const text: <const Id extends string = string>(input: Omit<Omit<C
 }, "value"> & {
     readonly value?: string;
 }) => {
+    readonly key?: string | undefined;
+    readonly name: string;
     readonly accessLevel: "ADMINS" | "EVERYONE";
     readonly id: string;
-    readonly name: string;
     readonly required?: boolean | undefined;
-    readonly key?: string | undefined;
     readonly description?: string | undefined;
     readonly placeholder?: string | undefined;
     readonly copyable?: boolean | undefined;
@@ -14439,11 +14449,11 @@ declare const wholeNumber: <const Id extends string = string>(input: Omit<import
     readonly id?: Id | undefined;
     readonly accessLevel?: "ADMINS" | "EVERYONE" | undefined;
 }) => {
+    readonly key?: string | undefined;
+    readonly name: string;
     readonly accessLevel: "ADMINS" | "EVERYONE";
     readonly id: string;
-    readonly name: string;
     readonly required?: boolean | undefined;
-    readonly key?: string | undefined;
     readonly description?: string | undefined;
     readonly placeholder?: string | undefined;
     readonly copyable?: boolean | undefined;
@@ -14459,11 +14469,11 @@ export declare const number: <const Id extends string = string>({ fractions, ...
     readonly fractions?: boolean;
 }) => {
     fractions?: boolean | undefined;
+    key?: string;
+    name: string;
     accessLevel: "ADMINS" | "EVERYONE";
     id: Id;
-    name: string;
     required?: boolean;
-    key?: string;
     description?: string;
     placeholder?: string;
     copyable?: boolean;
@@ -14475,11 +14485,11 @@ export declare const checkbox: <const Id extends string = string>(input: Omit<im
     readonly id?: Id | undefined;
     readonly accessLevel?: "ADMINS" | "EVERYONE" | undefined;
 }) => {
+    readonly key?: string | undefined;
+    readonly name: string;
     readonly accessLevel: "ADMINS" | "EVERYONE";
     readonly id: string;
-    readonly name: string;
     readonly required?: boolean | undefined;
-    readonly key?: string | undefined;
     readonly description?: string | undefined;
     readonly placeholder?: string | undefined;
     readonly copyable?: boolean | undefined;
@@ -14499,11 +14509,11 @@ export declare const link: <const Id extends string = string>(input: Omit<Omit<C
 }, "value"> & {
     readonly value?: string;
 }) => {
+    readonly key?: string | undefined;
+    readonly name: string;
     readonly accessLevel: "ADMINS" | "EVERYONE";
     readonly id: string;
-    readonly name: string;
     readonly required?: boolean | undefined;
-    readonly key?: string | undefined;
     readonly description?: string | undefined;
     readonly placeholder?: string | undefined;
     readonly copyable?: boolean | undefined;
@@ -14518,11 +14528,11 @@ export declare const dropdown: <const Id extends string = string>(input: Omit<im
     readonly id?: Id | undefined;
     readonly accessLevel?: "ADMINS" | "EVERYONE" | undefined;
 }) => {
+    readonly key?: string | undefined;
+    readonly name: string;
     readonly accessLevel: "ADMINS" | "EVERYONE";
     readonly id: string;
-    readonly name: string;
     readonly required?: boolean | undefined;
-    readonly key?: string | undefined;
     readonly description?: string | undefined;
     readonly placeholder?: string | undefined;
     readonly copyable?: boolean | undefined;
@@ -14539,11 +14549,11 @@ export declare const dropdownMultiple: <const Id extends string = string>(input:
     readonly id?: Id | undefined;
     readonly accessLevel?: "ADMINS" | "EVERYONE" | undefined;
 }) => {
+    readonly key?: string | undefined;
+    readonly name: string;
     readonly accessLevel: "ADMINS" | "EVERYONE";
     readonly id: string;
-    readonly name: string;
     readonly required?: boolean | undefined;
-    readonly key?: string | undefined;
     readonly description?: string | undefined;
     readonly placeholder?: string | undefined;
     readonly copyable?: boolean | undefined;
@@ -14560,11 +14570,11 @@ export declare const userDropdown: <const Id extends string = string>(input: Omi
     readonly id?: Id | undefined;
     readonly accessLevel?: "ADMINS" | "EVERYONE" | undefined;
 }) => {
+    readonly key?: string | undefined;
+    readonly name: string;
     readonly accessLevel: "ADMINS" | "EVERYONE";
     readonly id: string;
-    readonly name: string;
     readonly required?: boolean | undefined;
-    readonly key?: string | undefined;
     readonly description?: string | undefined;
     readonly placeholder?: string | undefined;
     readonly copyable?: boolean | undefined;
@@ -14579,11 +14589,11 @@ export declare const userDropdownMultiple: <const Id extends string = string>(in
     readonly id?: Id | undefined;
     readonly accessLevel?: "ADMINS" | "EVERYONE" | undefined;
 }) => {
+    readonly key?: string | undefined;
+    readonly name: string;
     readonly accessLevel: "ADMINS" | "EVERYONE";
     readonly id: string;
-    readonly name: string;
     readonly required?: boolean | undefined;
-    readonly key?: string | undefined;
     readonly description?: string | undefined;
     readonly placeholder?: string | undefined;
     readonly copyable?: boolean | undefined;
@@ -14776,13 +14786,18 @@ export interface Kit {
     dataVersion(workspaceId: string, addonId: string): Promise<number>;
     /** Move the version only from `from`. Returns false when another process moved it. */
     setDataVersion(workspaceId: string, addonId: string, from: number, to: number): Promise<boolean>;
-    /** Keep a delivery that failed. A failure with the same ID counts one more attempt and keeps its `failedAt`. */
+    /**
+     * Keep a delivery that failed. A failure with the same ID counts one more attempt and keeps its `failedAt`. It also
+     * forgets the old failures of every installation.
+     */
     recordFailure(workspaceId: string, addonId: string, failure: Omit<WebhookFailure, "attempts">, generation?: string): Promise<void>;
     failures(workspaceId: string, addonId: string): Promise<WebhookFailure[]>;
     /** `failedAt` of the kept failure with this ID, or undefined without one. */
     failedAt(workspaceId: string, addonId: string, id: string): Promise<number | undefined>;
     /** Forget a failure, because a later attempt succeeded. */
     settleFailure(workspaceId: string, addonId: string, id: string): Promise<void>;
+    /** Forget the failures of every installation that are older than 30 days. They hold the content of the webhook. */
+    forgetOldFailures(): Promise<void>;
     /**
      * Store how far a run has come. `owned` is a query that gives a row while the run owns its job: for a run that lost
      * its job, it stores nothing and answers false.
@@ -14824,7 +14839,7 @@ export {};
 ```ts
 import type { AddonResponse } from "../shared/response.js";
 import { type ReconcileLeaseInput } from "../stores/schema.js";
-import type { Services } from "./context.js";
+import { type Services, type WaitUntil } from "./context.js";
 import type { Router } from "./lifecycle.js";
 import type { AddonStores } from "./storage.js";
 export declare const MAX_RECONCILE_PASSES: 3;
@@ -14838,7 +14853,7 @@ export interface ReplayOutcome {
     readonly outcome: "done" | "failed" | "skipped";
     readonly status?: number;
 }
-export declare function registerWebhooks(router: Router, services: Services): (workspaceId: string, addonId: string) => Promise<ReplayOutcome[]>;
+export declare function registerWebhooks(router: Router, services: Services): (workspaceId: string, addonId: string, waitUntil?: WaitUntil) => Promise<ReplayOutcome[]>;
 ```
 
 ### define/budget.d.ts
@@ -15016,7 +15031,7 @@ export declare function serve(compiled: CompiledAddon, options?: ServeOptions): 
 ### runtime/worker.d.ts
 
 ```ts
-import { type CompiledAddon } from "../define/index.js";
+import { type AddonInstance, type CompiledAddon } from "../define/index.js";
 import { type RuntimeOptions } from "./shared.js";
 export interface WorkerOptions extends RuntimeOptions {
     readonly d1Binding?: string;
@@ -15026,6 +15041,11 @@ export interface WorkerContext {
 }
 /** A single isolate can serve different bindings and origins. Failed startup must remain retryable. */
 export declare function worker(compiled: CompiledAddon, options?: WorkerOptions): {
+    /**
+     * The add-on for these bindings, the one that `scheduled` uses. For what an operator does by hand on a deployed
+     * add-on, such as `replayWebhooks`.
+     */
+    instance: (env?: object) => Promise<AddonInstance>;
     fetch(request: Request, env?: object, ctx?: WorkerContext): Promise<Response>;
     /** Start due scheduled jobs from a cron trigger. The add-on origin comes from PUBLIC_BASE_URL. */
     scheduled(event: {

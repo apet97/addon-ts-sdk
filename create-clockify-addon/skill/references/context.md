@@ -28,7 +28,7 @@ The type of the handler says which of these it has. The generator writes that ty
 
 - `payload`: The delivery body, decoded for this event. A body that does not decode gets HTTP 400 before the handler runs.
 - `event`: The event from the verified `clockify-webhook-event-type` header.
-- `receivedAt`: When the delivery arrived, on the clock of `now()`. Clockify sends a refused delivery again for up to 24 hours. When this handler failed for it before, this is the time of the first attempt that failed.
+- `receivedAt`: When the delivery arrived, on the clock of `now()`. Clockify documents that it sends a refused delivery again up to four times, the last one 72 hours later. When this handler failed for it before, this is the time of the first attempt that failed.
 
 ## Only in a page, view and action handler
 
