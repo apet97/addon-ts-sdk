@@ -1202,10 +1202,11 @@ export function createExercise(options) {
               call(slot, sampleOf(slot, clock, false)),
             );
         }
-        // The kit starts a job that goes on at the next check of the schedules, and any other one after its period.
+        // The kit starts a job that goes on at the next check of the schedules. Any other one starts over after its
+        // period, and it comes again at the same hour a week later: on another day it can have less to do.
         for (const wait of first
           ? [nextScheduleMs]
-          : [nextCheckMs, nextScheduleMs]) {
+          : [nextCheckMs, weekHours * hourMs - nextCheckMs]) {
           await clock.advance(wait);
           await runSchedules();
           if (wanted.every(({ job }) => runs.of(job).length > seen.get(job)))

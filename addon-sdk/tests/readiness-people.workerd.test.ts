@@ -147,19 +147,21 @@ it(
   async () => {
     // The day is three days after the first run with all the people, whatever day the test runs on. So the round that
     // comes before the week never meets it.
-    const onOneDay = (statement: string) =>
+    const onOneDay = (statement: string, every = "hour") =>
       peopleCheck(
         `const day = new Date(ctx.now()).getUTCDay();
   const first = await ctx.storage.get<number>("day", "first");
   if (!first && people.length >= 300) await ctx.storage.put("day", "first", day);
   if (first && day === (first.value + 3) % 7) ${statement}`,
-        "hour",
+        every,
       );
-    const [batch, each, wide] = await Promise.all([
+    const oneByOne =
+      "for (const statement of statements)\n    for (let turn = 0; turn < 4; turn++) await ctx.db.run(statement);";
+    const [batch, each, daily, wide] = await Promise.all([
       onOneDay("await ctx.db.atomic(statements);"),
-      onOneDay(
-        "for (const statement of statements)\n    for (let turn = 0; turn < 4; turn++) await ctx.db.run(statement);",
-      ),
+      onOneDay(oneByOne),
+      // The next run of a daily job comes on a day without that work, so it does not do the rest.
+      onOneDay(oneByOne, "day"),
       onOneDay(`await ctx.db.run({
     sql: \`DELETE FROM people WHERE workspace_id = ? AND user_id NOT IN (\${people.map(() => "?").join(", ")})\`,
     params: [ctx.workspaceId, ...people.map(({ id }) => id)],
@@ -171,10 +173,11 @@ it(
         / The schedules ran at (each|\d+ of the 168) hours? of a week/,
       ),
     });
-    expect(each).toMatchObject({
-      status: "fail",
-      message: expect.stringMatching(/too many queries to D1: store \(1,2\d\d queries and /),
-    });
+    for (const check of [each, daily])
+      expect(check).toMatchObject({
+        status: "fail",
+        message: expect.stringMatching(/too many queries to D1: store \(1,2\d\d queries and /),
+      });
     expect(wide).toMatchObject({
       status: "fail",
       message: expect.stringMatching(
