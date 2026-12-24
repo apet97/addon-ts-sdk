@@ -67,6 +67,15 @@ test("an overtime run keeps the users above the weekly limit", async (t) => {
           entry(`2026-11-${day}T07:00:00Z`, 9.5, { userId: OTHER }),
         ),
         entry("2026-11-09T00:00:00Z", 8, { userId: OTHER }), // the next week
+        // A timer that still runs has no hours yet.
+        {
+          ...entry("2026-11-06T20:00:00Z", 0, { userId: OTHER }),
+          timeInterval: {
+            start: "2026-11-06T20:00:00Z",
+            end: null,
+            duration: null,
+          },
+        },
       ],
     },
   });
