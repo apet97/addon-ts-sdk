@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
 import { checkAddonScopes, generateFromSpec, type AddonSpec } from "create-clockify-addon";
+import { unscopedTable } from "../../create-clockify-addon/src/query-scope.mjs";
 
 const modules = resolve(import.meta.dirname, "../../node_modules");
 const spec = {
@@ -134,11 +135,95 @@ it.each(["sqlite", "postgres"])(
       wrong.map((statement) => `${statement},`),
     );
     expect(found[0]?.message).toBe(
-      "The query at src/lib/notes.ts:34 takes the rows of every workspace in notes, so one customer sees or changes the data of another. Add workspace_id = ? to its WHERE, and give it ctx.workspaceId.",
+      "The query at src/lib/notes.ts:34 takes the rows of every workspace in notes, so one customer sees or changes the data of another. Add workspace_id = ? to its WHERE, and give it ctx.workspaceId. It must hold on both sides of an OR and in each part of a UNION.",
     );
   },
   300_000,
 );
+
+const scopedTables = new Set(["notes", "budgets"]);
+/** Each of these reaches the rows of another customer, although its text names the workspace. */
+const reaches = [
+  "SELECT * FROM notes WHERE workspace_id = ? OR id = ?",
+  "SELECT * FROM notes WHERE id = ? OR (workspace_id = ? AND text = ?)",
+  "SELECT * FROM notes WHERE workspace_id = ? AND id = ? OR text = ?",
+  "SELECT * FROM notes WHERE (workspace_id = ? OR id = ?) AND text = ?",
+  "SELECT * FROM notes WHERE NOT (workspace_id = ? AND id = ?)",
+  "SELECT * FROM notes n JOIN budgets b ON b.id = n.id OR b.workspace_id = ?",
+  "SELECT * FROM notes WHERE workspace_id <> ? AND id = ?",
+  "SELECT * FROM notes WHERE ? != workspace_id",
+  "SELECT * FROM notes WHERE NOT workspace_id = ?",
+  "SELECT * FROM notes WHERE workspace_id NOT IN (?, ?)",
+  "DELETE FROM notes WHERE (workspace_id, id) NOT IN (VALUES (?, ?))",
+  "SELECT * FROM notes WHERE workspace_id IS NOT NULL AND id = ?",
+  "SELECT * FROM notes WHERE workspace_id IS DISTINCT FROM ?",
+  "SELECT DISTINCT n.text FROM notes n, budgets b WHERE b.workspace_id = n.workspace_id",
+  "SELECT 1 WHERE EXISTS (SELECT 1 FROM notes WHERE workspace_id = ? OR id = ?)",
+  "SELECT digits FROM currencies WHERE code IN (SELECT text FROM notes WHERE workspace_id <> ?)",
+  // The scope of another part of the query holds for that part alone.
+  "SELECT id, (SELECT COUNT(*) FROM budgets WHERE workspace_id = ?) FROM notes",
+  "SELECT id, (SELECT COUNT(*) FROM budgets WHERE workspace_id = ?) FROM notes WHERE text = ?",
+  "SELECT (SELECT COUNT(*) FROM notes WHERE workspace_id = ?), (SELECT COUNT(*) FROM budgets)",
+  "UPDATE notes SET text = (SELECT id FROM budgets WHERE workspace_id = ?) WHERE id = ?",
+  "WITH own AS (SELECT * FROM budgets WHERE workspace_id = ?) SELECT * FROM notes",
+  "SELECT id FROM notes WHERE workspace_id = ? UNION ALL SELECT id FROM budgets WHERE id = ?",
+  "SELECT id FROM notes UNION SELECT id FROM budgets WHERE workspace_id = ?",
+  "INSERT INTO budgets (workspace_id, id) SELECT ?, id FROM notes WHERE workspace_id = ? OR id = ? ON CONFLICT (workspace_id, id) DO NOTHING",
+];
+/** Each of these takes the rows of one workspace, or its text does not decide it. */
+const keeps = [
+  "SELECT * FROM notes WHERE workspace_id = ? AND (id = ? OR text = ?)",
+  "SELECT * FROM notes WHERE (id = ? OR text = ?) AND workspace_id = ?",
+  "SELECT * FROM notes WHERE (workspace_id = ? AND id = ?) OR (workspace_id = ? AND text = ?)",
+  "SELECT * FROM notes WHERE workspace_id = ? AND id = ? OR workspace_id = ? AND text = ?",
+  "SELECT * FROM notes WHERE workspace_id IN (?, ?) AND id <> ?",
+  "SELECT * FROM notes WHERE workspace_id = ? AND id NOT IN (SELECT id FROM budgets WHERE workspace_id = ?)",
+  "SELECT * FROM notes WHERE workspace_id = ? AND NOT (id = ? OR text = ?)",
+  "SELECT * FROM notes WHERE NOT (workspace_id <> ? OR id = ?)",
+  "SELECT * FROM notes WHERE workspace_id IS NOT NULL AND workspace_id = ?",
+  "SELECT * FROM notes WHERE workspace_id IS NOT DISTINCT FROM ?",
+  "SELECT * FROM notes WHERE ? = workspace_id AND text LIKE '%) OR (%' -- or id = 1",
+  "SELECT * FROM notes WHERE workspace_id::text = $1 AND id = ANY($2)",
+  "SELECT * FROM notes WHERE workspace_id = ? AND id BETWEEN ? AND ? AND CASE WHEN id = ? OR text = ? THEN 1 ELSE 0 END = 1",
+  "SELECT * FROM notes WHERE workspace_id = (SELECT workspace_id FROM currencies WHERE code = ?)",
+  "SELECT * FROM notes WHERE EXTRACT(YEAR FROM text) = ? AND workspace_id = ? ORDER BY text IS NULL OR id = ? LIMIT ?",
+  "SELECT n.* FROM notes n JOIN budgets b ON b.workspace_id = n.workspace_id AND b.id = n.id WHERE n.workspace_id = ? AND (b.hours > ? OR n.text = ?)",
+  "SELECT n.* FROM notes n LEFT JOIN budgets b USING (workspace_id, id) WHERE n.workspace_id = ?",
+  "SELECT n.* FROM notes n, (SELECT CAST(? AS TEXT) AS workspace_id) w WHERE n.workspace_id = w.workspace_id",
+  "WITH w AS (SELECT ? AS workspace_id) SELECT n.* FROM notes n JOIN w ON w.workspace_id = n.workspace_id WHERE n.id = ? OR n.text = ?",
+  "WITH own AS (SELECT * FROM notes WHERE workspace_id = ?) SELECT * FROM own WHERE id = ? OR text = ?",
+  "WITH every AS (SELECT * FROM notes) SELECT * FROM every WHERE workspace_id = ?",
+  "WITH RECURSIVE tree AS (SELECT * FROM notes WHERE workspace_id = ? UNION ALL SELECT n.* FROM notes n JOIN tree ON n.text = tree.id) SELECT * FROM tree",
+  "SELECT * FROM (SELECT id, workspace_id FROM notes UNION ALL SELECT id, workspace_id FROM budgets) x WHERE x.workspace_id = ?",
+  "SELECT id FROM notes WHERE workspace_id = ? UNION SELECT id FROM budgets WHERE workspace_id = ? ORDER BY id",
+  "(SELECT id FROM notes WHERE workspace_id = ?) EXCEPT (SELECT id FROM budgets WHERE hours > ?)",
+  "SELECT (SELECT COUNT(*) FROM notes WHERE workspace_id = ?), (SELECT COUNT(*) FROM budgets WHERE workspace_id = ?)",
+  "SELECT text, COUNT(*) FROM notes GROUP BY workspace_id, text HAVING workspace_id = ?",
+  "UPDATE notes SET text = ? WHERE id = ? AND workspace_id = ? RETURNING id",
+  "INSERT INTO notes (workspace_id, id) VALUES (?, ?) ON CONFLICT (workspace_id, id) DO UPDATE SET text = ? WHERE notes.text = ? OR notes.id = ?",
+  "INSERT INTO budgets (workspace_id, id) SELECT ?, id FROM notes WHERE workspace_id = ? ON CONFLICT (workspace_id, id) DO NOTHING",
+  "SELECT digits FROM currencies WHERE code IN (SELECT text FROM notes WHERE workspace_id = ?)",
+  "SELECT o.id FROM own_notes o WHERE o.workspace_id = ? AND EXISTS (SELECT 1 FROM notes n WHERE n.id = o.id)",
+  // A row without a workspace belongs to no customer.
+  "SELECT * FROM notes WHERE workspace_id = ? OR workspace_id IS NULL",
+  // The value that the query gets decides.
+  "SELECT * FROM notes WHERE (? IS NULL OR workspace_id = ?)",
+  // An ID that no two customers share chooses the rows of one, and the text does not tell whether this one is such an ID.
+  "DELETE FROM budgets WHERE id IN (SELECT id FROM notes WHERE workspace_id = ?)",
+  "SELECT * FROM budgets b WHERE EXISTS (SELECT 1 FROM notes n WHERE n.workspace_id = ? AND n.id = b.id)",
+  "WITH own AS (SELECT * FROM notes WHERE workspace_id = ?) SELECT b.* FROM budgets b JOIN own ON own.id = b.id",
+  // The reader does not know this syntax.
+  "SELECT * FROM notes WHERE workspace_id = ? OR (id = ?",
+  "SELECT * FROM notes WHERE COALESCE(workspace_id, ?) = ?",
+];
+
+it.each(reaches)("tells that this query reaches another customer: %s", (query) => {
+  expect(unscopedTable(query, scopedTables)).toMatch(/^(?:notes|budgets)$/);
+});
+
+it.each(keeps)("has nothing against this query: %s", (query) => {
+  expect(unscopedTable(query, scopedTables)).toBeUndefined();
+});
 
 const inside = [
   "sql(`SELECT text FROM notes WHERE workspace_id = ? AND text LIKE '%${ctx.query.find}%'`, [id])",

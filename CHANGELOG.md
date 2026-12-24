@@ -125,7 +125,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   tell the person, or give the reason in a `// other-stopped: <reason>` comment above the call.
 - `create-clockify-addon --check` reports `E_ROWS_UNSCOPED` for a query on a table with a `workspace_id` column that
   does not choose its rows by it. One database holds the rows of all customers, so such a query shows, changes or
-  deletes the data of another one. Migration: add `workspace_id = ?` to the `WHERE`, with `ctx.workspaceId`.
+  deletes the data of another one. Migration: add `workspace_id = ?` to the `WHERE`, with `ctx.workspaceId`. The scope
+  must hold on both sides of an `OR` and in each part of a `UNION`. `workspace_id <> ?`, `NOT IN` and `IS NOT NULL`
+  choose no workspace. A query whose only scope is in a subquery of its `WHERE` gets no finding, because the text does
+  not tell whether its IDs are unique across customers.
 - `create-clockify-addon --check` reports `E_SQL_VALUE` for a query that has a value of a request in its text, or an
   unknown part between quotes. The person who enters the value could change the query and read the rows of every
   customer. Migration: write `?` in the query and give the value to `sql(text, params)`. Take the name of a column from
