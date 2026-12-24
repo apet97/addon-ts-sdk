@@ -1036,7 +1036,9 @@ answers`.
 - `calendar-import` offers no second entry for an event that waits for the person after its series moved into other weeks.
 - `jobs.people` of `--ready` starts the jobs at 09:00 UTC of each day first, and goes on with the next hour when a run sends
   more queries than ever before. Before, the 30 seconds could end before the busiest hour. The check warns when they end
-  before the seventh day. That stood in a line with `pass`.
+  before the seventh day. That stood in a line with `pass`. The part with 2,000 people starts a job at the hour of the week
+  at which it sent the most queries, so it also warns about a weekly report. Before, such a job had nothing to do in that
+  run, and passed.
 - `--deploy` warns when nobody has approved the proposal, as `--ready` does.
 - `updates.kept` of `--ready` also looks at the updates of a job or an action that got a form value which the check
   made up. Before, an Apply button after a preview could reset the project of each entry, and the report said that the

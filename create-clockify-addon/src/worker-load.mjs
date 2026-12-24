@@ -159,7 +159,8 @@ const inOneQuery =
  * only. So `week.next(step)` does the same for the schedules at another time of the week, `week.steps` times or until the
  * time is up, and the message says how far it came. `week.follow()` does it for the next start after that one: a job that
  * shares its work between runs can do more there. `week.now()` is the time in the add-on, so that the message can say
- * when a job failed. `week` is missing when no job has a schedule.
+ * when a job failed, and `week.again(time)` starts the schedules at the same hour of a later week. `week` is missing when
+ * no job has a schedule.
  *
  * The kit stops a job before the limit of D1. That is right when the next runs do the rest, so such a job runs on as long
  * as each round does something new, which `done` tells. A job that only did the same again would never end. One more run
@@ -167,6 +168,7 @@ const inOneQuery =
  *
  * A job that fits here can still never end in a larger workspace. So a job that sends about one query for each person
  * runs once more `asIf` each query was as many as `manyPeople` need. That tells whether its next runs would do the rest.
+ * It starts at the hour of the week at which it sent the most, because at another one it can have nothing to do.
  */
 export async function peopleCheck(
   jobs,
@@ -174,12 +176,24 @@ export async function peopleCheck(
   { week, withoutStop, asIf, done },
 ) {
   const id = "jobs.people";
-  // `ends` holds the run that ended the work of a job each time, and `parts` the most runs that shared it.
-  const all = jobs.map((job) => ({ ...job, runs: [], ends: [], parts: 1 }));
+  // `ends` holds the run that ended the work of a job each time, and `parts` the most runs that shared it. `top` is the
+  // most queries of one run, and `topAt` when it ran.
+  const all = jobs.map((job) => ({
+    ...job,
+    runs: [],
+    ends: [],
+    parts: 1,
+    top: -1,
+    topAt: undefined,
+  }));
   /** Start one round of these jobs. It tells whether one of them ran. */
   const runOnce = async (some, start = () => work(some)) => {
     const rounds = await start();
-    some.forEach(({ runs }, at) => runs.push(...rounds[at]));
+    some.forEach((one, at) => {
+      one.runs.push(...rounds[at]);
+      const top = Math.max(-1, ...rounds[at].map(({ queries }) => queries));
+      if (top > one.top) Object.assign(one, { top, topAt: week?.now() });
+    });
     return rounds.some(({ length }) => length);
   };
   let repeated = [];
@@ -293,17 +307,31 @@ export async function peopleCheck(
     ({ runs, parts }) =>
       parts === 1 && runs.some(({ queries }) => queries >= people / 2),
   );
-  if (linear.length)
-    await asIf(manyPeople / people, () => toTheEnd(undefined, linear));
-  const tooLarge = found
-    .filter(({ job }) =>
-      repeated.some(
-        (one) =>
-          one.job === job &&
-          // The kit stops no query that the job itself sends, so a longer run does not show where it would break off.
-          one.runs.at(-1).queries <= (maxQueries * people) / manyPeople,
-      ),
+  const large = [];
+  const untried = [];
+  for (const one of linear) {
+    const { job, runs, topAt } = one;
+    const from = runs.length;
+    /** The schedules start every job, and only this one counts. */
+    const again = async () => [(await week.again(topAt))[all.indexOf(one)]];
+    repeated = [];
+    await asIf(manyPeople / people, async () => {
+      if (topAt !== undefined) await toTheEnd(again, [one]);
+      // A form or an event starts this one.
+      if (runs.length === from) await toTheEnd(undefined, [one]);
+    });
+    const late = runs.slice(from);
+    if (!late.some((run) => run.atLimit || run.queries >= people / 2))
+      untried.push(job);
+    // The kit stops no query that the job itself sends, so a longer run does not show where it would break off.
+    else if (
+      repeated.length &&
+      late.at(-1).queries <= (maxQueries * people) / manyPeople
     )
+      large.push(job);
+  }
+  const tooLarge = found
+    .filter(({ job }) => large.includes(job))
     .map(({ most }) => most.replace(/\)$/, ` with ${people})`))
     .join(", ");
   const missed = all
@@ -318,6 +346,8 @@ export async function peopleCheck(
       tooLarge &&
         `In a workspace with ${number(manyPeople)} people these jobs would not come to their end: ${tooLarge}. The kit stops a run before the ${number(maxQueries)} queries that Cloudflare allows, and the next one begins with the first person again or waits for the next period of the job. Do a part in each run: a projection keeps everybody's entries, ctx.processRow and ctx.deliver know what is done, and any other job stores how far it came and runs every 5 minutes. Ignore this when no workspace gets that large.`,
       `In a workspace with ${people} people, each run of a job sends at most ${number(maxQueries)} queries to D1. The most: ${found[0].most}.`,
+      untried.length &&
+        `The check did not try these with ${number(manyPeople)} people, because they had little to do when it started them once more: ${untried.join(", ")}. A job that asks once for each person and begins with the first one again after a stop would not come to its end there.`,
       week &&
         (seen < week.steps
           ? `The schedules ran at ${seen} of the ${week.steps} ${week.unit}s of a week, because this check takes at most ${weekMs / 1_000} seconds for them. Test a job that has more to do at another time yourself.`

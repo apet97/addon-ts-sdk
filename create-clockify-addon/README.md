@@ -725,8 +725,9 @@ that a tool can read. The checks are:
   with 300 fails too, for example because D1 takes at most 100 parameters in one
   query. The check gives the error of the job, and the weekday and hour when it
   failed in that week. A job that sends about one query for each person runs once
-  more, and there the kit stops it as early as with 2,000 people. A warning names
-  one whose next runs would then not do the rest.
+  more, at the hour of the week at which it sent the most, and there the kit stops
+  it as early as with 2,000 people. A warning names one whose next runs would then
+  not do the rest. The line says so when a job had nothing to do in that run.
 - `work.seen`: names each write to Clockify that the run saw, with its number and
   its money as Clockify shows it, such as `1 expense of 2,500.00 USD`. Compare the
   amount with the one that you meant. When the run saw none of

@@ -103,6 +103,27 @@ it(
 );
 
 it(
+  "warns about such a job also when it has its work at one hour of the week only",
+  async () => {
+    expect(
+      await peopleCheck(
+        `const now = new Date(ctx.now());
+  if (now.getUTCDay() !== 1 || now.getUTCHours() !== 9) return;
+  for (const { email } of people) await ctx.clockify.users.list({ email });
+  await ctx.db.atomic(statements);`,
+        "hour",
+      ),
+    ).toMatchObject({
+      status: "warn",
+      message: expect.stringMatching(
+        /^In a workspace with 2,000 people these jobs would not come to their end: store \(3\d\d queries /,
+      ),
+    });
+  },
+  readinessTimeoutMs,
+);
+
+it(
   "passes a job that needs fourteen runs, and fails one that does the same rows again in each run",
   async () => {
     const [parts, again] = await Promise.all([
