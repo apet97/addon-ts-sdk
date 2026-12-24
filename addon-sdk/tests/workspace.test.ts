@@ -125,7 +125,7 @@ it("holds time off in halves of a day and in hours, beside the long list of requ
   const { clock } = workspace(["timeOff.list"]);
   const rows = clock.state.timeOffRequests as unknown as {
     status: { statusType: string };
-    timeOffPeriod: { halfDayPeriod: string; period: { start: string } };
+    timeOffPeriod: { halfDayPeriod: string; period: { start: string; end: string } };
     timeUnit: string;
   }[];
   const by = (statusType: string) => rows.filter(({ status }) => status.statusType === statusType);
@@ -139,6 +139,11 @@ it("holds time off in halves of a day and in hours, beside the long list of requ
     ["HOURS", "NOT_DEFINED"],
     ["HOURS", "NOT_DEFINED"],
   ]);
+  // Clockify refuses time off that begins or ends on a weekend (measured 2026-12-23).
+  const days = by("APPROVED").flatMap(({ timeOffPeriod: { period } }) =>
+    [period.start, period.end].map((at) => new Date(at).getUTCDay()),
+  );
+  expect(days.filter((day) => day === 0 || day === 6)).toEqual([]);
 });
 
 it("holds invoices that can be opened, each one of the list", async () => {

@@ -25,12 +25,15 @@ export type Absence = {
 };
 
 /**
- * Approved time off of one person from `day` on, which is the midnight that begins a day for that person: the first half of a day, the second half of the next
- * one, twice some hours on the third, and the same hours on three days of the next week. An add-on that takes each
- * request for whole days shows it here, and so does one that knows a request by its person and day.
+ * Approved time off of one person from the first Monday on or after `day`, a midnight in UTC: the first half of a day,
+ * the second half of the next one, twice some hours on the third, and the same hours on three days of the next week.
+ * No day is on a weekend, where Clockify refuses time off. The clocks of the person are `ahead` of UTC. An add-on that
+ * takes each request for whole days shows it here, and so does one that knows a request by its person and day.
  */
-export function absences(userId: string, day: number): Absence[] {
-  const at = (days: number, hours: number) => iso(day + days * DAY + hours * HOUR);
+export function absences(userId: string, day: number, ahead = 0): Absence[] {
+  // 1970-01-01 was a Thursday, so a Monday is day 4 of a week that is counted from there.
+  const monday = day + ((11 - ((day / DAY) % 7)) % 7) * DAY - ahead;
+  const at = (days: number, hours: number) => iso(monday + days * DAY + hours * HOUR);
   const row = (
     serial: number,
     timeUnit: Absence["timeUnit"],
@@ -46,7 +49,7 @@ export function absences(userId: string, day: number): Absence[] {
     timeOffPeriod,
   });
   const half = (days: number, halfDayPeriod: "FIRST_HALF" | "SECOND_HALF") => ({
-    period: { start: at(days, 0), end: iso(day + (days + 1) * DAY - 1_000) },
+    period: { start: at(days, 0), end: iso(monday + (days + 1) * DAY - 1_000) },
     halfDay: true,
     halfDayPeriod,
     halfDayHours:

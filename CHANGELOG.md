@@ -750,8 +750,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   admin. It now throws. `world.random.pick(world.people())` gives nobody when everybody has a running timer: return
   from the step.
 - The worlds of `npm run ready`, of `npm run answers` and of `checkInvariants` have time off for half days, for hours,
-  twice on one day, and for the same hours on three days. An add-on that takes each request for whole days shows it
-  there.
+  twice on one day, and for the same hours on three days, none of it on a weekend, where Clockify refuses it. An add-on
+  that takes each request for whole days shows it there.
 - A step can add a complete person with `world.addPerson({ name })`.
 - `checkInvariants` keeps `settings.weekStart` and the week start of the installing user that the option `emulator`
   gives. It put the drawn ones there without a word.
