@@ -1,8 +1,10 @@
+import { forEachRecord } from "@apet97/clockify-addon-sdk/define";
 import type { Context } from "../generated/context.js";
 import { batch, exportMessage } from "./destination.js";
 import { people } from "./people.js";
 import {
   allPeriods,
+  changedIn,
   digestsOf,
   flagChange,
   readPeriod,
@@ -160,6 +162,33 @@ export async function exportJob(ctx: Job) {
   return typeof result === "string" ? result : sent.status;
 }
 
+/** The digest of a person's time in one period now, "" for a person who has none. */
+async function digestNow(
+  clockify: Parameters<typeof lineOf>[0],
+  start: string,
+  userId: string,
+): Promise<string> {
+  const line = await lineOf(clockify, start, { id: userId, name: "" });
+  return line.digest === EMPTY ? "" : line.digest;
+}
+
+/**
+ * Read the period of each person whose time differs again, by itself. The read of half a year has several pages. When
+ * somebody deletes an entry in between, an entry of another week moves to the page before and is on neither, so that week
+ * looks changed. A person whose second read fails is not compared.
+ */
+async function readAgain(
+  clockify: Parameters<typeof lineOf>[0],
+  period: Period,
+  digests: Map<string, string>,
+): Promise<void> {
+  const changed = changedIn(period, digests);
+  for (const [userId] of changed) digests.delete(userId);
+  await forEachRecord(changed, async ([userId]) => {
+    digests.set(userId, await digestNow(clockify, period.start, userId));
+  });
+}
+
 /** After a time entry event, compare that person's time in the entry's period with the period's line. */
 export async function entryChanged(ctx: Reader, start: string, userId: string) {
   let checked: Period | string;
@@ -168,12 +197,10 @@ export async function entryChanged(ctx: Reader, start: string, userId: string) {
     const period = await readPeriod(ctx.storage, start);
     if (!period || period.stage === "preparing" || period.stage === "changed")
       return;
-    const line = await lineOf(ctx.clockify, start, { id: userId, name: "" });
-    const digest = line.digest === EMPTY ? "" : line.digest;
     checked = await recheck(
       ctx.storage,
       period,
-      new Map([[userId, digest]]),
+      new Map([[userId, await digestNow(ctx.clockify, start, userId)]]),
       ctx.now(),
     );
   } while (checked === "superseded");
@@ -208,6 +235,13 @@ export async function reconcileJob(ctx: Context["jobs.reconcile"]) {
     for (const period of run) {
       const digests = digestsOf(period, read.lines.get(period.start)!);
       for (const userId of read.unread) digests.delete(userId);
+      let complete = !read.unread.size;
+      try {
+        await readAgain(ctx.clockify, period, digests);
+      } catch (error) {
+        errors.push(error);
+        complete = false;
+      }
       await ctx.fence();
       const checked = await recheck(ctx.storage, period, digests, ctx.now());
       if (typeof checked !== "string") flagged++;
@@ -218,7 +252,7 @@ export async function reconcileJob(ctx: Context["jobs.reconcile"]) {
         current.export &&
         current.export.status !== "refused" &&
         // Before it sends, an export compares everybody's time. After that it only asks for the answer.
-        !(current.export.status === "queued" && read.unread.size)
+        !(current.export.status === "queued" && !complete)
       )
         await startExport(ctx.jobs, current);
     }

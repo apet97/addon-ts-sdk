@@ -37,7 +37,9 @@ they have in the week, and people without a time entry in it have no line.
 Clockify sends the add-on a webhook when an entry is created, edited, stopped or deleted. The add-on then reads that
 person's time from Clockify, in the week that the webhook names and in the week in which the entry starts now, and
 compares it. A repeated or late webhook is harmless, because the add-on does not take the time from it. Every hour it
-compares all weeks of the last half year. Only that hourly check finds:
+compares all weeks of the last half year. Before it calls a week changed, it reads the time of that person in that week
+again, because an entry that is deleted during a long read can hide an entry of another week. Only that hourly check
+finds:
 
 - a change whose webhook was lost, or arrived while the week was being prepared or before Clockify showed the change
 - the week that an entry was moved out of

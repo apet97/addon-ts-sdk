@@ -41,6 +41,18 @@ async function lengthen(world: Lab, options?: { deliver?: boolean }) {
   );
 }
 
+/** Prepare and approve one week. */
+async function approve(world: Lab, week: string) {
+  await world.act(MANAGER, "/actions/prepare", { period: week });
+  await world.idle();
+  const digest = (await world.period(week))?.digest;
+  const approved = await world.act(MANAGER, "/actions/approve", {
+    period: week,
+    digest,
+  });
+  assert.equal(approved.status, 200, approved.body.message);
+}
+
 test("with the installing owner in America/New_York, each week pays the time that starts in its UTC week", async () => {
   // Four half hours around Monday 00:00 UTC, where the two weeks meet: an hour on each side.
   await using world = await lab({
@@ -499,6 +511,64 @@ test("the hourly check asks once for the time of a person in weeks that follow o
   assert.ok(reads.some((path) => path.includes(WORKER)));
   assert.deepEqual(reads, [...new Set(reads)]);
 });
+
+for (const exported of [true, false])
+  test(`an entry that is deleted between two pages of the hourly check changes only its own week, ${exported ? "after an export" : "before an export"}`, async () => {
+    const [newer, older] = [WEEK, OTHER_WEEK].sort().reverse() as [
+      string,
+      string,
+    ];
+    // Clockify gives 200 entries on a page, the newest first: the edge lies in the older week.
+    await using world = await lab({
+      entries: [newer, older].flatMap((week) =>
+        Array.from({ length: 120 }, (_, index) =>
+          entry(WORKER, week, index % 5, 0.05, true, 12 + index / 24),
+        ),
+      ),
+    });
+    await world.configure();
+    for (const week of [newer, older]) {
+      if (exported) await world.throughConfirm(week);
+      else await approve(world, week);
+    }
+    await world.idle();
+    const { fetch } = world.clock;
+    let deleted = false;
+    Object.assign(world.clock, {
+      fetch: async (...sent: Parameters<typeof fetch>) => {
+        const response = await fetch(...sent);
+        const { url } = new Request(...sent);
+        if (deleted || !url.includes(`/user/${WORKER}/time-entries`))
+          return response;
+        deleted = true;
+        const all = world.entries();
+        all.splice(
+          all.findIndex(
+            ({ userId, timeInterval }) =>
+              userId === WORKER && timeInterval.start >= newer,
+          ),
+          1,
+        );
+        return response;
+      },
+    });
+    await world.restart(0);
+    const states = async () =>
+      Object.fromEntries(
+        (await world.periods()).map((period) => [
+          period.start,
+          period.changedAfterExport ? "flagged" : period.stage,
+        ]),
+      );
+    await world.hourly();
+    assert.ok(deleted);
+    assert.equal((await states())[older], exported ? "exported" : "approved");
+    await world.hourly();
+    assert.deepEqual(await states(), {
+      [older]: exported ? "exported" : "approved",
+      [newer]: exported ? "flagged" : "changed",
+    });
+  });
 
 test("two weeks are independent, and removal leaves no data", async () => {
   await using world = await lab();

@@ -761,6 +761,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- `approval-payroll`: the hourly check reads the week of a person again before it calls it changed. It reads half a
+  year of a person in pages, and an entry that somebody deleted between two pages hid an entry of another week. That
+  week lost its approval, or was flagged as changed after the export, although nobody had touched it.
 - `approval-nudges` reminds the managers on Wednesday also when more than about 850 people have open timesheets and
   Clockify names the managers of one person only, because somebody is team manager of a user group. Each run stopped
   before the limit of D1 and the next one started again with the first person, so nobody got a message. A run now asks

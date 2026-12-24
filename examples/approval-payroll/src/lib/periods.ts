@@ -188,6 +188,17 @@ export function digestsOf(
   ]);
 }
 
+/** The people whose digest here is another one than the period holds. */
+export function changedIn(
+  period: Period,
+  digests: ReadonlyMap<string, string>,
+): [userId: string, digest: string][] {
+  const seen = lastSeen(period);
+  return [...digests].filter(
+    ([userId, digest]) => digest !== (seen.get(userId) ?? ""),
+  );
+}
+
 /**
  * Record that people's time no longer matches what the period holds. digests is what Clockify answered for them, and
  * before is the period from before that read. When the time that differs was prepared or seen again in between, the
@@ -201,11 +212,9 @@ export function flagChange(
 ): Period | "unchanged" | "superseded" {
   if (period.stage === "preparing" || period.stage === "changed")
     return "unchanged";
-  const seen = lastSeen(period);
-  const changed = [...digests].filter(
-    ([userId, digest]) => digest !== (seen.get(userId) ?? ""),
-  );
+  const changed = changedIn(period, digests);
   if (!changed.length) return "unchanged";
+  const seen = lastSeen(period);
   const known = lastSeen(before);
   if (
     period.preparation !== before.preparation ||
