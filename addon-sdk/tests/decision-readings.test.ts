@@ -437,6 +437,7 @@ export interface Kind {
   readonly type?: string;
 }
 export const isWork = (row: Kind) => row.type === "REGULAR";
+export const isBreak = ({ type }: Kind) => type === "BREAK";
 export type Line = { type: "header"; text: string } | { type: "row"; text: string };
 export const text = (lines: readonly Line[]) =>
   lines.map((line) => (line.type === "header" ? line.text.toUpperCase() : line.text)).join();`;
@@ -459,6 +460,9 @@ export const text = (lines: readonly Line[]) =>
     // The type of something else says nothing about a row.
     other: rows(`await ctx.storage.put("columns", "hours", { type: "number" });
   total = detailedEntries(report).length;`),
+    noticed: rows(`total = detailedEntries(report).length;
+  const last = await ctx.storage.get<{ type: string }>("notices", "last");
+  if (last?.value.type === "reached") return {};`),
     message:
       rows(`for (const row of detailedEntries(report)) total += row.timeInterval?.duration ?? 0;
   await ctx.storage.put("text", "last", { text: shared.text([{ type: "row", text: String(total) }]) });`),
@@ -475,6 +479,7 @@ export const text = (lines: readonly Line[]) =>
     cast: rows(`for (const { type } of (report.timeentries ?? []) as shared.Kind[])
     if (type === "REGULAR") total += 1;`),
     asked: rows("total = detailedEntries(report).filter((row) => shared.isWork(row)).length;"),
+    passed: rows("total = detailedEntries(report).filter(shared.isBreak).length;"),
     // The amounts of the report's own total have no row.
     totals: rows("total = report.totals?.length ?? 0;"),
   };

@@ -368,11 +368,13 @@ export function decisionReadings({
     if (!ts.isParameter(node)) return false;
     // `rows.filter((row) => …)` gives a row to its function.
     const fn = node.parent;
+    if (ts.isCallExpression(fn.parent)) return from([fn.parent.expression]);
     const index = fn.parameters.indexOf(node);
-    return from([
-      ...(ts.isCallExpression(fn.parent) ? [fn.parent.expression] : []),
-      ...callsTo(fn).flatMap((call) => call.arguments[index] ?? []),
-    ]);
+    const calls = callsTo(fn);
+    // `rows.filter(isWork)` hands on the function, so no call shows what it gets.
+    return calls.length
+      ? from(calls.flatMap((call) => call.arguments[index] ?? []))
+      : typesOf(node.name).some((type) => type.getProperty("type"));
   }
   /** Whether a node gives the rows of a detailed report. */
   const isRows = (node) => {
