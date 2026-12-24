@@ -211,6 +211,16 @@ const proofOf = (dir, head) =>
     trees: Object.fromEntries(TREES.map((tree) => [tree, digest(dir, tree)])),
   });
 
+/** Whether the build record holds the present commit, sources and outputs. */
+function isRecorded(sdk) {
+  try {
+    const proof = proofOf(sdk.dir, git(sdk.dir, "rev-parse", "HEAD"));
+    return readFileSync(sdk.record, "utf8") === proof;
+  } catch {
+    return false;
+  }
+}
+
 /** Install and build both packages with the commands of the SDK repository. */
 function buildSdk(dir) {
   if (!existsSync(join(dir, "node_modules"))) run(dir, "npm", "ci");
@@ -289,12 +299,20 @@ function setup(sdk) {
       console.log(`Fetching and building ${SDK_URL} at ${pin}: ${stale}.`);
       fetchSdk(sdk, pin);
     } else console.log("Its build is current.");
-  } else if (
-    Object.values(PACKAGES).some(
-      (folder) => !existsSync(join(sdk.dir, folder, "dist")),
+  } else {
+    checkPairedPin(git(sdk.dir, "rev-parse", "HEAD"), sdk.dir, root);
+    if (
+      Object.values(PACKAGES).some(
+        (folder) => !existsSync(join(sdk.dir, folder, "dist")),
+      )
     )
-  )
-    buildSdk(sdk.dir);
+      buildSdk(sdk.dir);
+    // A build takes minutes, and npm ci removes the record, so this only says it.
+    else if (!isRecorded(sdk))
+      console.log(
+        "No record says that its build is current. If clockify-ts-sdk changed since you built it, run npm run pair:build first.",
+      );
+  }
   link(sdk);
 }
 

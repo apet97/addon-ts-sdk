@@ -162,6 +162,8 @@ test("pair verification binds both builds to clean sources, CI and the actual pa
   git("checkout", "-q", head);
   pin(later);
   run(new RegExp("not " + head + " or one of its ancestors"));
+  // The build would stop on such a checkout after it has deleted the old one.
+  run(new RegExp("not " + head + " or one of its ancestors"), "setup");
   git("checkout", "-q", "-");
   git("reset", "-q", "--hard", head);
   pin();
@@ -538,8 +540,10 @@ test("local:setup fetches, builds and links the pinned SDK in a fresh clone with
   // The paired checks hold for either paired checkout, and for a sibling that is a link.
   const paired = { CLOCKIFY_TS_SDK_DIR: named };
   check(/No build attestation/, paired);
+  assert.match(setup(paired), /npm run pair:build/);
   assert.equal(npm(["run", "pair:build"], paired).status, 0);
   assert.match(check(null, paired), new RegExp("paired mode[^]*" + second));
+  assert.doesNotMatch(setup(paired), /npm run pair:build/);
   rmSync(sibling, { recursive: true });
   symlinkSync(named, sibling);
   assert.match(check(), /paired mode.*sibling checkout/s);

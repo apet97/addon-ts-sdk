@@ -17,7 +17,10 @@ function source() {
   return hash.digest("hex");
 }
 
-/** Whether dist/ is the build of the source beside it. */
-export const isBuilt = () => existsSync(record) && readFileSync(record, "utf8") === source();
+/** What to do first when dist/ is not the build of the source beside it. */
+export const staleBuild = () =>
+  existsSync(record) && readFileSync(record, "utf8") === source()
+    ? undefined
+    : `${join(sdk, "dist")} is not the build of its source. Run npm run build in ${dirname(sdk)} first. After a git pull, run npm ci and npm run local:setup before it.`;
 
 if (process.argv[1] && realpathSync(process.argv[1]) === script) writeFileSync(record, source());

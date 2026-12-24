@@ -865,6 +865,9 @@ describe("the proposal", () => {
         expect(preview.deploy.join("\n")).toContain(`-e ${name} `);
         expect(await readFile(join(directory, "dist/preview/Dockerfile"), "utf8")).toContain(name);
       }
+      // One database serves one add-on: on a shared volume, the uninstall of one deletes the rows of the other.
+      const { key } = JSON.parse(await readFile(join(directory, "addon.spec.json"), "utf8"));
+      expect(preview.deploy.join("\n")).toContain(` -v ${key}-data:/data `);
       // Docker cannot reach a program that listens on the loopback of its container.
       expect(await readFile(join(directory, "dist/preview/Dockerfile"), "utf8")).toMatch(
         /^ENV .*\bLISTEN_HOST=0\.0\.0\.0$/m,

@@ -44,8 +44,10 @@ The command refuses a file that has the Worker name, a database or the address o
 To try the migrations with the rows of your customers, fill the test database before its first deploy. In a spec with `outside`, first set `OUTSIDE_LOCAL_ORIGIN = "http://127.0.0.1:9"` under `[vars]` in `wrangler.test.toml`, so that no message goes out. The export blocks the live database while it runs. If the live database has a jurisdiction, create the test one with the same `--jurisdiction`.
 
 ```bash
-npx wrangler d1 export <live database> --remote --output live.sql
+npx wrangler d1 export <live database> --remote --no-data --output schema.sql
+npx wrangler d1 export <live database> --remote --no-schema --output live.sql
 npx wrangler d1 create <test database>
+npx wrangler d1 execute <test database> --remote --file schema.sql
 npx wrangler d1 execute <test database> --remote --file live.sql
 ADDON_KEY="$(openssl rand -base64 32)" npm run deploy -- --config wrangler.test.toml
 ```
@@ -76,13 +78,13 @@ For PostgreSQL, omit `--external:pg --external:pg-native`, so that the driver is
 
 ## Startup, health and shutdown
 
-The generated Node entry point loads an optional local `.env` when you start it directly. A host can supply the variables in the process environment. `PORT` is a decimal integer in `0..65535`, default `8080`, and startup reports the bound port. `PORT=0` takes a free port. The add-on listens on `127.0.0.1`, for a proxy on the same machine. In a container, or behind a proxy on another machine, set `LISTEN_HOST=0.0.0.0`: a published port does not reach the loopback of the container. The Dockerfile of `--workflow preview` sets it.
+`npm start` reads an optional `.env`. The bundle reads only the environment of its process: to use a file, start it with `node --env-file=.env dist/server.mjs`. `PORT` is a decimal integer in `0..65535`, default `8080`, and startup reports the bound port. `PORT=0` takes a free port. The add-on listens on `127.0.0.1`, for a proxy on the same machine. In a container, or behind a proxy on another machine, set `LISTEN_HOST=0.0.0.0`: a published port does not reach the loopback of the container. The Dockerfile of `--workflow preview` sets it.
 
 Probe the running service before you install it:
 
 ```bash
-curl --fail-with-body "${PUBLIC_BASE_URL}/healthz"
-curl --fail-with-body "${PUBLIC_BASE_URL}/manifest"
+curl --fail-with-body "https://<your public host>/healthz"
+curl --fail-with-body "https://<your public host>/manifest"
 ```
 
 - A `/define` add-on serves `GET /healthz` on Node and on Workers. It reads the installations table. It answers 200 when that works and the add-on accepts work, else 503.
@@ -109,7 +111,7 @@ These rules are for an add-on that is installed in workspaces with data. The que
 
 - Add a migration with a new version. Never edit one that ran: the add-on then refuses to start on that database. `npm run verify` cannot see this, because it starts from an empty database. `npm run deploy` checks D1.
 - Give a new column a `DEFAULT`, or allow `NULL` and fill it with an `UPDATE`.
-- Start the release on a copy of the production database first. Only this proves the migrations with your rows. On Workers, use a [test deployment](#try-the-next-version-first). The jobs of that copy run too. So give it another `ADDON_KEY`, with which it opens no token and reaches no workspace, and `OUTSIDE_LOCAL_ORIGIN=http://127.0.0.1:9`, so that no message goes out.
+- Start the release on a copy of the production database first, [made like a backup](#restore-a-backup). Only this proves the migrations with your rows. On Workers, use a [test deployment](#try-the-next-version-first). The jobs of that copy run too. So give it another `ADDON_KEY`, with which it opens no token and reaches no workspace, and `OUTSIDE_LOCAL_ORIGIN=http://127.0.0.1:9`, so that no message goes out.
 - Keep the ID of a structured setting, and change only its name. Values saved under another ID are not read.
 - Keep the `key` of the add-on. Clockify and the migrations tell add-ons apart by it.
 
@@ -135,7 +137,19 @@ The same happens when an owner moves the workspace to another data region. Clock
 
 ### Restore a backup
 
-A backup needs the `ADDON_KEY` of its time. Stop the add-on, keep a copy of the present database, restore and start. Then correct what happened after the backup:
+Make backups with the tool of the database: `pg_dump` for PostgreSQL, `.backup` for SQLite. Never copy `addon.sqlite` while the add-on runs: new rows are first in `addon.sqlite-wal`, so the copy lacks them and can even be empty. D1 has [Time Travel](https://developers.cloudflare.com/d1/reference/time-travel/).
+
+```bash
+sqlite3 addon.sqlite ".backup backup.sqlite"
+```
+
+A backup needs the `ADDON_KEY` of its time. Stop the add-on, keep a copy of the present database, restore and start. With SQLite, move the present files away together. After a crash, `addon.sqlite-wal` stays, and SQLite would write its rows into the backup or break it:
+
+```bash
+mkdir present && mv addon.sqlite* present/ && cp backup.sqlite addon.sqlite
+```
+
+Then correct what happened after the backup:
 
 - **Installed since then:** the add-on does not know these workspaces, so their pages and webhooks are refused. Copy their rows from the present database if you can read it. Else an admin must uninstall and install again.
 - **Uninstalled since then:** these are back, with a token that Clockify revoked, so their jobs fail with 401 in the log. Remove each as in [Answer a customer about data](#answer-a-customer-about-data).
@@ -149,7 +163,8 @@ The log line of a failure names the job and the workspace. On Workers, `[observa
 ```sql
 -- Was the add-on installed and active?
 SELECT status, datetime(installed_at / 1000, 'unixepoch') FROM clockify_installations WHERE workspace_id = ?;
--- Did the job run, and how did it end? Receipts stay 7 days.
+-- Did the job run, and how did it end? A scheduled job keeps its receipts for 7 days.
+-- Those of a job that a button starts stay until the uninstall, unless each start names the same subjectId.
 SELECT datetime(r.started_at / 1000, 'unixepoch'), r.kind, r.status FROM clockify_job_receipts r
   JOIN clockify_job_subjects s ON s.id = r.subject_id WHERE s.workspace_id = ? ORDER BY r.started_at;
 -- Which webhooks failed and did not succeed later?
@@ -308,7 +323,9 @@ A column that counts by itself needs its next number set with `setval` afterward
 **To D1:** change `runtime` and `store`, and regenerate. Fill the empty D1 database before the first deploy, and give the deploy your `ADDON_KEY`:
 
 ```bash
-sqlite3 addon.sqlite .dump | grep -vE '^(PRAGMA|BEGIN TRANSACTION|COMMIT)' > dump.sql
+sqlite3 addon.sqlite '.schema --nosys' > dump.sql   # the tables and indexes first, for the foreign keys
+sqlite3 addon.sqlite '.dump --data-only --newlines' |
+  grep -vxE 'PRAGMA foreign_keys=OFF;|BEGIN TRANSACTION;|COMMIT;' >> dump.sql
 wrangler d1 create <database>            # write its ID to wrangler.toml
 wrangler d1 execute <database> --remote --file dump.sql
 ADDON_KEY=<the present key> npm run deploy

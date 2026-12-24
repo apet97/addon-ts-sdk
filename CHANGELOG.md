@@ -768,6 +768,26 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- The `docker run` command of `--workflow preview` keeps the SQLite file in a volume named after the add-on,
+  `<key>-data`. Each add-on got the volume `addon-data`, so two on one Docker host used one database, and the uninstall
+  of one deleted the customer's rows of the other. An add-on that runs with `addon-data` alone keeps its data there:
+  leave that name in its command.
+- The deployment guide says how to make a backup, and how to restore one with SQLite after a crash. A copy of the file of
+  a running add-on lacks the newest rows or all of them, and a backup put beside the old `addon.sqlite-wal` got the old
+  rows back or was malformed.
+- The commands that the deployment guide gives for the move from SQLite to D1, and for a test copy of a D1 database,
+  import an add-on with managed settings. D1 refused the rows with a foreign key error, and those of the move also when a
+  text had a line break.
+- `npm run regenerate` in a project that uses a checkout of this repository stops when the checkout was not built since
+  its last update, and names the commands. It wrote files that the older build refused, with type errors that did not
+  name the build.
+- `npm run local:setup` refuses a `clockify-ts-sdk` checkout beside this one that does not contain the pinned commit, and
+  names `npm run pair:build` when no record says that the build of that checkout is current. It said "Ready", and the
+  build then deleted `addon-sdk/dist` and stopped.
+- The spec in the skill's recipe for hosted settings declares the operations that its handler calls. The copied recipe did
+  not compile, and `--check` refused it. The recipe also says where the file is that the handler imports.
+- `--workflow verify` removes the folder of its invariants run also when the signal that stops it arrives while the file in
+  that folder is written. It sometimes ended with `ENOTEMPTY` and exit code 1.
 - `required-fields-audit` remembers a deleted entry for four days. It forgot one after a day, so the last repeat of an old
   change, which Clockify documents 72 hours after the third, put the deleted entry back on the list. The guides name the
   four documented repeats instead of 24 hours.
@@ -2146,8 +2166,8 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   reports `ctx.deliver` without the decision (`E_DELIVERY_UNDECIDED`), or when neither a job with `every` nor
   `reconciled` of a projection sends or starts the job that does (`E_DELIVERY_UNSCHEDULED`), a result of `ctx.deliver`
   that the code drops (`E_RESULT_UNREAD`), and a message ID with the time or a random part, which is another one in each
-  call (`E_MESSAGE_ID`). An add-on that calls another host must declare it. `npm run ready` warns with the npm packages
-  that the handlers use.
+  call (`E_MESSAGE_ID`). `npm run ready` warns with the npm packages that the handlers use. Migration: an add-on that
+  calls another host declares it in `outside`, and an environment variable in `variables`.
 - `create-clockify-addon --check` reports a send with `ctx.outside` in a job, a webhook or a lifecycle hook, where nobody
   waits for the answer (`E_RAW_SEND`). `ctx.deliver` is the way there. A `// raw-send: <reason>` comment above the call
   accepts one whose answer the handler needs. The check, `npm run ready` and the verify step of the workflow list each

@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import {
   mkdir,
   mkdtemp,
@@ -1145,7 +1145,8 @@ async function approvedInvariants(directory, state) {
     // One level below the project, like tests/, so the template's ../src and ../workflow imports resolve.
     folder = mkdtempSync(join(directory, ".workflow-invariants-"));
     const file = join(folder, "approved.invariants.ts");
-    await writeFile(file, invariantsTestSource(state.current.spec.store));
+    // At once too: a signal during an asynchronous write finds the folder not empty when it deletes it.
+    writeFileSync(file, invariantsTestSource(state.current.spec.store));
     const result = await run(
       process.execPath,
       ["--import", "tsx", file],
@@ -1517,7 +1518,7 @@ CMD ["node", "${entry}"]
     const image = `${manifest.key}-preview`;
     deploy = [
       `docker build -t ${image} ${previewFolder}`,
-      `docker run --rm -p 8080:8080 -e PUBLIC_BASE_URL=https://<preview-host> -e CLOCKIFY_PARENT_ORIGIN=https://developer.clockify.me -e DEVELOPER_MODE=true -e ADDON_KEY ${variables.map(({ name }) => `-e ${name} `).join("")}${spec.store === "sqlite" ? "-v addon-data:/data -e DATABASE_PATH=/data/addon.sqlite " : spec.store === "postgres" ? "-e DATABASE_URL " : "-e ALLOW_EPHEMERAL_STORAGE=true "}${image}`,
+      `docker run --rm -p 8080:8080 -e PUBLIC_BASE_URL=https://<preview-host> -e CLOCKIFY_PARENT_ORIGIN=https://developer.clockify.me -e DEVELOPER_MODE=true -e ADDON_KEY ${variables.map(({ name }) => `-e ${name} `).join("")}${spec.store === "sqlite" ? `-v ${manifest.key}-data:/data -e DATABASE_PATH=/data/addon.sqlite ` : spec.store === "postgres" ? "-e DATABASE_URL " : "-e ALLOW_EPHEMERAL_STORAGE=true "}${image}`,
       "Then add https://<preview-host>/manifest in the developer workspace's Developer Portal.",
     ];
   }

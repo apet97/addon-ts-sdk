@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, symlinkSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isBuilt } from "../addon-sdk/scripts/build-record.mjs";
+import { staleBuild } from "../addon-sdk/scripts/build-record.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const [target, ...rest] = process.argv.slice(2);
@@ -18,10 +18,9 @@ if (!target || target.startsWith("-") || !starts) {
   process.exit(1);
 }
 // An older build refuses what the source allows, and nothing in that error names the build.
-if (!isBuilt()) {
-  console.error(
-    "addon-sdk/dist is not the build of the source in addon-sdk/src. Run npm run build first.",
-  );
+const stale = staleBuild();
+if (stale) {
+  console.error(stale);
   process.exit(1);
 }
 // The paths of the command line are those of the folder where npm was called.

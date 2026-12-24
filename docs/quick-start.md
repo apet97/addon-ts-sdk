@@ -47,8 +47,14 @@ steps below are the same checks run by hand.
 ## 2. Generate the project
 
 ```sh
-npx create-clockify-addon . --workflow generate                      # an approved request
-npm run local:new -- ../my-addon --spec ../addon.spec.json   # or, in the checkout, a spec that you have
+npx create-clockify-addon . --workflow generate   # an approved request
+```
+
+Or start here, in the checkout, with a spec that you have:
+
+```sh
+npm run local:new -- ../my-addon --spec ../addon.spec.json
+cd ../my-addon
 ```
 
 The generator writes the manifest, the exact scopes from each `uses` list, typed handler
@@ -96,14 +102,13 @@ policy, lifecycle cleanup and response time. Fix each `fail` line and run it aga
 ## 6. Install it in the developer workspace
 
 Put [these variables](getting-started.md#configure-it) in `.env`, with the public HTTPS origin as `PUBLIC_BASE_URL`.
-Then confirm that the manifest answers:
+Run `npm start`. Then confirm in a second terminal that the manifest answers:
 
 ```sh
-npm start
-curl "$PUBLIC_BASE_URL/manifest"
+curl https://<your public host>/manifest
 ```
 
-In the developer workspace, add `${PUBLIC_BASE_URL}/manifest` as an add-on. Clockify reads the
+In the developer workspace, add that address as an add-on. Clockify reads the
 manifest, sends the signed `INSTALLED` callback and shows the add-on's pages. Use a unique
 manifest key for each add-on you install side by side.
 

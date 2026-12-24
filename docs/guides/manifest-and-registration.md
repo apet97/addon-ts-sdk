@@ -74,7 +74,7 @@ Treat a manifest change as an API change: inspect the served JSON, validate it a
 ## Prove it
 
 ```bash
-curl --fail-with-body "${PUBLIC_BASE_URL}/manifest"
+curl --fail-with-body "https://<your public host>/manifest"
 ```
 
 In this repository:
