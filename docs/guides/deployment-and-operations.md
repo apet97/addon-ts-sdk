@@ -162,7 +162,8 @@ The log line of a failure names the job and the workspace. On Workers, `[observa
 ```sql
 -- Was the add-on installed and active?
 SELECT status, datetime(installed_at / 1000, 'unixepoch') FROM clockify_installations WHERE workspace_id = ?;
--- Did the job run, and how did it end? Receipts stay 7 days.
+-- Did the job run, and how did it end? A scheduled job keeps its receipts for 7 days.
+-- Those of a job that a button starts stay until the uninstall, unless each start names the same subjectId.
 SELECT datetime(r.started_at / 1000, 'unixepoch'), r.kind, r.status FROM clockify_job_receipts r
   JOIN clockify_job_subjects s ON s.id = r.subject_id WHERE s.workspace_id = ? ORDER BY r.started_at;
 -- Which webhooks failed and did not succeed later?
