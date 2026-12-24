@@ -718,7 +718,7 @@ describe("checkInvariants and the Clockify twin", { timeout: 60_000 }, () => {
     expect(trace.find((line) => line.startsWith(operation))).toMatch(/: \S.*\.$/);
     // The error that the add-on reports says it too, because the kit's client drops the body of an answer.
     expect(trace.find((line) => line.startsWith("reported: job:"))).toMatch(
-      /HTTP 501\)\. The emulator cannot answer timeEntries\.create/,
+      /HTTP 501\): POST \S+\. The emulator cannot answer timeEntries\.create/,
     );
   });
 

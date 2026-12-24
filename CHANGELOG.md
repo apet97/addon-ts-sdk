@@ -165,7 +165,7 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   and never did anything. Migration: compare `tagIds`, `taskId`, `projectId` and `userId`, and read `tags.list` to find a
   tag by its name.
 - `create-clockify-addon --check` reports `E_REPORT_ROW_ID` for a read of `id` of a report group or row. Clockify sends the ID
-  as `_id`, but the type of the client has `id` too, so such code compiled and always got `undefined`. Migration: write
+  as `_id`, but the type of the client had `id` too before SDK 1.0, so such code compiled and always got `undefined`. Migration: write
   `group._id`, or `detailedRowId(row)` for a detailed or expense row.
 - `create-clockify-addon --check` reports `E_EXPENSE_UNITS` for an expense whose `amount` is a value times 100. Clockify
   takes this amount in major units, but rates and invoice amounts in minor units, so the expense became 100 times too high
@@ -645,7 +645,7 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   twin's) until the twin has made every webhook redelivery it scheduled, up to its last attempt,
   and only then evaluates the rules. Clockify sends a refused delivery again (34 to 58 s later in
   the three recorded cases; the twin's default follows the schedule measured live, 60 s, 11 min
-  and 31 min after a refused attempt, then every 31 min until 24 hours after the first, and
+  and 31 min after a refused attempt, and once more 72 hours later, as Clockify documents, and
   `emulator: { webhookRetryMs }` sets another), so a handler that throws on a 429 and relies on that
   redelivery no longer fails a run that real Clockify would converge. A handler that answers 2xx
   and drops the work is still caught, and a delivery the twin gave up on is named in the trace
@@ -1020,8 +1020,6 @@ values`, a place in the generated manifest.
 - `everyAnswer` of `/testing` ended with a `SyntaxError` for a text that has the time of the run between two commas,
   such as a CSV line.
 - `everyAnswer` of `/testing` broke a sentence of a page where its source had a line break, so a formatter changed the
-  recorded answers. It now holds the lines that a browser shows. Recorded answers can change once: run `npm run
-answers`.
   recorded answers. It now holds the lines that a browser shows. Migration: recorded answers can change once. Run
   `npm run answers`, and read what changed.
 - The workspace of `npm run ready` and of the generated end-to-end test has 51 expenses for an add-on that lists them:
@@ -1113,9 +1111,6 @@ answers`.
   `MONDAY`, as Clockify answers (recorded). A suite failed the job that read `memberProfiles.get` and passed the one that
   read `users.list`, which is wrong for everybody whose week starts on another day.
 - `E_SPEC_SCHEMA` for a wrong ID prints the pattern of the ID, and the spec reference shows each pattern that differs.
-- The Worker preview of `--workflow preview` leaves the deployed Worker as it is. Its commands list the secrets first and
-  say to set only those that are missing. Before, they told the developer to set `ADDON_KEY` again, and the stored tokens
-  of the deployed Worker became unreadable. The upload command gives the preview its own address. Before, a blocker asked
 - The Worker preview of `--workflow preview` leaves the deployed Worker as it is. Its commands list the secrets first, and
   each command that sets one says to run it only if the list does not name it. Before, they told the developer to set
   `ADDON_KEY` again, and the stored tokens of the deployed Worker became unreadable. The upload command gives the preview its own address. Before, a blocker asked
@@ -1227,10 +1222,6 @@ answers`.
   comments. Before, such values counted as missing, so a production add-on went out in developer mode with another
   address. It refuses before its first change when it cannot read a value, and says when it deploys for a developer
   workspace.
-- A project that starts from a request alone names a command for the shapes that works in a checkout of the kit: `npm
-run local:new`. Before, it named an `npx` command for packages that npm does not have.
-  address. It refuses before its first change when it cannot read the address or the parent origin, and says when it
-  deploys for a developer workspace.
 - A project that starts from a request alone names a command for the shapes that works in a checkout of the kit:
   `npm run local:new`. Before, it named an `npx` command for packages that npm does not have.
 - `npm run spec:check -- --strict`, and so `npm run verify`, fails when an operation needs a higher plan than

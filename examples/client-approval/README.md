@@ -138,4 +138,5 @@ refuses three decisions that nobody can measure in Clockify: a second approval, 
 approval after the user withdrew the request. The emulator does not answer them, so `npm run verify` prints
 `warning E_TWIN_REFUSAL approvals.updateStatus`. It answers every other status change as Clockify did in the recordings
 of the SDK. [`tests/independent.test.ts`](tests/independent.test.ts) runs on SQLite only. It has its own answers for the
-list and the status change, which check the token but not the scopes. This add-on has not run in the real Clockify.
+list and the status change, which check the token but not the scopes. It ran in the real
+Clockify on 2026-12-23 ([receipt](../../docs/maintainers/live-smoke/client-approval.json)), before the last changes of its code.

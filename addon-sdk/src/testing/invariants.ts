@@ -702,8 +702,11 @@ export const INVARIANT_PAGES = "every page answers";
 export { INVARIANT_PERSON_EDIT, INVARIANT_REST } from "./everyday-faults";
 export { INVARIANT_NAMES } from "./shown-ids";
 export { INVARIANT_EVENTS_TAKEN } from "./refused-events";
-/** How often in a row an add-on can get the delivery of its own change and make the next change for it. */
-const CHANGES_IN_A_ROW = 20;
+/**
+ * How often in a row an add-on can get the delivery of its own change and make the next change for it. An endless add-on comes to 16:
+ * Clockify makes five attempts at a delivery, and each one adds three changes before a handler in the row fails.
+ */
+const CHANGES_IN_A_ROW = 12;
 /** A delivery to the add-on. The delivery of a change that the add-on made while it handled another one follows that one. */
 interface Row {
   /** How many changes of the add-on led to this delivery, plus one. */

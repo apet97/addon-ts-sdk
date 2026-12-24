@@ -834,13 +834,13 @@ describe("a set-up that failed", { timeout: 20_000 }, () => {
       "with pauses that double up to a day while Clockify is down",
       down,
       [5, 10, 20, 40, 80, 160, 320, 640, 1_280, 1_440, 1_440],
-      "Clockify request failed (HTTP 500).",
+      "Clockify request failed (HTTP 500): POST /workspaces/{workspaceId}/tags.",
     ],
     [
       "once a day while a scope is missing, and the report names the scope",
       noScope,
       [1_440, 1_440],
-      "Clockify request failed (HTTP 401). The add-on lacks the scope TAG_WRITE.",
+      "Clockify request failed (HTTP 401): POST /workspaces/{workspaceId}/tags. The add-on lacks the scope TAG_WRITE.",
     ],
   ])("starts again %s", async (_, answer, pauses, message) => {
     const { check, clock, runs, onError } = await failedSetup(answer);

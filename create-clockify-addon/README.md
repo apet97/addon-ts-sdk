@@ -725,7 +725,7 @@ that a tool can read. The checks are:
   it also starts the next one of that hour. After 30 seconds it starts no other
   hour, and it says how many of the 168 it saw. A job with much to do in each run
   can use up that time before the seventh day, which is a warning. A run that sends more than 1,000 queries to D1 fails, because
-  Cloudflare ends a Worker there. One `ctx.db.atomic([…])` counts as one query.
+  Cloudflare ends a Worker on its free plan there. One `ctx.db.atomic([…])` counts as one query.
   The kit stops a job after 850 queries. That is fine when its next runs do the
   rest, as with `ctx.processRow`, `ctx.deliver` or a projection. So the check
   starts the job again as long as each run changes something in the database or

@@ -867,7 +867,7 @@ describe("a change of the add-on", { timeout: 60_000 }, () => {
       { invariant: INVARIANT_OWN_CHANGE, phase: "step" },
     ]);
     expect(report.failures[0]!.message).toMatch(
-      /^The add-on got TIME_ENTRY_UPDATED for [0-9a-f]{24}, which it had changed itself, and changed something for it again, 20 times in a row\./,
+      /^The add-on got TIME_ENTRY_UPDATED for [0-9a-f]{24}, which it had changed itself, and changed something for it again, 12 times in a row\./,
     );
     // Each run of the search for the simplest world ends as early.
     expect(handled).toBeLessThan(1_000);

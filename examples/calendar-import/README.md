@@ -133,5 +133,5 @@ npm run verify -w calendar-import
 page and its messages, and [`tests/ics.test.ts`](tests/ics.test.ts) the reader.
 [`workflow/invariants.ts`](workflow/invariants.ts) changes calendars at random while Clockify fails. The offline Clockify
 answers every request of this add-on.
-Its calendars are written for the tests. The add-on has not run with a calendar of Google, Outlook or Apple, or in a real
-workspace.
+Its calendars are written for the tests. The add-on has not run with a calendar of Google, Outlook or Apple. It ran in a real
+workspace on 2026-12-23 ([receipt](../../docs/maintainers/live-smoke/calendar-import.json)), before the last changes of its code.

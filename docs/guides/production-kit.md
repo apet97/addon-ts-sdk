@@ -405,10 +405,11 @@ starts it. When a page shows progress only for a while, let a step open it in th
 
 ## Cloudflare limits
 
-Cloudflare ends an invocation of a Worker after 1,000 D1 queries on the paid plan, and after 50 on the free plan. A
-transaction (`db.batch()`) counts as one query. Documented: [D1 limits](https://developers.cloudflare.com/d1/platform/limits/),
-read on 2026-12-22. An invocation is one request, or one run of the cron trigger. Each request to Clockify costs one
-query, for the shared request budget, so an add-on for more than a few people needs the paid plan.
+Cloudflare ends an invocation of a Worker after 1,000 D1 queries on the free plan, and after 10,000 on the paid plan,
+where you can raise the limit. The kit counts with 1,000 on both plans. A transaction (`db.batch()`) counts as one query.
+Documented: [D1 limits](https://developers.cloudflare.com/d1/platform/limits/), read on 2026-12-24. An invocation is one request, or one run of the cron trigger. Each request to Clockify costs one
+query, for the shared request budget. The free plan allows 50 [requests to other services](https://developers.cloudflare.com/workers/platform/limits/)
+in an invocation, so an add-on for more than a few people needs the paid plan.
 
 What the kit's work costs in a workspace of 300 people, when Clockify answers after 150 ms. Measured in the emulator;
 `addon-sdk/tests/many-people.test.ts` counts it in every run and fails when it grows:

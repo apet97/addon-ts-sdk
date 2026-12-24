@@ -399,7 +399,7 @@ describe("openTwin", { timeout: 300_000 }, () => {
     expect(run!.status).toBe("succeeded");
     expect((await twin.call("/actions/move", { method: "POST" })).status).toBe(503);
     expect(twin.errors[0]).toMatch(
-      /HTTP 429\)\. The emulator allows 1 requests in 86400000 ms of its clock, which stands at 2026-/,
+      /HTTP 429\): PUT \S+\. The emulator allows 1 requests in 86400000 ms of its clock, which stands at 2026-/,
     );
   });
 
@@ -448,7 +448,7 @@ describe("openTwin", { timeout: 300_000 }, () => {
     twin.clock.inject({ kind: "clockify-429", remaining: 50 });
     await twin.call("/actions/move", { method: "POST" });
     expect(twin.errors).toHaveLength(2);
-    expect(twin.errors.at(-1)).toMatch(/HTTP 429\)\.$/);
+    expect(twin.errors.at(-1)).toMatch(/HTTP 429\): PUT \S+\.$/);
   });
 
   it("stands in for the add-on's outside services, and its clock waits for their answers", async () => {
@@ -506,7 +506,7 @@ describe("openTwin", { timeout: 300_000 }, () => {
     expect((await twin.call("/actions/move", { method: "POST" })).status).toBe(500);
     expect(twin.errors).toHaveLength(1);
     expect(twin.errors[0]).toMatch(
-      /HTTP 501\)\. The emulator cannot answer timeEntries\.update.*: \S/,
+      /HTTP 501\): PUT \S+\. The emulator cannot answer timeEntries\.update.*: \S/,
     );
     expect(printed[0]).toBe(twin.errors[0]!.replace(/^router: /, ""));
     // The line that --ready and --workflow verify look for.

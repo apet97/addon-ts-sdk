@@ -77,7 +77,7 @@ When somebody is team manager of a user group, Clockify can name the managers of
 people take seven runs, which is about half an hour. A manager can thus get the message later in the morning, and the
 admins after the last of these runs. A team that changes on this Wednesday counts with its old manager.
 
-Cloudflare stops a run that makes more than 1,000 D1 queries or 10,000 subrequests on the paid plan.
+The kit keeps a run below 1,000 D1 queries, the limit of Cloudflare's free plan. The paid plan allows 10,000 of each.
 [`tests/worker.test.ts`](tests/worker.test.ts) counts both in a workspace with 300 people. Rounded up to tens:
 
 | Run                                                     | D1 queries | Subrequests |
@@ -86,8 +86,8 @@ Cloudflare stops a run that makes more than 1,000 D1 queries or 10,000 subreques
 | It also sends 60 messages on Monday                     | 330        | 440         |
 | It finds the managers of 300 open timesheets, Wednesday | 340        | 650         |
 
-The free plan allows 50 queries, which is not enough. One cron run does the job of every workspace that installed this
-Worker, so all of them share these limits.
+The free plan allows 50 requests to Clockify and Slack in a run, which is not enough. One cron run does the job of
+every workspace that installed this Worker, so all of them share these limits.
 
 ## Deploy
 
@@ -140,4 +140,5 @@ To remove the add-on, uninstall it in Clockify, which deletes everything that it
 - [`tests/addon.e2e.test.ts`](tests/addon.e2e.test.ts), which the creator writes, installs the built Worker in workerd,
   sends each event and removes it.
 
-The Slack of these tests is a stand-in. The add-on has not run with a real Slack, or in a real workspace.
+The Slack of these tests is a stand-in. The add-on has not run with a real Slack. It ran in a real workspace on
+2026-12-23 ([receipt](../../docs/maintainers/live-smoke/approval-nudges.json)), before the last changes of its code.

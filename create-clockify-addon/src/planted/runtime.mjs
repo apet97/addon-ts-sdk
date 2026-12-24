@@ -507,6 +507,7 @@ const makers = {
     period({ real, utc: ([from, to]) => [from, to, "UTC"] }, backs.dayWindow),
   clockHourIn: (real) => period(zoned(real, 2), backs.clockHourIn),
   parseTime: (real) => period(zoned(real, 1)),
+  localInstant: (real) => period(zoned(real, 1)),
   // The entries can be an iterable that is read only once.
   workedDays: (real) => (entries, zone) =>
     period(zoned(real, 1))([...entries], zone),

@@ -80,7 +80,7 @@ const rawReads = {
   E_REPORT_ROW_ID: {
     escape: "report-row-id",
     does: (what) => `reads id of ${what}`,
-    advice: `Clockify's reports send no id, although the type has one, so it is always undefined. The ID stands in _id: write String(group._id ?? "") for a group of a summary report, where an empty text is the group without a client, project or task. Use detailedRowId(row) from ${client}/reports for a row of a detailed or expense report.`,
+    advice: `Clockify's reports send no id, so it is always undefined. The ID stands in _id: write String(group._id ?? "") for a group of a summary report, where an empty text is the group without a client, project or task. Use detailedRowId(row) from ${client}/reports for a row of a detailed or expense report.`,
   },
   E_RAW_DAY_HOUR: {
     escape: "raw-day-hour",
