@@ -7,8 +7,8 @@ in the root of the repository copies them to this folder.
 
 - The sidebar page shows each person their own entries that miss a field, latest 50 first, and how many entry changes
   the add-on received for them.
-- The admin settings page counts the entries of everyone, names the time of the last backfill that finished and starts the backfill, which checks the entries that started
-  in the last 30 days and removes entries that Clockify no longer has.
+- The admin settings page counts the entries of everyone, names the time of the last backfill that finished and starts the
+  backfill, which checks the entries that started in the last 30 days and removes entries that Clockify no longer has.
 - After that, webhooks for created, edited, deleted and restored entries update the list. For each delivery, the add-on
   reads the entry as Clockify has it now, so a repeated or late delivery does not bring back an older state. When Clockify
   still returns an entry that a delivery calls deleted, a person restored it, and the add-on lists the entry as it is now.
