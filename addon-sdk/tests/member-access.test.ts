@@ -302,8 +302,8 @@ it("says that an action with a declared body refused each value, and tries the o
     warnings: ["POST /actions/act (it refused the values that this check entered)"],
   });
   // The page offers what the action takes.
-  const only = (id: string | undefined, { entries, update }: World, { status }: Body) => {
-    if (!["open", "done"].includes(String(status))) return refuse();
+  const only = (id: string | undefined, { entries, update }: World, { status }: Partial<Body>) => {
+    if (!["open", "done"].includes(status?.[0] ?? "")) return refuse();
     update(
       entries.find((entry) => entry.id === id)!,
       owner,
