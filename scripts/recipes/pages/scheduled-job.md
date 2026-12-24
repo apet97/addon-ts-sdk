@@ -15,7 +15,7 @@ What a period promises:
 - While no process runs, no job starts. After that the job runs once and not once for each missed period. So let a run find its work by reading what is due, and never count runs to measure time.
 - A period has no time of day. For a report at 08:00 in the user's time zone, run every hour or more often, and let the run decide with `ctx.now()` whether the report is due and not yet sent.
 - Clockify can refuse the requests of one record for good. Go over records with `forEachRecord(users, async (user) => { … })` from `@apet97/clockify-addon-sdk/define`: the others still get their turn, and the run then ends as failed.
-- To act on something that happens at any minute, such as a timer that has run for 12 hours (`stop-timer.md`), take a short period. It acts up to one period late. Each run costs its Clockify calls for each installation.
+- To act on something that happens at any minute, such as a timer that has run for 12 hours (`stop-timer.md`), take a short period. It acts up to one period late. Each run costs its Clockify calls for each installation. When that is too late, use `exact-time.md`.
 - A page or a message that depends on a job looks the same when the job found nothing and when it failed. So let the page read `(await ctx.jobs.status("<job ID>"))?.state` and say when the last run ended as `failed` or `interrupted`.
 
 On Workers, Cloudflare ends a run that goes over a limit. One run of the cron trigger starts the due jobs of all installations, so they share the limits:

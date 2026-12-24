@@ -65,7 +65,7 @@ signatures, a signed offline test and the agent skill. Write the handlers in `sr
 
 ```sh
 npm run format
-npm run answers   # with pages or actions: records what they answer
+npm run answers   # records what the add-on answers or sends
 npm run verify
 ```
 

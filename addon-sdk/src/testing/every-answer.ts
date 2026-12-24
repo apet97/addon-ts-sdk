@@ -38,7 +38,7 @@ const steadyText = (text: string) =>
       isNow(/^\d+$/.test(instant) ? Number(instant) : Date.parse(instant)) ? "~now" : instant,
     );
 /** A JSON value without what differs from run to run. */
-const steady = (value: unknown): unknown => {
+export const steady = (value: unknown): unknown => {
   if (typeof value === "string") return steadyText(value);
   if (typeof value === "number") return isNow(value) ? "~now" : value;
   if (Array.isArray(value)) return value.map(steady);

@@ -321,7 +321,7 @@ export function project(plan, options) {
           once,
           store: spec.store,
           invariants,
-          answers: routeTested,
+          answers: harness,
         },
         options,
       ),
@@ -387,6 +387,8 @@ enabled = true
     }),
     ...(routeTested && {
       "tests/routes.test.ts": routeTests(routeSamples(slots), pages),
+    }),
+    ...(harness && {
       [answersTest]: answerTests(
         answerRequests(slots, pages),
         plan.kept.length > 0 || slots.some(({ type }) => type === "Job"),

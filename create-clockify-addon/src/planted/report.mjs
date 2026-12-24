@@ -54,13 +54,29 @@ const failures = (report) => [
     : []),
 ];
 
-/** What to do before a test for one bug: these tests are written already and wait for the answers to compare. */
-const firstStep = ({ missed, unrecorded }) =>
-  missed.length && unrecorded
+/** Whether tests that the generator wrote can notice the missed bugs and only wait for the answers to compare. */
+export const waitsForAnswers = ({ missed, unrecorded }) =>
+  missed.length > 0 && unrecorded;
+
+/** What to do before a test for one bug, when nobody recorded the answers yet. */
+const firstStep = (report) =>
+  waitsForAnswers(report)
     ? [
-        `Do this first: run npm run answers, then read ${recordedAnswers} and correct the add-on where an answer is wrong. ${answersTest} asks each page, view and action in a workspace that has most of this data, and it compares nothing until then. Commit the file.`,
+        `Do this first: run npm run answers, then read ${recordedAnswers} and correct the add-on where an answer is wrong. ${answersTest} runs the add-on in a workspace that has most of this data, and it compares nothing until then. Commit the file.`,
       ]
     : [];
+
+/** The same step after `recordAnswers` did it: only a person or an agent can say whether the answers are right. */
+const readStep = ({ shown, failed }) =>
+  failed === undefined
+    ? [
+        `note These answers of the add-on are new in ${recordedAnswers}:`,
+        shown,
+        `note Read the answers above, which ${answersTest} compares from now on. They show what the add-on does, not what is right. Where one is wrong, correct the code and run npm run answers. Commit the file. Then run npm run verify again.`,
+      ]
+    : [
+        `note Do this first: npm run answers fails, so ${answersTest} compares nothing. Correct what it says: ${failed}`,
+      ];
 
 /** The first failed test in the TAP output of a test file and its error, on one line. */
 function failure(output) {
@@ -144,7 +160,7 @@ export const plantedLines = (report) => [
     ([code, text]) =>
       `${code === missedCode && provesMiss(report) ? "error" : "warning"} ${code} ${text}`,
   ),
-  ...firstStep(report).map((text) => `note ${text}`),
+  ...(report.recorded ? [] : firstStep(report).map((text) => `note ${text}`)),
   ...report.unseen.map(
     ({
       places,
@@ -156,6 +172,7 @@ export const plantedLines = (report) => [
   ...(complete(report)
     ? []
     : ["note The time limit left bugs out. npm run ready tries every bug."]),
+  ...(report.recorded ? readStep(report.recorded) : []),
   summary(report),
   // The last line of npm run verify, which passes also when this check proved nothing.
   ...(report.planned && !report.tried
