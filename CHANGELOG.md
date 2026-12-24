@@ -778,6 +778,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - `npm run planted` and `npm run verify` left a step to the author that the kit can do. When a bug is missed and nobody
   recorded the answers of `tests/answers.test.ts`, the command now records them, shows them and fails once, so that
   somebody reads them. With `--json` and in `--workflow verify` it writes nothing.
+- `ctx.outside` and `ctx.deliver` call a service on the same computer over plain http, such as a test service at
+  `http://127.0.0.1:4400/api`, when the operator gives the address in `address.variable`. The add-on refused to start with
+  such a value, so authors called the service with `fetch`, and `npm run verify` then rejected that. An address that a
+  person types, that the spec fixes or that belongs to another computer is still https only, and a deployment to Workers refuses it.
 - An add-on with only webhooks or jobs gets a `tests/answers.test.ts` too. It had none, so an add-on that did the right
   thing got `E_PLANTED_BUG` until its author wrote a test for each edge of a period. The test plays the events and the
   jobs and holds what the add-on sends, also after a write that failed.

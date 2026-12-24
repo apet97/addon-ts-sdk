@@ -4,7 +4,7 @@ Declare each service in `outside`: whose address it is, what the add-on sends or
 
 {{json outside}}
 
-A handler calls only a declared service, in one of two ways. Both use https only, call a typed address only on a public host, follow no redirect and have a deadline.
+A handler calls only a declared service, in one of two ways. Both use https only, call a typed address only on a public host, follow no redirect and have a deadline. One exception: an address in `address.variable` can be plain http on the same computer, such as `http://127.0.0.1:4400/api` for a test service. The code stays the same.
 
 | Call                                         | Use it for                                                                                                                                          |
 | -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |

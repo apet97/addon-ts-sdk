@@ -18,7 +18,8 @@ export interface OutsideVariable {
 
 /**
  * Whose address an outside service has: `url`, fixed by the author; `variable`, the name of the variable in which the
- * operator sets it; or `typedBy`, the people who type it into the add-on.
+ * operator sets it; or `typedBy`, the people who type it into the add-on. Each is an https address. Only the operator can
+ * also give an http address of the same computer, such as `http://127.0.0.1:4000`.
  */
 export type OutsideAddress =
   | { readonly url: string }
@@ -136,7 +137,13 @@ const mailbox = /^[^\s@<>,;:"]+@[^\s@<>,;:"]+\.[^\s@<>,;:"]+$/;
 const formats: Readonly<
   Record<OutsideVariable["type"] | "address", { wants: string; ok(value: string): boolean }>
 > = {
-  address: { wants: "an https URL without a user name or password", ok: isServiceUrl },
+  address: {
+    wants:
+      "an https URL without a user name or password, or an http URL of the same computer, such as http://127.0.0.1:4000",
+    // Nothing on the way can read a call that does not leave the computer, and the operator chose it.
+    ok: (value) =>
+      isServiceUrl(value) || (!/\s/.test(value) && isCanonicalLoopbackUrlString(value)),
+  },
   secret: {
     wants: "printable ASCII text without spaces at its ends",
     ok: (value) => /^[\x21-\x7e](?:[\x20-\x7e]*[\x21-\x7e])?$/.test(value),
@@ -223,7 +230,9 @@ export function checkOutside(
   for (const [id, { address, sends, reads, variables = {} }] of Object.entries(outside)) {
     const at = `outside.${id}`;
     if ("url" in address && !isServiceUrl(address.url))
-      throw new AddonDefinitionError(`${at}.address.url must be ${formats.address.wants}.`);
+      throw new AddonDefinitionError(
+        `${at}.address.url must be an https URL without a user name or password. For a service on the same computer, let the operator give the address in address.variable.`,
+      );
     if (!sends?.length && !reads?.length)
       throw new AddonDefinitionError(
         `${at} says neither what the add-on sends nor what it reads there. List it in sends or reads, for the person who approves it.`,

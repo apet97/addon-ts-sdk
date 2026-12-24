@@ -447,6 +447,12 @@ describe("create-clockify-addon --deploy", { timeout: 300_000 }, () => {
     onTestFinished(() => {
       for (const name of Object.keys(secrets)) delete process.env[name];
     });
+    // The add-on calls such a service on a computer. In a Worker nothing answers there.
+    process.env.MAIL_API_URL = "http://127.0.0.1:4400/api";
+    expect(await refusal(deployAddon({ directory }))).toContain(
+      "MAIL_API_URL is an http address of this computer",
+    );
+    process.env.MAIL_API_URL = url;
     const refused = await deployAddon({ directory }).catch((error: unknown) => error);
     expect((refused as Error).message).toContain("deploy refused by the fake");
     expect((refused as Error).message).not.toContain(url);

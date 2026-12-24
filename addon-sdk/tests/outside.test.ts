@@ -77,6 +77,9 @@ describe("the operator's variables", () => {
       ["MAIL_API_URL", "http://mail.example.com"],
       ["MAIL_API_URL", "https://user:pw@mail.example.com"],
       ["MAIL_API_URL", "mail-service"],
+      ["MAIL_API_URL", "http://192.168.1.20:4400/api"],
+      ["MAIL_API_URL", "http://127.0.0.1.example.com"],
+      ["MAIL_API_URL", "http://user:pw@127.0.0.1:4400"],
       ["MAIL_API_KEY", "bad\nkey"],
       ["MAIL_FROM", "not-an-address"],
       ["OUTSIDE_LOCAL_ORIGIN", "https://mail.example.com"],
@@ -103,6 +106,34 @@ describe("the operator's variables", () => {
     expect(errors.join()).toContain("Set MAIL_FROM");
     expect((await ask(valid)).status).toBe(200);
     expect((await ask({ ...valid, MAIL_FROM: "x" })).status).toBe(503);
+  });
+});
+
+describe("a service on the operator's own computer", () => {
+  it("is called over plain http when the operator's variable gives its address", async () => {
+    const receiver = await outsideReceiver({ mail });
+    onTestFinished(() => receiver.close());
+    const { services } = await openOutside(
+      { mail },
+      { variables: { ...valid, MAIL_API_URL: `${receiver.origin}/api` } },
+    );
+    const answer = await (services as { mail: OutsideService }).mail.fetch("/messages?draft=1", {
+      method: "POST",
+      body: "hello",
+    });
+    expect(answer.status).toBe(200);
+    expect(receiver.calls.map(({ method, path }) => [method, path])).toEqual([
+      ["POST", "/api/messages?draft=1"],
+    ]);
+  });
+
+  it("is refused when a person types its address or the author fixes it in the spec", async () => {
+    const { services } = await openOutside({ hook }, {});
+    const typed = (services as Hooked).hook;
+    expect(typed.problem("http://127.0.0.1:4400/hook")).toBeDefined();
+    await expect(typed.fetch("http://127.0.0.1:4400/hook")).rejects.toThrow(OutsideAddressError);
+    const fixed = addon({ chat: { ...chat, address: { url: "http://127.0.0.1:4400" } } });
+    await expect(fixed.compile()).rejects.toThrow(/address\.url must be an https URL/);
   });
 });
 

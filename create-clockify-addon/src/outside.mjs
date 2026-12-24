@@ -117,6 +117,17 @@ export function workerVariables({
   const problems = peer(sdk + "/define", directory)
     .variableProblems(spec.outside, values, spec.variables)
     .filter(({ name }) => values[name] || !stored(name));
+  // The add-on itself accepts this address, because on a computer it is right.
+  for (const { name, type } of variables)
+    if (
+      type === "address" &&
+      /^http:/i.test(values[name] ?? "") &&
+      !problems.some((problem) => problem.name === name)
+    )
+      problems.push({
+        name,
+        message: `${name} is an http address of this computer, and the Worker runs on another one. Give the https address of the service.`,
+      });
   if (problems.length)
     fail(
       `${problems.map(({ message }) => message).join(" ")} Set a secret or an address in the environment of this command, and another variable under [vars] in ${file}.`,

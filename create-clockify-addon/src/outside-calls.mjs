@@ -789,7 +789,7 @@ export function outsideFinding(
         code: "E_OUTSIDE_UNDECLARED",
         item,
         at,
-        message: `${item} calls a host by itself with ${how} at ${at}, so nobody who approves the add-on sees where data goes. Declare the service in \`outside\` in addon.spec.json: whose address it is, what the add-on sends or reads, and its operator variables. Then call it with ctx.outside.<id>.fetch(…), or send it a message from a job with ctx.deliver("<id>", …). Clockify itself is on ctx.clockify.`,
+        message: `${item} calls a host by itself with ${how} at ${at}, so nobody who approves the add-on sees where data goes. Declare the service in \`outside\` in addon.spec.json: whose address it is, what the add-on sends or reads, and its operator variables. Then call it with ctx.outside.<id>.fetch(…), or send it a message from a job with ctx.deliver("<id>", …). Both also work with a plain http address of the same computer, such as http://127.0.0.1:4000, when the operator gives it in address.variable. Clockify itself is on ctx.clockify.`,
       };
     case "program": {
       const message = `${item} starts another program with ${how} at ${at}. It can send data to any host, such as curl does, and nobody who approves the add-on sees where.`;
