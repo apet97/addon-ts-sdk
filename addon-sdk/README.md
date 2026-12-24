@@ -88,7 +88,7 @@ server.listen(8080, () => {
 });
 ```
 
-Clockify fetches `${baseUrl}/manifest` over public HTTPS. It cannot reach `localhost`. For development, start a tunnel (`npx ngrok http 8080` or `npx cloudflared tunnel --url http://localhost:8080`) and use its URL as `baseUrl`.
+Clockify fetches `${baseUrl}/manifest` over public HTTPS. It cannot reach `localhost`. For development, start a tunnel (`npx ngrok http 8080` or `npx cloudflared tunnel --url http://localhost:8080`) and use its URL as `baseUrl`. The address of `cloudflared tunnel --url` changes at each start, and Clockify keeps the old one until you uninstall and install again. For more than one session, use a [tunnel with a fixed address](https://github.com/apet97/addon-ts-sdk/blob/main/docs/guides/local-host.md#real-webhooks-through-a-cloudflare-tunnel).
 
 ## Product surface
 

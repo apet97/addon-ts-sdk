@@ -44,7 +44,7 @@ A Node project has no deploy command.
 
 ## Install in Clockify
 
-In the Developer Portal, add `${PUBLIC_BASE_URL}/manifest`. Clockify reads the manifest over public HTTPS, so give a local server a tunnel. In a developer workspace, set `CLOCKIFY_PARENT_ORIGIN=https://developer.clockify.me` and `DEVELOPER_MODE=true`.
+In the Developer Portal, add `${PUBLIC_BASE_URL}/manifest`. Clockify reads the manifest over public HTTPS, so give a local server a tunnel. Clockify keeps the address of the installation, and the address of `cloudflared tunnel --url` changes at each start. So for more than one session run a Node project with `npx create-clockify-addon . --tunnel <hostname>`, which needs a domain at Cloudflare. In a developer workspace, set `CLOCKIFY_PARENT_ORIGIN=https://developer.clockify.me` and `DEVELOPER_MODE=true`.
 
 ## Request limit
 
