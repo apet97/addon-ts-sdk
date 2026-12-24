@@ -1,6 +1,8 @@
 import { writeFile } from "node:fs/promises";
-import { expect, it } from "vitest";
-import { handlerFile, ready, readinessTimeoutMs } from "./readiness-projects";
+import { join } from "node:path";
+import { checkAddonReadiness } from "create-clockify-addon";
+import { expect, it, onTestFinished, vi } from "vitest";
+import { generated, handlerFile, ready, readinessTimeoutMs } from "./readiness-projects";
 
 /** Stores the people of the workspace, but only for a caller who knows the key, so the run of `--ready` stores none. */
 const spec = {
@@ -88,6 +90,30 @@ it(
     expect(without.found("work.seen")?.status).toBe("warn");
     expect(shown.found("work.seen")?.status).toBe("pass");
     expect(shown.report.checks.filter(({ status }) => status === "fail")).toEqual([]);
+  },
+  readinessTimeoutMs,
+);
+
+it(
+  "tells a check that waits for the tests of the project, also when these cannot start",
+  async () => {
+    const { directory, at } = await generated(spec);
+    for (const [name, text] of Object.entries(handlers)) await writeFile(at(name), text);
+    onTestFinished(() => void vi.unstubAllEnvs());
+    const told: string[] = [];
+    const { checks } = await checkAddonReadiness({
+      directory,
+      audit: false,
+      planted: false,
+      onCheck({ id }) {
+        told.push(id);
+        // The add-on has run now. The watch of the tests needs a temporary folder.
+        if (id === "manifest") vi.stubEnv("TMPDIR", join(directory, "missing"));
+      },
+    });
+    expect(checks.find(({ id }) => id === "runtime")?.message).toContain("ENOENT");
+    expect(checks.map(({ id }) => id)).toContain("jobs.work");
+    expect(told.toSorted()).toEqual(checks.map(({ id }) => id).toSorted());
   },
   readinessTimeoutMs,
 );

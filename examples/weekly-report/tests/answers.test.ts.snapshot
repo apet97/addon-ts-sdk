@@ -19,6 +19,10 @@ exports[`POST /actions/save 1`] = `
 }
 `;
 
+exports[`POST /actions/save 2`] = `
+"the same at 08:30"
+`;
+
 exports[`page /components/reports 1`] = `
 {
   "owner": {
@@ -39,6 +43,10 @@ exports[`page /components/reports 1`] = `
     ]
   }
 }
+`;
+
+exports[`page /components/reports 2`] = `
+"the same at 08:30"
 `;
 
 exports[`page /settings 1`] = `
@@ -82,4 +90,8 @@ exports[`page /settings 1`] = `
     ]
   }
 }
+`;
+
+exports[`page /settings 2`] = `
+"the same at 08:30"
 `;

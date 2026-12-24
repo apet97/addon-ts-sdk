@@ -546,7 +546,7 @@ function analyse(ts, directory, catalog, library = false) {
     return false;
   }
   const timeAsNumber = timeText(ts, checker);
-  const zones = zoneSources({ ts, checker, packageOf, bare });
+  const zones = zoneSources({ ts, checker, packageOf, bare, sourcesOf });
   /** The keys that a spread adds: those of its type, or `undefined` when the type can hold any key. */
   function spreadKeys(expression) {
     const type = checker.getTypeAtLocation(expression);
@@ -937,8 +937,14 @@ function analyse(ts, directory, catalog, library = false) {
       );
     }
     if (!Object.hasOwn(zoneArgument, name ?? "")) return;
-    if (name === "localPeriod" && zones.takesOnlyDates(call)) return;
     const decision = "period.timeZone";
+    if (call.arguments.slice(0, zoneArgument[name]).some(zones.isUtcToday))
+      return {
+        decision,
+        reading: "fixed",
+        how: `${name} with the date that UTC has now, not dayIn(ctx.now(), timeZone)`,
+      };
+    if (name === "localPeriod" && zones.takesOnlyDates(call)) return;
     const argument = call.arguments[zoneArgument[name]];
     const given =
       name === "localPeriod" ? property(argument, "timeZone") : argument;

@@ -17,7 +17,7 @@
         "tests/addon.e2e.test.ts": "10c2c060ceacd183",
         "tests/twin.ts": "b25e89758ac1c946",
         "tests/routes.test.ts": "b13028ee92833e0e",
-        "tests/answers.test.ts": "7fd6422f4f970edd",
+        "tests/answers.test.ts": "e5c5f463ff8dc57f",
         "src/handlers/actions.create.ts": "b5109e7328ecaae7",
         "src/handlers/actions.rotate.ts": "60ba983b44540157",
         "src/handlers/actions.revoke.ts": "8ed62e721349520b",

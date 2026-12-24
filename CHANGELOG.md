@@ -13,8 +13,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   add-on now does not start and says so, and `--deploy` stops before it replaces the Worker. Migration: give the add-on
   its own host name.
 - `--check` and `--ready` find mistakes that they passed before, so a green add-on can fail: see the entries about
-  `E_OUTSIDE_ADDRESS`, `E_CALL_UNFOLLOWED`, `E_PARTIAL_UPDATE`, `E_BARE_WRITE`, `E_FIELD_EMPTY`, `actions.access` and
-  `input.wrong` under "Fixed". Each message says what to change.
+  `E_OUTSIDE_ADDRESS`, `E_CALL_UNFOLLOWED`, `E_PARTIAL_UPDATE`, `E_BARE_WRITE`, `E_FIELD_EMPTY`,
+  `E_DECISION_CONTRADICTED`, `actions.access`, `input.wrong`, `pages.outage` and `pages.viewers` under "Fixed". Each
+  message says what to change.
 - `create-clockify-addon` has one generator. The first command of its README made a project without a spec, tests, a scope
   check or `verify`, so whoever took it worked without the checks of this kit. `create-clockify-addon <directory>` alone,
   or with `--runtime`, `--features`, `--schema-version` or `--plan`, now makes nothing and shows the two ways to start:
@@ -821,6 +822,41 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   for that time. Jobs with `every` now take at most half of the places (`maxConcurrentJobs`), and one at least. The check
   of many workspaces takes longer for it: raise `maxConcurrentJobs` when it must be quicker. The recipe for a background
   job no longer says that a run is open when the start had no place.
+- A component type or webhook event that an older `schemaVersion` does not have is refused with its place in
+  `addon.spec.json`, the version and the way out. The refusal was `/components/1/type must be equal to one of the allowed
+values`, a place in the generated manifest.
+- `npm run planted`, `npm run verify` and `npm run ready` of a PostgreSQL project leave no schema in the test database.
+  At a time limit or a signal they kill the tests that run, and such a test drops nothing, so each `npm run verify` left
+  some. The run now notes each schema that its tests make, and drops what is left at its end.
+- The generated `tests/answers.test.ts` asks at 08:30 of the local day too, when it is still the day before in UTC. It
+  asked only at 18:30, when both have the same date. A right `dayIn(ctx.now(), timeZone)` was then stopped with
+  `E_PLANTED_BUG`, and a "today" taken from UTC had the same figures as the right one. `edgeWorkspace(day, hour)` takes
+  the hour. Migration: run `npm run answers` once after `npm run regenerate`, and read what is new in the snapshot.
+  Without it `npm test` fails, because the snapshot has no answers for 08:30.
+- `create-clockify-addon --check` refuses the date that UTC has now as the day of a day helper, with
+  `E_DECISION_CONTRADICTED`, such as `localPeriod(new Date(ctx.now()).toISOString().slice(0, 10), { timeZone })`, when the spec records another
+  time zone than a fixed one. Far from UTC, a person saw the hours of yesterday or tomorrow for a part of each day.
+  Migration: take the day from `dayIn(ctx.now(), timeZone)`.
+- `--ready` prints each check when it has ended. It printed nothing until all of them had ended, for 6 minutes and more
+  in a Worker project with rules, although a failure such as an open question was known after seconds. `--json` still
+  prints one report at the end, and `checkAddonReadiness` takes `onCheck`.
+- `checkInvariants` runs an add-on with the memory store on SQLite in memory. It opened that database and then refused it
+  with "The configured store does not match the database", so in a project with `store: memory` the generated test of
+  the rules, and with it `npm run verify`, could not pass.
+- The shape `import` starts on a Worker. Its job imported `node:timers/promises`, which a Worker does not have, so the
+  deployed add-on could not start after a change of the runtime in `addon.spec.json`. The job, and that of the example
+  `csv-time-import`, now waits with the global `setTimeout`.
+- `create-clockify-addon --check` reports `E_WORKER_GLOBAL` also for an import of a module of Node in a Worker project
+  without `nodejs_compat`. The offline tests run in Node, so they passed, and `--ready` said that no check failed. An
+  installed npm package with the name of such a module, such as `buffer`, passes: the bundler takes it.
+- `--ready` fails a page or a view that shows a plain member the records of other people when the spec answers
+  `people.viewers` with `admins`, `owner` or `recipients`. Only `--workflow propose` compared the two, so whoever worked
+  without a proposal got no word. The new check `pages.viewers` looks at what the page shows the member: a page for
+  everyone that says who can use it passes.
+- `--ready` finds a page that hides the failure of one read after another one succeeded, such as a page that shows 0.00
+  hours for each person whose entries it could not read. `pages.outage` let all calls fail together, so the page
+  stopped at its first read, and the check said that no page answers as if the workspace had no records. It now lets the
+  calls of one operation at a time fail too, and each person has worked today while it looks.
 - The `docker run` command of `--workflow preview` keeps the SQLite file in a volume named after the add-on,
   `<key>-data`. Each add-on got the volume `addon-data`, so two on one Docker host used one database, and the uninstall
   of one deleted the customer's rows of the other. An add-on that runs with `addon-data` alone keeps its data there:

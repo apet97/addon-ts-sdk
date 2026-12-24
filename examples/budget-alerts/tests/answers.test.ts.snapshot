@@ -16,6 +16,10 @@ exports[`POST /actions/acknowledge 1`] = `
 }
 `;
 
+exports[`POST /actions/acknowledge 2`] = `
+"the same at 08:30"
+`;
+
 exports[`POST /actions/configure 1`] = `
 {
   "owner": {
@@ -34,6 +38,10 @@ exports[`POST /actions/configure 1`] = `
     }
   }
 }
+`;
+
+exports[`POST /actions/configure 2`] = `
+"the same at 08:30"
 `;
 
 exports[`POST /actions/recompute 1`] = `
@@ -57,6 +65,10 @@ exports[`POST /actions/recompute 1`] = `
 }
 `;
 
+exports[`POST /actions/recompute 2`] = `
+"the same at 08:30"
+`;
+
 exports[`page /components/alerts 1`] = `
 {
   "owner": {
@@ -77,6 +89,10 @@ exports[`page /components/alerts 1`] = `
     ]
   }
 }
+`;
+
+exports[`page /components/alerts 2`] = `
+"the same at 08:30"
 `;
 
 exports[`page /settings 1`] = `
@@ -111,4 +127,8 @@ exports[`page /settings 1`] = `
     ]
   }
 }
+`;
+
+exports[`page /settings 2`] = `
+"the same at 08:30"
 `;

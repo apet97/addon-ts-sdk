@@ -10,6 +10,7 @@ import { generateFromSpec } from "../../create-clockify-addon/src/spec.mjs";
 import {
   missingInWorkers,
   missingWithNodejsCompat,
+  modulesInWorkers,
 } from "../../create-clockify-addon/src/worker-globals.mjs";
 import { WRANGLER_COMPATIBILITY_DATE } from "../../create-clockify-addon/src/wrangler-date.mjs";
 
@@ -95,6 +96,79 @@ describe("the globals of a Worker project", { timeout: 300_000 }, () => {
     const here = (list: string[]) => list.filter((name) => inThisNode.has(name)).sort();
     expect(here(Object.keys(missingInWorkers))).toEqual(plain);
     expect(here(missingWithNodejsCompat)).toEqual(compat);
+  });
+
+  it("knows the modules of Node that workerd has", async ({ skip }) => {
+    if (noWorker) return skip(noWorker);
+    const { convertV4MiniflareOptions, Miniflare } = await import("miniflare");
+    const runtime = new Miniflare(
+      convertV4MiniflareOptions({
+        modules: true,
+        compatibilityDate: WRANGLER_COMPATIBILITY_DATE,
+        script: `export default { fetch: async () => Response.json((await Promise.all(
+          ${JSON.stringify(builtinModules)}.map((name) => import("node:" + name).then(() => name, () => undefined))
+        )).filter(Boolean)) };`,
+      }),
+    );
+    try {
+      const response = await runtime.dispatchFetch("http://localhost/");
+      expect(await response.json()).toEqual(modulesInWorkers);
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
+  it("refuses an import of a Node module, unless it is one of types alone", async () => {
+    const directory = await project(
+      `  const bytes: Uint8Array | Buffer = new Uint8Array(1);
+  const stats: Stats | undefined = undefined;
+  return json({ size: bytes.length, stats, wait: typeof wait, text });`,
+      `import type { Buffer } from "node:buffer";
+import { type Stats } from "node:fs";
+import { wait } from "../lib/wait.js";`,
+    );
+    const library = join(directory, "src/lib/wait.ts");
+    await writeFile(
+      library,
+      'import { setTimeout as delay } from "node:timers/promises";\nexport const wait = () => delay(20);\n',
+    );
+    const { findings } = await checkAddonScopes({ directory });
+    expect(findings.map(({ code, at }) => [code, at])).toEqual([
+      ["E_WORKER_GLOBAL", "src/lib/wait.ts:1"],
+    ]);
+    expect(findings[0]!.message).toContain("imports node:timers/promises");
+    expect(findings[0]!.message).toContain("setTimeout(done, ms)");
+    await writeFile(
+      library,
+      "export const wait = () => new Promise((done) => setTimeout(done, 20));\n",
+    );
+    expect((await checkAddonScopes({ directory })).findings).toEqual([]);
+    // The older name of a module, and a Worker for which the project turned Node's modules on.
+    await writeFile(library, 'export { setTimeout as wait } from "timers/promises";\n');
+    expect((await checkAddonScopes({ directory })).ok).toBe(false);
+    const wrangler = join(directory, "wrangler.toml");
+    const flags = 'compatibility_flags = ["nodejs_compat"]\n';
+    await writeFile(wrangler, flags + (await readFile(wrangler, "utf8")));
+    expect((await checkAddonScopes({ directory })).findings).toEqual([]);
+  });
+
+  it("takes an npm package that has the name of a Node module, because the bundler takes it too", async () => {
+    const directory = await project(
+      "  return json({ wait: typeof wait, text });",
+      'import { wait } from "../lib/wait.js";',
+    );
+    const library = join(directory, "src/lib/wait.ts");
+    await writeFile(library, 'export { setTimeout as wait } from "timers";\n');
+    expect((await checkAddonScopes({ directory })).ok).toBe(false);
+    const installed = join(directory, "src/node_modules/timers");
+    await mkdir(installed, { recursive: true });
+    // Its exports do not name package.json.
+    const pkg = { name: "timers", version: "1.0.0", exports: "./index.js" };
+    await writeFile(join(installed, "package.json"), JSON.stringify(pkg));
+    await writeFile(join(installed, "index.js"), "module.exports = { setTimeout };\n");
+    expect((await checkAddonScopes({ directory })).findings).toEqual([]);
+    await writeFile(library, 'export { setTimeout as wait } from "node:timers";\n');
+    expect((await checkAddonScopes({ directory })).ok).toBe(false);
   });
 
   it("refuses code that only Node can run, in a handler and in its library", async () => {

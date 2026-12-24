@@ -77,8 +77,8 @@ function rowsOf(answer) {
  * `during(label, act)` runs `act` and returns the calls that it made, also after it answered. Each call names its
  * operation, the text of its request, whether it succeeded, and the person `by` whose rights Clockify judged it.
  * `job(name, act)` does so for one run of a job, whose calls are its own. `jobs` lists these runs with their
- * workspace. `withOutage` makes every call fail. `withoutRecords` empties the answer of each list and report, and names
- * the operations that had rows. `counts("refusals")` and `counts("time")` are false during
+ * workspace. `withOutage` makes every call fail, or those of one operation. `withoutRecords` empties the answer of each
+ * list and report, or of one operation, and names the operations that had rows. `counts("refusals")` and `counts("time")` are false during
  * `withoutRefusals` and `withoutTime`: what the emulator cannot answer, or the time that the add-on takes, then says
  * nothing about the add-on. `workMs()` is how long this machine has worked on everything but the answers of the
  * emulator. `openLists()` names the lists of which the add-on read a page and not the next one, and `shortLists()` the
@@ -150,7 +150,7 @@ export function watchTraffic(requests, isPaged, home) {
       operation.startsWith("reports.");
     const empty = isList ? withoutRows(answer) : answer;
     if (JSON.stringify(empty) === JSON.stringify(answer)) return response;
-    emptied.add(operation);
+    emptied.operations.add(operation);
     return Response.json(empty, { headers: { "last-page": "true" } });
   }
 
@@ -165,10 +165,11 @@ export function watchTraffic(requests, isPaged, home) {
 
   async function answer(request, next) {
     const run = context.getStore();
-    if (outage) {
+    const refuse = () => {
       note({ operation: "outage" });
-      return outages[outage]();
-    }
+      return outages[outage.status]();
+    };
+    if (outage && !outage.operation) return refuse();
     const text = await cloneOf(request).text();
     const response = await next(request);
     const path = new URL(request.url).pathname;
@@ -179,6 +180,8 @@ export function watchTraffic(requests, isPaged, home) {
         path.endsWith(entry.path),
     );
     const operation = logged?.action ?? "unknown";
+    // The emulator alone knows the operation of a request, so it answers first.
+    if (outage?.operation === operation) return refuse();
     const unanswered = logged?.refusal?.reason;
     note({
       operation,
@@ -187,7 +190,8 @@ export function watchTraffic(requests, isPaged, home) {
       request: request.url + text,
       ...(unanswered && { unanswered }),
     });
-    if (emptied && response.ok) return emptyOf(response, operation);
+    if (emptied && response.ok && (emptied.only ?? operation) === operation)
+      return emptyOf(response, operation);
     if (response.ok)
       await follow(request, text, response, operation, run?.label);
     if (response.ok && request.method !== "GET") {
@@ -239,17 +243,17 @@ export function watchTraffic(requests, isPaged, home) {
       const run = context.getStore();
       if (run?.queries !== undefined) run.queries++;
     },
-    async withOutage(status, act) {
-      outage = status;
+    async withOutage(status, act, operation) {
+      outage = { status, operation };
       try {
         return await act();
       } finally {
         outage = undefined;
       }
     },
-    async withoutRecords(act) {
+    async withoutRecords(act, only) {
       const operations = new Set();
-      emptied = operations;
+      emptied = { operations, only };
       try {
         return { page: await act(), emptied: [...operations] };
       } finally {

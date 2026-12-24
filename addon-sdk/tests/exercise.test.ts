@@ -18,6 +18,12 @@ interface Sent {
   readonly role?: string;
   readonly now?: number;
 }
+interface Entry {
+  readonly id: string;
+  readonly userId: string;
+  readonly type: string;
+  readonly timeInterval: { readonly start: string; readonly end: string };
+}
 type Fetch = typeof fetch;
 type Answer = (sent: Sent, clockify: Fetch) => Response | Promise<Response>;
 
@@ -45,8 +51,10 @@ async function exercise({
   event = "TAG_UPDATED",
   files = {},
   addPeople,
+  entries = [],
   rows = [],
   feed,
+  viewers,
 }: {
   slots?: { id: string }[];
   feed?: Answer;
@@ -57,8 +65,11 @@ async function exercise({
   event?: string;
   files?: Record<string, string>;
   addPeople?: () => void;
-  /** What Clockify answers to every call. */
-  rows?: object[];
+  /** The time entries of the workspace, and what Clockify answers to every call. */
+  entries?: Entry[];
+  rows?: object[] | ((entries: readonly Entry[], now: number) => object[]);
+  /** Who may see the result, as the spec records it. */
+  viewers?: string;
 }) {
   const directory = await mkdtemp(join(tmpdir(), "exercise-"));
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
@@ -82,8 +93,8 @@ async function exercise({
     state: {
       projects: [{ id: project }],
       tags: [{ id: "00000000000000000000aa02" }],
-      users: [{ id: "00000000000000000000aa04", roles: [] }],
-      entries: [],
+      users: [{ id: "00000000000000000000aa04", name: "Olga", roles: [] }],
+      entries,
       approvals: [],
     },
     sendComponent: async (path: string, person?: { role: string }) => {
@@ -92,12 +103,19 @@ async function exercise({
     },
     sendWebhook: (_event: string, payload: { id: string }) => Promise.resolve(webhook!(payload)),
   };
+  /** The log of the emulator. The last part of a path is the name of the operation. */
+  const log: { method: string; status: number; path: string; action: string }[] = [];
   const traffic = watchTraffic(
-    () => [],
+    () => log,
     () => true,
   );
   const clockify: Fetch = (input, init) =>
-    traffic.transport(new Request(input, init), () => Promise.resolve(Response.json(rows)));
+    traffic.transport(new Request(input, init), ({ url, method }: Request) => {
+      const path = new URL(url).pathname;
+      log.push({ method, status: 200, path, action: path.split("/").at(-1)! });
+      const answer = typeof rows === "function" ? rows(entries, now) : rows;
+      return Promise.resolve(Response.json(answer));
+    });
   const checks: { id: string; status: string; message: string }[] = await createExercise({
     app: {},
     clock,
@@ -119,6 +137,7 @@ async function exercise({
     },
     exampleDeliveries,
     addPeople,
+    viewers,
     isWrite: () => false,
     sendRoute: async (path: string, { body, raw, role }: Omit<Sent, "path">) =>
       answer({ path, body, raw, role }, clockify),
@@ -369,7 +388,7 @@ it("fails a page that shows no records while Clockify does not answer, unless it
   const hidden = await outage(list);
   expect(hidden.status).toBe("fail");
   expect(hidden.message).toContain(
-    "GET /components/panel shows no rows of unknown, though Clockify answered 500 and 429",
+    "GET /components/panel shows no rows of tags, though Clockify answered 500 and 429",
   );
   // The page says it in its own language, or shows what it stored before.
   for (const text of ["<p>Clockify antwortet nicht</p>", "<li>Urgent</li> Stand: 9:00"])
@@ -392,7 +411,7 @@ it("fails a page that shows no records while Clockify does not answer, unless it
   };
   expect(await loaded((tags = []) => ({ tags }))).toMatchObject({
     status: "fail",
-    message: expect.stringContaining("GET /views/tags shows no rows of unknown"),
+    message: expect.stringContaining("GET /views/tags shows no rows of tags"),
   });
   const said = await loaded((tags) => (tags ? { tags } : { tags: [], unread: true }));
   expect(said.status).toBe("pass");
@@ -405,6 +424,64 @@ const tagsPage = async (clockify: Fetch) => {
   const tags = answer.ok ? ((await answer.json()) as { name: string }[]) : [];
   return new Response(tags.length ? tags.map(({ name }) => name).join(", ") : "Nothing to report");
 };
+
+it("fails a page that hides the failure of one read after another one succeeded", async () => {
+  const rows = [{ name: "Urgent" }, { name: "Later" }];
+  /** A page that reads the people, and then the entries of each. `failed` is what it shows for a person without them. */
+  const outage = async (failed: () => string) => {
+    const page: Answer = async (_, clockify) => {
+      const people = await clockify("https://api.example/v1/users");
+      if (!people.ok) return new Response("Try again.", { status: 503 });
+      const lines = ((await people.json()) as { name: string }[]).map(async ({ name }) => {
+        const entries = await clockify("https://api.example/v1/entries");
+        return `${name} ${entries.ok ? ((await entries.json()) as object[]).length : failed()}`;
+      });
+      return new Response((await Promise.all(lines)).join(", "));
+    };
+    return (await exercise({ page, rows })).found("pages.outage");
+  };
+  expect(await outage(() => "0")).toMatchObject({
+    status: "fail",
+    message: expect.stringContaining(
+      "GET /components/panel shows no rows of entries, though Clockify answered 500",
+    ),
+  });
+  // A page that says it, in as many words as before or more.
+  for (const text of ["?", "Clockify did not answer"])
+    expect((await outage(() => text)).status).toBe("pass");
+  // A page that breaks only when a later read fails.
+  const broken = await outage(() => {
+    throw new DOMException("Add-on dispatch timed out.", "TimeoutError");
+  });
+  expect(broken).toMatchObject({
+    status: "fail",
+    message: expect.stringContaining("/components/panel while Clockify answers 500 to entries"),
+  });
+});
+
+it("lets people have worked today when it looks for a page that hides a failure", async () => {
+  const entries: Entry[] = [
+    {
+      id: "00000000000000000000ab01",
+      userId: "00000000000000000000aa04",
+      type: "REGULAR",
+      timeInterval: { start: "2026-12-21T22:00:00Z", end: "2026-12-21T23:00:00Z" },
+    },
+  ];
+  const today = (all: readonly Entry[], now: number) =>
+    all.filter(({ timeInterval }) => Date.parse(timeInterval.end) > now - 86_400_000);
+  const page: Answer = async (_, clockify) => {
+    const answer = await clockify("https://api.example/v1/entries");
+    return new Response(`Today ${answer.ok ? ((await answer.json()) as object[]).length : 0}`);
+  };
+  const { found } = await exercise({ page, entries, rows: today });
+  expect(found("pages.outage")).toMatchObject({
+    status: "fail",
+    message: expect.stringContaining("shows no rows of entries"),
+  });
+  // The other checks find the records of the workspace as they were.
+  expect(entries).toHaveLength(1);
+});
 
 it("names a page that never asked Clockify, and tries one that asks only later", async () => {
   const outage = async (page: Answer) =>
@@ -423,7 +500,7 @@ it("names a page that never asked Clockify, and tries one that asks only later",
     ),
   ).toMatchObject({
     status: "fail",
-    message: expect.stringContaining("GET /components/panel shows no rows of unknown"),
+    message: expect.stringContaining("GET /components/panel shows no rows of tags"),
   });
 });
 
@@ -440,7 +517,7 @@ it("fails a feed that turns empty while Clockify does not answer, and accepts an
   expect(await outage((_, clockify) => tagsPage(clockify))).toMatchObject({
     status: "fail",
     message: expect.stringContaining(
-      "GET /links/feed shows no rows of unknown, though Clockify answered 500 and 429",
+      "GET /links/feed shows no rows of tags, though Clockify answered 500 and 429",
     ),
   });
   for (const status of [500, 503]) {
@@ -482,6 +559,50 @@ it("fails a page and a view that a team manager cannot open and a plain member c
   );
   // Another check names a page that no member can open.
   expect((await managers(["member", "team_manager"])).status).toBe("pass");
+});
+
+it("fails a page that shows a member the records of others when only admins may see them", async () => {
+  const seen = async (show: Answer, viewers = "admins") =>
+    (
+      await exercise({
+        page: async (sent, clockify) =>
+          new Response(
+            `Request ${crypto.randomUUID()} ${await (await show(sent, clockify)).text()}`,
+          ),
+        rows: [{ name: "Olga" }],
+        viewers,
+      })
+    ).found("pages.viewers");
+  const reads =
+    (operation: string, line: (name: string) => string): Answer =>
+    async (_, clockify) => {
+      const answer = await clockify(`https://api.example/v1/${operation}`);
+      const rows = answer.ok ? ((await answer.json()) as { name: string }[]) : [];
+      return new Response(rows.map(({ name }) => line(name)).join());
+    };
+  const report = reads("reports.summary", (name) => `${name} 7.50`);
+  for (const viewers of ["admins", "owner", "recipients"])
+    expect(await seen(report, viewers), viewers).toMatchObject({
+      status: "fail",
+      message: expect.stringContaining("GET /components/panel (reports.summary)"),
+    });
+  // A page for everyone answers a member, and says there who can use it.
+  const closed: Answer = (sent, clockify) =>
+    sent.role === "member" ? new Response("Ask an admin.") : report(sent, clockify);
+  expect((await seen(closed)).status).toBe("pass");
+  expect((await seen(reads("projects.list", () => "Website"))).status).toBe("pass");
+  // Somebody has to look whether these belong to the result.
+  const own = await seen(reads("timeEntries.listForUser", () => "7.50"));
+  expect(own).toMatchObject({
+    status: "warn",
+    message: expect.stringContaining("(timeEntries.listForUser)"),
+  });
+  const names = await seen(reads("users.list", (name) => `<option>${name}</option>`));
+  expect(names).toMatchObject({
+    status: "warn",
+    message: expect.stringContaining("(the name of another person)"),
+  });
+  expect((await seen(report, "everyone")).status).toBe("skip");
 });
 
 it("tries what only a team manager makes a page read while Clockify fails", async () => {

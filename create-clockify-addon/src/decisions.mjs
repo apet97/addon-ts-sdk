@@ -76,7 +76,7 @@ const peopleReads = [
   "userGroups.list",
 ];
 /** Operations that read records of people or of a client: what one person may not see of another. */
-const recordReads = [
+export const recordReads = [
   ...timeReads,
   "timeEntries.listInProgress",
   "timeEntries.getMultipleTimeEntries",

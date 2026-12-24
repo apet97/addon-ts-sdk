@@ -598,6 +598,8 @@ export interface ReadinessOptions {
   readonly invariants?: boolean;
   /** Plant bugs and run the project's tests against each, which can take some minutes. Defaults to true. */
   readonly planted?: boolean;
+  /** Called with each check as soon as its verdict is there. All checks together can take minutes. */
+  readonly onCheck?: (check: ReadinessCheck) => void;
   /** Stop the checks and their processes. The call then rejects with the abort reason. */
   readonly signal?: AbortSignal;
 }
@@ -802,7 +804,7 @@ export interface ScopeReport {
  * A query on a table with a `workspace_id` column that does not choose its rows by it is the finding E_ROWS_UNSCOPED.
  * A query with a value of a request in its text is the finding E_SQL_VALUE.
  * A form field that the `body` of its action does not declare is the finding E_BODY_UNDECLARED: the kit drops it.
- * In a Worker project, a global that Node has and Workers do not, such as `Buffer`, is the finding E_WORKER_GLOBAL.
+ * In a Worker project, a global or an imported module that Node has and Workers do not, such as `Buffer`, is the finding E_WORKER_GLOBAL.
  */
 export function checkAddonScopes(
   options: ScopeCheckOptions & { readonly optional: true },

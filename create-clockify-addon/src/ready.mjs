@@ -119,6 +119,8 @@ export const readinessGuidance = {
   "components.access": checklist + "#testing-on-multiple-environments",
   "components.managers":
     "local check: a team manager can open what the owner and a member can",
+  "pages.viewers":
+    "local check: a member sees no result that the spec keeps for admins",
   "tests.routes": "local check: a written test checks each view and action",
   "routes.success": "local check: each view and action answers with success",
   "pages.buttons":
@@ -602,10 +604,27 @@ async function planted(directory, signal) {
   return { id: "planted", status: ok ? "pass" : "fail", message };
 }
 
+const guided = (check) => ({
+  ...check,
+  ...(readinessGuidance[check.id] && {
+    guidance: readinessGuidance[check.id],
+  }),
+});
+
 /** Check a spec project against the Marketplace review rules that local code can show. */
 export async function checkAddonReadiness(options = {}) {
   const directory = resolve(options.directory ?? ".");
   const checks = [];
+  const told = new Set();
+  /** Give each check that has its verdict to `onCheck`. One with `found` waits for the tests of the project, until the end. */
+  const tell = (ended = false) => {
+    for (const check of checks) {
+      if (options.signal?.aborted) return;
+      if ((check.found && !ended) || told.has(check)) continue;
+      told.add(check);
+      options.onCheck?.(guided(check));
+    }
+  };
   /** Do a part of the check. An error of its own is a finding too, so that the report still comes and says why it fails. */
   const part = async (id, work) => {
     try {
@@ -618,6 +637,7 @@ export async function checkAddonReadiness(options = {}) {
         message: `This check ended with an error, so it says nothing about the add-on. Run it again. The error: ${error?.message ?? error}`,
       });
     }
+    tell();
   };
   let decisions;
   try {
@@ -681,9 +701,11 @@ export async function checkAddonReadiness(options = {}) {
     ...(await testedRule(directory, parsed)),
     ...outsideCheck(parsed, directory, wrangler),
   );
+  tell();
   const running = async () => {
     const probe = await runtime(directory, target.store, options.signal);
     checks.push(...probe.checks);
+    tell();
     if (probe.refusals) {
       const own = options.invariants !== false;
       const watch = await watchTests(checks);
@@ -699,6 +721,7 @@ export async function checkAddonReadiness(options = {}) {
         : undefined;
       if (rules) checks.push(rules.check);
       await watch.judge(directory, own && projectTests, options.signal);
+      tell();
       const { now, senders } = probe.messages;
       checks.push(
         await messages(
@@ -724,6 +747,7 @@ export async function checkAddonReadiness(options = {}) {
           probe.inferred,
         ),
       });
+      tell();
       // An add-on that does not start has no tests to try a bug on.
       if (options.planted !== false)
         await part("planted", async () =>
@@ -745,14 +769,10 @@ export async function checkAddonReadiness(options = {}) {
       checks.push(await audit(directory, options.signal)),
     );
   options.signal?.throwIfAborted();
+  tell(true);
   return {
     directory,
     ready: checks.every((check) => check.status !== "fail"),
-    checks: checks.map((check) => ({
-      ...check,
-      ...(readinessGuidance[check.id] && {
-        guidance: readinessGuidance[check.id],
-      }),
-    })),
+    checks: checks.map(guided),
   };
 }

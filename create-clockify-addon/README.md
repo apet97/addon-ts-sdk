@@ -385,7 +385,7 @@ derive the exact sorted set from all handlers. If supplied, it must match.
 | `E_ROWS_UNSCOPED`                                  | The query takes the rows of every workspace in a table. One database holds the data of all customers, so choose the rows by `workspace_id = ?` too, with `ctx.workspaceId`.                                                                                                             |
 | `E_SQL_VALUE`                                      | The query has a value in its text, such as `'${ctx.query.name}'`. The person who enters it can change the query and read the rows of every customer. Write `?` and give the value in the list of parameters. Take the name of a column from a list in your code.                        |
 | `E_RAW_CSV`                                        | Return `csv(header, rows)` instead of an answer of the type `text/csv` that your code writes. A spreadsheet runs a text that starts with `=`, `+`, `-` or `@` as a formula, and every member can write one in Clockify. `csv` makes it text.                                            |
-| `E_WORKER_GLOBAL`                                  | Workers do not have this Node global, such as `Buffer` or `process`. Use what the message names, or set `nodejs_compat`.                                                                                                                                                                |
+| `E_WORKER_GLOBAL`                                  | Workers do not have this global or module of Node, such as `Buffer` or `node:crypto`. Use what the message names, or set `nodejs_compat`.                                                                                                                                               |
 | `E_OUTSIDE_UNDECLARED`, `E_OUTSIDE_ADDRESS`        | Declare the service in `outside`, and use `ctx.outside.<id>.fetch()` or a job's `ctx.deliver("<id>", …)`. Keep its address out of the code.                                                                                                                                             |
 | `E_OUTSIDE_SENDS`                                  | Say in `outside.<id>.sends` what the add-on sends there. A message or a call with a body is refused without it.                                                                                                                                                                         |
 | `E_OUTSIDE_ANSWERS`                                | Give an example of each answer in `outside.<id>.answers`. Without one, no test sees what the add-on does with a real answer.                                                                                                                                                            |
@@ -474,6 +474,8 @@ file could not take part, it could be the one that notices the bug. Then the lin
 A new project has a test that notices most of these bugs. `tests/answers.test.ts` asks each page, view and
 action, as the owner and as a member, in a workspace that has the difficult cases: an entry at the first
 instant of each day, a running timer, a break, time off, a second person and a time zone 14 hours ahead of UTC.
+It asks at 18:30 and at 08:30 of one local day. At 08:30 it is still the day before in UTC, so a figure of
+"today" that the code takes from UTC is about another day there.
 Run `npm run answers` when the handlers are written. It records the answers in
 `tests/answers.test.ts.snapshot`. Read them: a recorded answer shows what the code does, not that it is right.
 From then on a changed answer fails `npm test`. Until then the test is skipped, and a missed bug says so. The
@@ -583,8 +585,8 @@ that a tool can read. The checks are:
   open run can refuse and whose answer nobody reads fails with `E_START_UNREAD`
   (`// start-unread: <reason>`). In a Worker
   project, code in `src` that uses a global of Node that Workers do not have,
-  such as `Buffer`, fails with `E_WORKER_GLOBAL`. The check fails when it cannot
-  run.
+  such as `Buffer`, or that imports a module of Node, such as `node:crypto`, fails
+  with `E_WORKER_GLOBAL`. The check fails when it cannot run.
 - `outside`: for an add-on with `outside` or `variables` in its spec, the
   services that it talks to and the variables that the operator sets.
 - `packages`: a warning that names the npm packages whose code the handlers run.
@@ -658,6 +660,12 @@ that a tool can read. The checks are:
 - `components.managers`: each page and view for everyone opens for the owner, a
   member and a team manager. One that answers an error only to the team manager
   fails: such a person reads other records than a plain member.
+- `pages.viewers`: when the answer to `people.viewers` is `admins`, `owner` or
+  `recipients`, the check opens each page and view for everyone as a plain member.
+  One that shows the member rows of time, money or time off together with the name
+  of another person fails. One that shows only the rows or only the name is a
+  warning, because a form for everyone can offer such a choice. A page that tells
+  the member who can use it passes.
 - `links.open`: the check opens the links that the add-on made during the run as a
   person who has only the link, without a login, and fills in and sends the form of
   the page. A link page or a form that answers HTTP 500 fails, and so does a feed
@@ -755,7 +763,8 @@ that a tool can read. The checks are:
   that a page shows, all wrong together and each one alone.
   Another answer, such as 503 with a reason, passes.
 - `pages.outage`: each page opens while every call to Clockify answers 500, and
-  while it answers 429. The kit answers for a page that lets Clockify's error
+  while it answers 429. It also opens while only the calls of one operation fail,
+  once for each operation that it calls. The kit answers for a page that lets Clockify's error
   through, with a page that says what happened. A page that answers HTTP 500
   without a document, or nothing, fails. A page also fails when it catches the
   error and shows no records: its text is then the same as in a workspace
@@ -953,7 +962,7 @@ records. It judges what the code writes out, and not a value that the code gets 
 
 | Decision                   | What the check looks at                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `period.timeZone`          | The time zone that `ctx.days`, `dayWindow`, `startOfDayIn`, `localPeriod` or a report request gets. `"UTC"` in a request whose bounds are exact instants passes.                                                                                                                                                                                                                                                                          |
+| `period.timeZone`          | The time zone that `ctx.days`, `dayWindow`, `startOfDayIn`, `localPeriod` or a report request gets, and a day that is the date which UTC has now. `"UTC"` in a request whose bounds are exact instants passes.                                                                                                                                                                                                                            |
 | `period.weekStart`         | The `weekStart` of `localPeriod` and of a report request. `localPeriod` without it starts a week on Monday.                                                                                                                                                                                                                                                                                                                               |
 | `period.runningTimers`     | With `skipped`: the clock in place of the end that a timer lacks, also of a row of a projection, unless the code skips the timers before it counts or a `// running-timers: <reason>` comment accepts it. A read with `running: true` in code that never looks for an entry without an end. With `counted`: `timeEntriesIn` without `running: true`, and an add-on that knows time only from reports or from a projection without timers. |
 | `period.entryTypes`        | The `types` of `timeEntriesIn`. With `work` also the rows of a detailed report, when no code looks at their `type`.                                                                                                                                                                                                                                                                                                                       |
@@ -966,10 +975,11 @@ counts for `user`, because on a page of the viewer's own entries both are one pe
 `from` and `through` of `localPeriod` are the same in each zone, so they contradict nothing. One read for
 people in several zones needs a window that is a day longer on each side, and `dayIn` then gives each
 entry its day. Such a window can be in UTC: a `// wide-window: <reason>` comment above it accepts it. The
-proposal lists a risk when `people.viewers` and the access level of a page disagree. The kit cannot check
-the other answers in code; the reviewer and the invariants cover them. So the proposal also lists as a
-risk each answer that no rule and no step of the invariants tries, and `proposeAddon` returns these as
-`untested`. The check `decisions.tested` of `--ready` looks at the project's tests too.
+proposal lists a risk when `people.viewers` and the access level of a page disagree, and `pages.viewers` of
+`--ready` looks at what such a page shows a member. The kit cannot check the other answers in code; the
+reviewer and the invariants cover them. So the proposal also lists as a risk each answer that no rule and no
+step of the invariants tries, and `proposeAddon` returns these as `untested`. The check `decisions.tested`
+of `--ready` looks at the project's tests too.
 `decisionPoints` exports the questions, the rules that raise them and their options.
 
 A correction after the approval costs the reviewer a second approval. So `propose` first checks

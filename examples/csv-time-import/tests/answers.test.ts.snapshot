@@ -16,6 +16,10 @@ exports[`POST /actions/cancel 1`] = `
 }
 `;
 
+exports[`POST /actions/cancel 2`] = `
+"the same at 08:30"
+`;
+
 exports[`POST /actions/preview 1`] = `
 {
   "owner": {
@@ -35,6 +39,10 @@ exports[`POST /actions/preview 1`] = `
 }
 `;
 
+exports[`POST /actions/preview 2`] = `
+"the same at 08:30"
+`;
+
 exports[`POST /actions/start 1`] = `
 {
   "owner": {
@@ -51,6 +59,10 @@ exports[`POST /actions/start 1`] = `
     }
   }
 }
+`;
+
+exports[`POST /actions/start 2`] = `
+"the same at 08:30"
 `;
 
 exports[`page /components/import 1`] = `
@@ -75,4 +87,8 @@ exports[`page /components/import 1`] = `
     ]
   }
 }
+`;
+
+exports[`page /components/import 2`] = `
+"the same at 08:30"
 `;

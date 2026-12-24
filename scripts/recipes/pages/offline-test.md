@@ -2,7 +2,7 @@
 
 `npm test` runs the tests offline, with no Clockify account, API key or server. A project with a page, a view or an action gets `tests/routes.test.ts`, one test for each of them. Fill in each test: seed, call, then check the exact reply, the workspace and the failure cases.
 
-When the handlers are written, run `npm run answers`. The generated `tests/answers.test.ts` asks each page, view and action, as the owner and as a member, and writes the answers to `tests/answers.test.ts.snapshot`. Read each answer: the file shows what the code does, not what is right. Correct the code where an answer is wrong, record again and commit the file. From then on `npm test` fails when an answer changes. When a change is right, record again and read what changed. The workspace of this test (`edgeWorkspace`) has an entry at the first instant of each day, a running timer, a break, time off (for days, for half days and for hours, twice on one day), a second person and a time zone 14 hours ahead of UTC.
+When the handlers are written, run `npm run answers`. The generated `tests/answers.test.ts` asks each page, view and action, as the owner and as a member, and writes the answers to `tests/answers.test.ts.snapshot`. It asks at 18:30 and at 08:30 of one local day. At 08:30 it is still the day before in UTC, so compare the figures of "today" in both. Read each answer: the file shows what the code does, not what is right. Correct the code where an answer is wrong, record again and commit the file. From then on `npm test` fails when an answer changes. When a change is right, record again and read what changed. The workspace of this test (`edgeWorkspace`) has an entry at the first instant of each day, a running timer, a break, time off (for days, for half days and for hours, twice on one day), a second person and a time zone 14 hours ahead of UTC.
 
 ```ts
 test("POST /api/archive-tag", async (t) => {
@@ -68,7 +68,7 @@ test("the nightly job waits out a rate limit", async (t) => {
 
 The clock does not run by itself. When the add-on waits (`ctx.sleep`, a pause after a 429, `writeOnce`, `setTimeout`), all other work runs first, then the clock goes to the end of the wait. So a test can check a pause of an hour. Do not wait in a test for time to pass on that clock: call `advance`. A file, a hash, a compressor, a child process or a request to a local server keeps its real time, and a deadline next to it does not come early. A page, action or hook that waits longer than Clockify does fails the test, and the error names the path, the wait and the missing answer of Clockify.
 
-The add-on runs in Node here on every runtime. For a Worker, `tests/addon.e2e.test.ts` runs it in workerd, and `npm run verify` refuses a Node global that Workers do not have, such as `Buffer` (`E_WORKER_GLOBAL`).
+The add-on runs in Node here on every runtime. For a Worker, `tests/addon.e2e.test.ts` runs it in workerd, and `npm run verify` refuses a global or a module of Node that Workers do not have, such as `Buffer` or `node:crypto` (`E_WORKER_GLOBAL`).
 
 A scheduled job of a Worker with D1 runs there every three hours for a week. The test fails when one of these runs fails, and it prints what the job returned and when, such as `56 × {"sent":0}`. A job that returned the same each time had nothing to do in the seeded workspace, so nobody has seen it work in the built Worker. Then write a test of your own with the records that the job needs: `clockedWorker` and `scheduledWeek` from `@apet97/clockify-addon-sdk/testing` are the two parts of the generated one.
 

@@ -669,6 +669,33 @@ function formId(label, forms) {
   return id;
 }
 
+/** The manifest names a place such as /components/1/type, which addon.spec.json does not have. */
+function checkSchemaVersion({ schemaVersion, components, webhooks }, issues) {
+  const values = {
+    components: Object.entries(components ?? {}).map(([id, { type }]) => [
+      `components.${id}.type`,
+      type,
+    ]),
+    webhooks: Object.entries(webhooks ?? {}).flatMap(([id, { events }]) =>
+      [events].flat().map((event) => [`webhooks.${id}.events`, event]),
+    ),
+  };
+  for (const { instancePath, keyword } of issues) {
+    const [, kind, index] =
+      /^\/(components|webhooks)\/(\d+)\/(?:type|event)$/.exec(instancePath) ??
+      [];
+    // The newest schema has every value that the spec's own check allows.
+    if (kind && keyword === "enum" && schemaVersion) {
+      const [item, value] = values[kind][index];
+      refuse(
+        "E_SPEC_SCHEMA",
+        item,
+        `Manifest schema ${schemaVersion} does not have ${value}. Remove schemaVersion from addon.spec.json to use the newest one, which has it.`,
+      );
+    }
+  }
+}
+
 /** source is the folder of the spec file. A first generation copies the icon from there. */
 export function compileSpec(
   input,
@@ -817,6 +844,7 @@ export function compileSpec(
       assets,
     }).compile({ operations: catalog });
   } catch (error) {
+    checkSchemaVersion(spec, error.cause?.issues ?? []);
     refuse("E_SPEC_SCHEMA", key, error.message);
   }
   const { manifest, pages, links, subscriptions } = plan;

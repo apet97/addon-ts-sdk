@@ -19,3 +19,7 @@ exports[`page /components/review 1`] = `
   }
 }
 `;
+
+exports[`page /components/review 2`] = `
+"the same at 08:30"
+`;

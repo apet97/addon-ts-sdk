@@ -92,6 +92,33 @@ describe("checkInvariants", { timeout: 60_000 }, () => {
     expect(report.failures).toEqual([]);
   });
 
+  it.each(["node", "worker"] as const)(
+    "checks an add-on with the memory store on %s",
+    async (runtime) => {
+      const forgets = defineAddon({
+        ...base,
+        runtime,
+        store: "memory",
+        actions: (action) => ({
+          save: action({
+            async handler(ctx) {
+              await ctx.storage.put("people", "last", ctx.userId);
+              return json({ saved: true });
+            },
+          }),
+        }),
+      });
+      const report = await checkInvariants({
+        ...bareWorld,
+        addon: forgets,
+        invariants: [],
+        steps: [{ name: "save", run: async (world) => void (await world.action("/actions/save")) }],
+        runs: 1,
+      });
+      expect(report.ok, formatInvariantReport(report)).toBe(true);
+    },
+  );
+
   it("fails the run at once when a step calls an action, a view or a page that the add-on does not declare", async () => {
     const routed = defineAddon({
       ...base,

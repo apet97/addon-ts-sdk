@@ -51,7 +51,7 @@ export const wideWindow = {
  * viewer's token names (`ctx.timeZone` and the `timezone` claim), and `fixed` one that the code writes out. The
  * recorded token of a workspace owner names no zone, so `token` is UTC for the owner.
  */
-export function zoneSources({ ts, checker, packageOf, bare }) {
+export function zoneSources({ ts, checker, packageOf, bare, sourcesOf }) {
   /** The source that a property of a kit type is. */
   function propertySource(symbol) {
     const declaration = symbol?.declarations?.find(
@@ -124,6 +124,41 @@ export function zoneSources({ ts, checker, packageOf, bare }) {
     )
       return zoneSource(declaration.initializer);
   }
+  /** The one value that a name or a call of the project stands for, or the expression itself. */
+  function valueOf(input, seen = new Set()) {
+    const node = bare(ts, input);
+    const sources = seen.has(node) ? [] : sourcesOf(node);
+    seen.add(node);
+    return sources.length === 1 ? valueOf(sources[0], seen) : node;
+  }
+  /** The object of a call of its method `name`, when the arguments are these texts. */
+  function calledOn(node, name, ...texts) {
+    if (!node || !ts.isCallExpression(node)) return;
+    const { expression, arguments: given } = node;
+    return ts.isPropertyAccessExpression(expression) &&
+      expression.name.text === name &&
+      given.length === texts.length &&
+      given.every((item, place) => (item.text ?? "") === texts[place])
+      ? valueOf(expression.expression)
+      : undefined;
+  }
+  /**
+   * Whether a day is the date that UTC has now, such as `new Date(ctx.now()).toISOString().slice(0, 10)`. Far from UTC,
+   * it is another day than that of the person for a part of each day. A time that the code moved first proves nothing.
+   */
+  function isUtcToday(input) {
+    const node = valueOf(input);
+    const text = ts.isElementAccessExpression(node)
+      ? node.argumentExpression.getText() === "0" &&
+        calledOn(valueOf(node.expression), "split", "T")
+      : (calledOn(node, "slice", "0", "10") ??
+        calledOn(node, "substring", "0", "10"));
+    const date = text && calledOn(text, "toISOString");
+    if (!date || !ts.isNewExpression(date)) return false;
+    const [time, ...more] = date.arguments ?? [];
+    if (date.expression.getText() !== "Date" || more.length) return false;
+    return !time || Boolean(calledOn(valueOf(time), "now"));
+  }
   /** Each place that names a variable of a file. */
   function usesOf(declaration) {
     const variable = checker.getSymbolAtLocation(declaration.name);
@@ -167,6 +202,7 @@ export function zoneSources({ ts, checker, packageOf, bare }) {
   }
   return {
     zoneSource,
+    isUtcToday,
     takesOnlyDates,
     /** A read of `ctx.timeZone`, wherever its value goes: only the viewer's own zone is contradicted by it. */
     contextZone(node) {

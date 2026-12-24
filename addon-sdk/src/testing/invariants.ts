@@ -564,7 +564,7 @@ export interface CheckInvariantsOptions {
    * the others, or to replay one world.
    */
   readonly setting?: Partial<InvariantSetting>;
-  /** Open a fresh, empty database for one run. The default, on Node, is SQLite in memory. */
+  /** Open a fresh, empty database for one run. The default, on Node, is SQLite in memory, also for an add-on with the memory store. */
   database?(): Promise<{ readonly db: SqlDatabase; close?(): unknown }>;
 }
 
@@ -976,6 +976,12 @@ function unrecorded(clock: InvariantEmulator): string[] {
  * `transport` answers in place of the twin. When every rule held, one line on stdout says how many rules and runs.
  */
 export async function checkInvariants(options: CheckInvariantsOptions): Promise<InvariantReport> {
+  // The harness needs a database, to look at the tables after a removal too. SQLite in memory stands for the store that
+  // forgets, and only the node runtime can have it.
+  if (!options.database && options.addon.definition.store === "memory") {
+    const addon = redefineAddon(options.addon, { runtime: "node", store: "sqlite" });
+    options = { ...options, addon };
+  }
   checkSuite(options);
   const emulate = await loadEmulator();
   const runs = options.runs ?? DEFAULT_RUNS;

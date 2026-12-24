@@ -52,6 +52,22 @@ describe("edgeWorkspace", () => {
   const dayIn = (zone: string) =>
     new Intl.DateTimeFormat("en-CA", { timeZone: zone, dateStyle: "short" }).format(new Date(now));
 
+  it("is on the asked day in the morning too, when it is the day before in UTC", () => {
+    const morning = edgeWorkspace(DAY, 8.5);
+    const dayAt = (zone: string) =>
+      new Intl.DateTimeFormat("en-CA", { timeZone: zone, dateStyle: "short" }).format(
+        new Date(morning.now),
+      );
+    expect([dayAt("UTC"), dayAt(timeZone)]).toEqual(["2026-05-31", DAY]);
+    // The timer that runs has started, and the other entries are the same.
+    const finished = ({ seed }: typeof morning) =>
+      seed.entries.filter(({ timeInterval }) => timeInterval.end);
+    const running = morning.seed.entries.filter(({ timeInterval }) => !timeInterval.end);
+    expect(running).toHaveLength(1);
+    expect(Date.parse(running[0]!.timeInterval.start)).toBeLessThan(Date.parse(morning.now));
+    expect(finished(morning)).toEqual(finished(edgeWorkspace(DAY)));
+  });
+
   it("is on the asked day, in UTC and in a zone far from it", () => {
     expect([dayIn("UTC"), dayIn(timeZone)]).toEqual([DAY, DAY]);
     // The difference is what makes a period in the wrong zone hold other entries.
