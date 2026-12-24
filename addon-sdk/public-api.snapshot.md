@@ -14851,6 +14851,7 @@ import { type Bindings, type RuntimeOptions } from "./shared.js";
 export interface ServeOptions extends RuntimeOptions {
     readonly env?: Bindings;
     readonly port?: number;
+    /** The address to listen on. Default: the variable `LISTEN_HOST`, else 127.0.0.1. A container needs 0.0.0.0. */
     readonly host?: string;
     readonly listener?: boolean;
     readonly databasePath?: string;
