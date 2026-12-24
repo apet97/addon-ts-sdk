@@ -288,6 +288,10 @@ describe("create-clockify-addon --deploy", { timeout: 300_000 }, () => {
         test.replace('database_name = "deploy-test-2"', 'database_name = "deploy-test"'),
         "the database_name deploy-test",
       ],
+      [
+        test.replace('database_name = "deploy-test-2"', '"database_name" = "deploy-test"'),
+        "the database_name deploy-test",
+      ],
       [test.replace(placeholder, databaseId), `the database ID ${databaseId}`],
       [
         `${test}\n[[routes]]\npattern = "hours.example.com"\ncustom_domain = true\n`,

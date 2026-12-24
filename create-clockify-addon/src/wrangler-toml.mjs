@@ -82,7 +82,7 @@ const allTexts = (toml, name) =>
   [
     ...toml.matchAll(
       new RegExp(
-        `(?<![\\w-])${name}[ \\t]*=[ \\t]*("[^"\\n]*"|'[^'\\n]*')`,
+        `(?<![\\w-])${name}["']?[ \\t]*=[ \\t]*("[^"\\n]*"|'[^'\\n]*')`,
         "g",
       ),
     ),
