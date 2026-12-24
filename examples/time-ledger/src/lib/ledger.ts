@@ -33,8 +33,7 @@ export async function totals(
     db,
     sql(
       `SELECT COUNT(*) AS entries, COALESCE(SUM(ended_at - started_at), 0) AS milliseconds FROM entries
-       WHERE workspace_id = ? AND gone = 0 AND ended_at - started_at >=
-         ?`,
+       WHERE workspace_id = ? AND gone = 0 AND ended_at - started_at >= ?`,
       [workspaceId, Math.round(60000 * minimumMinutes)],
     ),
   );
