@@ -804,6 +804,34 @@ test("one of two callers", () => {
     ]);
   });
 
+  it("does not miss an entry at the edge of a period that no entry can start at", async () => {
+    const reader = (start: string, end: string) => `import { timeEntriesIn } from "${define}";
+type Client = Parameters<typeof timeEntriesIn>[0];
+export async function count(clockify: Client) {
+  let entries = 0;
+  for await (const _ of timeEntriesIn(clockify, { start: "${start}", end: "${end}" }, { userId: "ana" })) entries++;
+  return entries;
+}`;
+    const directory = await project({
+      "src/whole.ts": reader("2026-12-01T00:00:00Z", "2026-12-02T00:00:00.000Z"),
+      // Clockify keeps the start of an entry in whole seconds.
+      "src/between.ts": reader("2026-12-01T00:00:00.500Z", "2026-12-02T00:00:00.001Z"),
+      "tests/count.test.ts": testFile(`import * as between from "../src/between.js";
+import * as whole from "../src/whole.js";
+const listForUser = async () => [{ id: "1", userId: "ana", type: "REGULAR", timeInterval: { start: "2026-12-01T08:00:00Z", end: "2026-12-01T09:00:00Z" } }];
+test("one entry", async () => {
+  for (const { count } of [between, whole])
+    assert.equal(await count({ timeEntries: { listForUser } } as never), 1);
+});`),
+    });
+    const { missed } = await checkPlantedBugs({ directory });
+    const atEdge = missed.filter(({ bug }) => /starts exactly when/.test(bug));
+    expect(atEdge.map(({ places }) => places[0]!.split(":")[0])).toEqual([
+      "src/whole.ts",
+      "src/whole.ts",
+    ]);
+  });
+
   it("reads the flags and the nested test files from the test script", () => {
     const read = (script?: string) => {
       const { flags, runs } = testScript(script);
