@@ -1,4 +1,3 @@
-import { setTimeout as delay } from "node:timers/promises";
 import { jobFenceErrorOf } from "@apet97/clockify-addon-sdk/jobs";
 import type { SqlDatabase } from "@apet97/clockify-addon-sdk/stores/sql";
 import { policy } from "@apet97/clockify115-sdk/behavior";
@@ -32,6 +31,7 @@ const SETTLE_TICK_MS = policy.addon.csvTick;
 /** The add-on sends at most one page of creates per second, well below Clockify's limit of 50 requests per second, because a create that gets a 429 with another body than Clockify's own is not sent again. */
 const PAGE_INTERVAL_MS = 1_000;
 const WAIT_TICK_MS = 20;
+const delay = (ms: number) => new Promise((done) => setTimeout(done, ms));
 const MAX_SETTLE_TICKS = policy.addon.csvTicks;
 /** How long the job looks for the entry of a row whose create Clockify may have applied, before it leaves the row unresolved. */
 const LOOK_FOR_MS = policy.lag.uncertainCreate + policy.lag.absence;

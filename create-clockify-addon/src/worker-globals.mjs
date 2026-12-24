@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { isBuiltin } from "node:module";
 import { join } from "node:path";
 
 const nodeOnly = " It is part of Node, not of Workers.";
@@ -38,8 +39,19 @@ export const missingWithNodejsCompat = [
   "sessionStorage",
 ];
 
+/** The modules of Node that a Worker has without a flag. The same test measures them. */
+export const modulesInWorkers = ["process"];
+/** What to use instead of another one. */
+const missingModules = {
+  crypto: " Use the global `crypto`.",
+  "timers/promises":
+    " Wait with `await new Promise((done) => setTimeout(done, ms))`.",
+  timers: " Use the global `setTimeout`.",
+  buffer: missingInWorkers.Buffer,
+};
+
 /**
- * The places in src of a Worker project that use a global which Workers do not have. The offline tests run the
+ * The places in src of a Worker project that use a global which Workers do not have, or import a module of Node. The offline tests run the
  * handlers in Node, where such code works. A file that tests a name with `typeof` handles its absence.
  */
 export async function workerGlobals(
@@ -51,15 +63,74 @@ export async function workerGlobals(
     join(directory, "wrangler.toml"),
     "utf8",
   ).catch(() => "");
-  const compat = /^\s*compatibility_flags\s*=[^#]*?["']nodejs_compat["']/m.test(
-    wrangler,
-  );
+  const flagged = (flag) =>
+    new RegExp(`^\\s*compatibility_flags\\s*=[^#]*?["']${flag}["']`, "m").test(
+      wrangler,
+    );
+  const compat = flagged("nodejs_compat");
   const missing = compat
     ? missingWithNodejsCompat
     : Object.keys(missingInWorkers);
   const findings = [];
+  const add = (at, what, instead, byFlag) =>
+    findings.push({
+      code: "E_WORKER_GLOBAL",
+      item: at.replace(/:\d+$/, ""),
+      at,
+      message:
+        `${at} ${what}, which a Worker does not have. The offline tests run this code in Node, so they pass, and the deployed Worker fails.${instead}` +
+        (byFlag
+          ? ' Or set compatibility_flags = ["nodejs_compat"] in wrangler.toml.'
+          : ""),
+    });
+  /** The module of Node that a statement loads when the Worker starts. The bundler drops an import of types alone. */
+  const nodeModule = (statement) => {
+    const from = statement.moduleSpecifier?.text;
+    if (!from || from.startsWith(".") || !isBuiltin(from)) return;
+    const name = from.replace(/^node:/, "");
+    if (modulesInWorkers.includes(name) || statement.isTypeOnly) return;
+    if (name === "async_hooks" && flagged("nodejs_als")) return;
+    const clause = statement.importClause;
+    if (!clause) return name;
+    const names = [
+      clause,
+      clause.namedBindings,
+      ...(clause.namedBindings?.elements ?? []),
+    ].filter((item) => item?.name);
+    return !clause.isTypeOnly && names.some((item) => usedAsValue(item.name))
+      ? name
+      : undefined;
+  };
+  /** Whether the file uses an imported name in more than types. */
+  const usedAsValue = (name) => {
+    const symbol = checker.getSymbolAtLocation(name);
+    let used = false;
+    const visit = (node) => {
+      if (used || ts.isTypeNode(node) || ts.isImportDeclaration(node)) return;
+      used =
+        ts.isIdentifier(node) &&
+        node.text === name.text &&
+        (ts.isShorthandPropertyAssignment(node.parent)
+          ? checker.getShorthandAssignmentValueSymbol(node.parent)
+          : checker.getSymbolAtLocation(node)) === symbol;
+      ts.forEachChild(node, visit);
+    };
+    visit(name.getSourceFile());
+    return used;
+  };
   for (const file of program.getSourceFiles()) {
     if (!own(file)) continue;
+    if (!compat)
+      for (const statement of file.statements) {
+        const name = nodeModule(statement);
+        if (name)
+          add(
+            where(statement),
+            `imports node:${name}`,
+            missingModules[name] ?? nodeOnly,
+            true,
+          );
+      }
     const used = new Map();
     const tested = new Set();
     const visit = (node) => {
@@ -83,16 +154,12 @@ export async function workerGlobals(
     visit(file);
     for (const [name, at] of used)
       if (!tested.has(name))
-        findings.push({
-          code: "E_WORKER_GLOBAL",
-          item: at.replace(/:\d+$/, ""),
+        add(
           at,
-          message:
-            `${at} uses ${name}, which a Worker does not have. The offline tests run this code in Node, so they pass, and the deployed Worker fails.${missingInWorkers[name]}` +
-            (missingWithNodejsCompat.includes(name)
-              ? ""
-              : ' Or set compatibility_flags = ["nodejs_compat"] in wrangler.toml.'),
-        });
+          `uses ${name}`,
+          missingInWorkers[name],
+          !missingWithNodejsCompat.includes(name),
+        );
   }
   return findings;
 }

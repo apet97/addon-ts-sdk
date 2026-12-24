@@ -385,7 +385,7 @@ derive the exact sorted set from all handlers. If supplied, it must match.
 | `E_ROWS_UNSCOPED`                                  | The query takes the rows of every workspace in a table. One database holds the data of all customers, so choose the rows by `workspace_id = ?` too, with `ctx.workspaceId`.                                                                                                             |
 | `E_SQL_VALUE`                                      | The query has a value in its text, such as `'${ctx.query.name}'`. The person who enters it can change the query and read the rows of every customer. Write `?` and give the value in the list of parameters. Take the name of a column from a list in your code.                        |
 | `E_RAW_CSV`                                        | Return `csv(header, rows)` instead of an answer of the type `text/csv` that your code writes. A spreadsheet runs a text that starts with `=`, `+`, `-` or `@` as a formula, and every member can write one in Clockify. `csv` makes it text.                                            |
-| `E_WORKER_GLOBAL`                                  | Workers do not have this Node global, such as `Buffer` or `process`. Use what the message names, or set `nodejs_compat`.                                                                                                                                                                |
+| `E_WORKER_GLOBAL`                                  | Workers do not have this global or module of Node, such as `Buffer` or `node:crypto`. Use what the message names, or set `nodejs_compat`.                                                                                                                                               |
 | `E_OUTSIDE_UNDECLARED`, `E_OUTSIDE_ADDRESS`        | Declare the service in `outside`, and use `ctx.outside.<id>.fetch()` or a job's `ctx.deliver("<id>", …)`. Keep its address out of the code.                                                                                                                                             |
 | `E_OUTSIDE_SENDS`                                  | Say in `outside.<id>.sends` what the add-on sends there. A message or a call with a body is refused without it.                                                                                                                                                                         |
 | `E_OUTSIDE_ANSWERS`                                | Give an example of each answer in `outside.<id>.answers`. Without one, no test sees what the add-on does with a real answer.                                                                                                                                                            |
@@ -583,8 +583,8 @@ that a tool can read. The checks are:
   open run can refuse and whose answer nobody reads fails with `E_START_UNREAD`
   (`// start-unread: <reason>`). In a Worker
   project, code in `src` that uses a global of Node that Workers do not have,
-  such as `Buffer`, fails with `E_WORKER_GLOBAL`. The check fails when it cannot
-  run.
+  such as `Buffer`, or that imports a module of Node, such as `node:crypto`, fails
+  with `E_WORKER_GLOBAL`. The check fails when it cannot run.
 - `outside`: for an add-on with `outside` or `variables` in its spec, the
   services that it talks to and the variables that the operator sets.
 - `packages`: a warning that names the npm packages whose code the handlers run.
