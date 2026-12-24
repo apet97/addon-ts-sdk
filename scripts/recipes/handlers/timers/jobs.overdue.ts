@@ -24,7 +24,13 @@ const handler: JobHandler<"jobs.overdue"> = async (ctx) => {
     // that they start it again.
     if (stopped.status === "other-stopped")
       await ctx.storage.put("endedTimers", userId, { at: ctx.now() });
-    // "not-running" needs nothing. The next run looks again at a timer that still runs after any other status.
+    // The timer runs on until the person completes the entry. Keep Clockify's reason for their page.
+    if (stopped.status === "refused")
+      await ctx.storage.put("timersNotStopped", userId, {
+        entryId: id,
+        reason: stopped.message,
+      });
+    // "not-running" needs nothing. After any other status the timer can still run, and the next run looks again.
     results.push({ id, status: stopped.status });
   }
   return { results };

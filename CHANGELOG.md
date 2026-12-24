@@ -740,6 +740,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- The recipe that ends forgotten timers stores Clockify's reason when Clockify refuses the stop, for example because the
+  workspace requires a description. It dropped the reason, so the timer ran on each hour and nobody learned why.
 - The step in the `workflow/invariants.ts` that `create-clockify-addon` writes returns when nobody is free. It acted
   as the installing user then.
 - The guide says that a job of the installation runs after `startTwin` has returned, and that `twin.addPerson` sends
