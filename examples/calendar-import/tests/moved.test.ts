@@ -464,6 +464,39 @@ for (const [how, rule, day] of [
     ]);
   });
 
+test("the next meeting is a new entry when the part of a split series before it cancels the one that waits", async (t) => {
+  const { loss, transport } = losing("POST");
+  const every6Weeks = (
+    id: string,
+    day: string,
+    hour: string,
+    ...end: string[]
+  ) =>
+    event(
+      id,
+      "Acme review",
+      `${day}T${hour}0000`,
+      `${day}T${hour}3000`,
+      ["RRULE:FREQ=WEEKLY;INTERVAL=6", ...end].join(""),
+      ...(end.length ? ["EXDATE:20261207T090000"] : []),
+    );
+  const world = await open(t, {
+    calendar: [every6Weeks("s@google.com", "20261207", "09")],
+    transport,
+  });
+  loss.on = true;
+  await world.accept();
+  loss.on = loss.blind = false;
+  await world.edit({ description: "Acme review with Ann" });
+  world.events = [
+    every6Weeks("s@google.com", "20261207", "09", ";UNTIL=20270117T000000Z"),
+    every6Weeks("s_R20270118T090000@google.com", "20270118", "11"),
+  ];
+  assert.deepEqual(notes(await world.page("day=2027-01-18&span=week")), [
+    "2027-01-18 New entry.",
+  ]);
+});
+
 test("a change that lost its answer is one of the add-on and not of the person", async (t) => {
   const { loss, transport } = losing("PUT");
   const world = await open(t, {

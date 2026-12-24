@@ -156,7 +156,8 @@ export function followSeries(
       }
       const step = stepOf(items.map(({ wall }) => wall));
       for (const { key, at, original, unsure } of missing) {
-        if (!unsure || moved.has(key) || isPlanned(part, original)) continue;
+        if (!unsure || moved.has(key)) continue;
+        if (parts.some((one) => isPlanned(one, original))) continue;
         const apart = (wall: string) => Math.abs(minuteOf(wall) - minuteOf(at));
         const [wall] = [...free.keys()].sort((a, b) => apart(a) - apart(b));
         const target = wall === undefined ? undefined : free.get(wall);

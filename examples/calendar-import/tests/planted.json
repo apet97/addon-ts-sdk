@@ -296,7 +296,7 @@
   {
     "bug": "an add-on that ties the next meeting of a series to a cancelled one",
     "file": "src/lib/series.ts",
-    "from": " || isPlanned(part, original)",
+    "from": "        if (parts.some((one) => isPlanned(one, original))) continue;\n",
     "to": ""
   }
 ]
