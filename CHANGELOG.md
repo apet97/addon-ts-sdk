@@ -817,9 +817,6 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   each of 300 people (`jobs.requests`).
 - The proposal names `projections.<name>` when the installation starts the job of a projection. Before, it named
   `jobs.projection.<name>`, which no spec has.
-- `fillWorkspace` of `/testing` gives an add-on that lists time off 51 approved requests from today on, beside the ones
-  that wait. Before, an add-on that asks for approved days off saw none, so `npm run ready` could not tell a feed that
-  turns empty during an outage from a right one.
 - `pages.outage` of `npm run ready` opens the links and feeds that the add-on made too, and warns about a page or view
   with `uses` that did not call Clockify while it failed. `components.managers` is new: a page for everyone that
   answers an error only to a team manager fails.
