@@ -35,10 +35,10 @@ export function database(db: SqlDatabase | undefined): SqlDatabase {
   return db;
 }
 
-/** Add an alert, unless this threshold already has one for the project and the month. */
+/** Add an alert, unless this threshold of this limit already has one for the project and the month. */
 export const raise = (workspaceId: string, crossing: Crossing) =>
   sql(
-    "INSERT INTO alerts (workspace_id, alert_id, project_id, project_name, percent, period, used_ms, limit_ms, raised_at, delivery) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'waiting') ON CONFLICT (workspace_id, project_id, period, percent) DO NOTHING",
+    "INSERT INTO alerts (workspace_id, alert_id, project_id, project_name, percent, period, used_ms, limit_ms, raised_at, delivery) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'waiting') ON CONFLICT DO NOTHING",
     [
       workspaceId,
       crypto.randomUUID(),

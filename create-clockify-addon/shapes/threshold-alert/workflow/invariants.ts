@@ -26,7 +26,7 @@ interface Due {
   readonly limit: number;
 }
 
-/** What a run did, and each message that is due, by month, project and percent. */
+/** What a run did, and each message that is due, by month, project, percent and limit. */
 interface Done {
   /** The time zone of the settings. The admin can live in another one later. */
   readonly timeZone: string;
@@ -44,6 +44,8 @@ interface Done {
   path: string;
   /** What an admin does while the next message is on its way. */
   meanwhile: (() => Promise<void>) | undefined;
+  /** Whether Clockify gives nothing to the add-on. */
+  down: boolean;
   /** Messages that went to an address which was not the saved one. */
   readonly astray: string[];
   /** The time zone that the form offers before the first save. */
@@ -112,9 +114,17 @@ function timeIn(world: InvariantWorld, month: string, project: string) {
   return used;
 }
 
+/** One alert: a month, a project, a percentage and the limit in hours. A new limit starts the month over. */
+const alertKey = (
+  month: string,
+  project: string | undefined,
+  percent: number,
+  limit: number,
+) => `${month} ${project} ${percent} % of ${limit.toFixed(2)}`;
+
 /** Run the hourly check, then note which messages are due for this month and the one before. */
 async function check(world: InvariantWorld) {
-  await world.runSchedules();
+  const ended = await world.runSchedules();
   const { limits, percents, due } = done(world);
   const month = monthOf(world, world.now());
   const before = new Date(Date.parse(month) - DAY).toISOString().slice(0, 7);
@@ -124,11 +134,12 @@ async function check(world: InvariantWorld) {
       if (!limit) continue;
       const time = timeIn(world, period, project);
       for (const percent of inMonth(world, percents, period) ?? []) {
-        const key = `${period} ${project} ${percent}`;
+        const key = alertKey(period, project, percent, limit);
         if (time * 100 >= limit * HOUR * percent && !due.has(key))
           due.set(key, { month: period, project, percent, time, limit });
       }
     }
+  return ended.find(({ job }) => job === "check")?.status;
 }
 
 /** The projects with their labels. Two projects with one name have their client beside it. */
@@ -162,15 +173,46 @@ async function read(world: InvariantWorld, caption: string) {
   return { page, rows: rows.filter(([first]) => first !== "Project") };
 }
 
-/** What the page says about the message of each alert, by month, project and percent. */
+/** What the page says about the message of each alert, by month, project, percent and limit. */
 async function messages(world: InvariantWorld) {
   const { rows } = await read(world, "Alerts, newest first");
   return new Map<string, string>(
-    rows.map(([name, month, percent = "", , message = ""]) => {
+    rows.map(([name, month = "", percent = "", hours = "", message = ""]) => {
       const project = projectsOf(world).find((one) => one.name === name);
-      return [`${month} ${project?.id} ${parseInt(percent)}`, message];
+      const limit = Number(hours.split(" of ")[1]);
+      return [alertKey(month, project?.id, parseInt(percent), limit), message];
     }),
   );
+}
+
+async function asOwner(
+  world: InvariantWorld,
+  method: string,
+  path: string,
+  body?: object,
+) {
+  const response = await world.userFetch()(
+    new Request(`${world.clock.url}/workspaces/${world.workspaceId}/${path}`, {
+      method,
+      headers: { "x-api-key": "local", "content-type": "application/json" },
+      ...(body && { body: JSON.stringify(body) }),
+    }),
+  );
+  if (!response.ok) throw new Error(`${path} returned ${response.status}.`);
+  return (await response.json()) as { id: string };
+}
+
+const newProject = async (world: InvariantWorld, name: string) =>
+  (await asOwner(world, "POST", "projects", { name })).id;
+
+/** Clockify deletes a project only after it is archived. A FREE workspace has no archive, so this sets it directly. */
+async function deleteProject(world: InvariantWorld, id: string) {
+  const projects = world.clock.state.projects as unknown as {
+    id: string;
+    archived: boolean;
+  }[];
+  projects.find((one) => one.id === id)!.archived = true;
+  await asOwner(world, "DELETE", `projects/${id}`);
 }
 
 /** Clockify keeps the start and the end of an entry in whole seconds. */
@@ -242,6 +284,7 @@ export const invariants = defineInvariants({
       refuses: undefined,
       path: "/clockify",
       meanwhile: undefined,
+      down: false,
       astray: [],
       firstZone: / name="timeZone"[^>]* value="([^"]*)"/.exec(page)?.[1],
     };
@@ -260,17 +303,28 @@ export const invariants = defineInvariants({
     // An entry of 3 hours reaches 50 % of the first limit exactly.
     await setLimit(world, PROJECTS[0]!, 6);
     await setLimit(world, PROJECTS[1]!, 7.5);
+    const deleted = await newProject(world, "Short job");
+    await setLimit(world, deleted, 10);
+    await deleteProject(world, deleted);
     // Entries in the last hour of this month and at the first instant of the next one, and a timer that runs.
     const end = monthEnd(world);
     await logTime(world, end - HOUR, 1, PROJECTS[1]);
     await logTime(world, end, 1, PROJECTS[1]);
     await logTime(world, world.now() - HOUR, undefined, PROJECTS[0]);
   },
+  /** While Clockify is down, the client reads again a few times. The header keeps these pauses short. */
+  transport: async (request, next, world) =>
+    runs.get(world.clock)?.down
+      ? Response.json(
+          { message: "Down" },
+          { status: 503, headers: { "retry-after": "0" } },
+        )
+      : next(request),
   invariants: [
     {
-      name: "each threshold that is reached sends one message in a month",
+      name: "each threshold of a limit that is reached sends one message in a month",
       description:
-        "After an hourly check, each threshold that the hours of a project have reached in this month or in the month before has one alert. The receiver has its message once, with the name of the project, these hours and the limit, or the page says why not. A month is compared with the limit and the thresholds that it had. The same holds after a crash. No other threshold has a message, and a project without a limit has none. After a wrong address, a save starts each message over.",
+        "After an hourly check, each threshold that the hours of a project have reached in this month or in the month before has one alert. When an admin changes the limit, its thresholds count again. The receiver has its message once, with the name of the project, these hours and the limit, or the page says why not. A month is compared with the limit and the thresholds that it had. The same holds after a crash. No other threshold has a message, and a project without a limit has none. After a wrong address, a save starts each message over.",
       async check(world) {
         const { due, taken } = done(world);
         world.compared(due.size, "a threshold that is reached");
@@ -278,7 +332,7 @@ export const invariants = defineInvariants({
         for (const { body } of taken) {
           const { month, project, threshold, hours, limitHours } =
             JSON.parse(body);
-          const key = `${month} ${project.id} ${threshold}`;
+          const key = alertKey(month, project.id, threshold, limitHours);
           if (sent.has(key)) return `The receiver has two messages for ${key}.`;
           sent.add(key);
           const said = `${hours} of ${limitHours} hours for ${project.name}`;
@@ -347,13 +401,13 @@ export const invariants = defineInvariants({
     {
       name: "the page shows each limit as the admin set it",
       description:
-        "A limit can have a fraction, such as 7.5 hours. The form offers each project by its name, and with its client when two projects have one name.",
+        "A limit can have a fraction, such as 7.5 hours. The form offers each project by its name, and with its client when two projects have one name. A project that somebody deleted in Clockify has no line, because nobody can choose it to remove its limit.",
       async check(world) {
         const { page, rows } = await read(world, "Limits for each month");
         const shown = rows.map((cells) => cells.join(": ")).sort();
         const wanted = [...done(world).limits]
           .map(([project, saves]) => [project, saves.at(-1)!.value] as const)
-          .filter(([, hours]) => hours > 0)
+          .filter(([project, hours]) => hours > 0 && nameOf(world, project))
           .map(([project, hours]) => `${nameOf(world, project)}: ${hours}`)
           .sort();
         world.compared(wanted.length, "a project with a limit");
@@ -469,6 +523,18 @@ export const invariants = defineInvariants({
       },
     },
     {
+      name: "an admin raises a limit that is reached, and the hours reach the new one too",
+      weight: 2,
+      async run(world) {
+        const project = world.random.pick(PROJECTS)!;
+        await logTime(world, world.now() - 3 * HOUR, 3, project);
+        for (const hours of [2, 3]) {
+          await setLimit(world, project, hours);
+          await check(world);
+        }
+      },
+    },
+    {
       name: "an admin removes a limit",
       async run(world) {
         await setLimit(world, world.random.pick(PROJECTS)!, 0);
@@ -524,6 +590,22 @@ export const invariants = defineInvariants({
         await configure(world);
         done(world).refuses = undefined;
         await check(world);
+      },
+    },
+    {
+      name: "Clockify is down while the check runs",
+      async run(world) {
+        const says = async () =>
+          / failed, so alerts can be missing/.test(
+            (await read(world, "")).page,
+          );
+        done(world).down = true;
+        await world.runSchedules();
+        done(world).down = false;
+        if (!(await says()))
+          throw new Error("The page does not say that the last check failed.");
+        if ((await check(world)) === "succeeded" && (await says()))
+          throw new Error("The last check is right, and the page says no.");
       },
     },
     {
