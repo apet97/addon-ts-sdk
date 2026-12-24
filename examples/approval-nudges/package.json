@@ -13,7 +13,7 @@
         "AGENTS.md": "58a99fbff58030ca",
         "CLAUDE.md": "336cc4fbf19beaad",
         "llms.txt": "ff84c92cdcfb4c49",
-        "wrangler.toml": "24a2e2264b06eca5",
+        "wrangler.toml": "74dcd3fcd0e00030",
         "src/index.ts": "093ee1f5e146fa98",
         "tests/addon.e2e.test.ts": "13dc8384e46aa97b",
         "tests/twin.ts": "81932d0713c0dc49",

@@ -400,7 +400,7 @@ derive the exact sorted set from all handlers. If supplied, it must match.
 | `E_UNUSED_HANDLER`                                 | No slot uses the file. Move shared code to `src/lib/` or delete the file. Regeneration keeps it.                                                                                                                                                                                        |
 | `E_GENERATED_DRIFT`                                | Run `npm run regenerate` to restore the generated files, the verify scripts and the Stop hook. It keeps the files that you edited.                                                                                                                                                      |
 | `E_SHAPE`                                          | Choose one of the shapes that the message lists.                                                                                                                                                                                                                                        |
-| `E_SPEC_PEER`                                      | Install compatible builds of both SDK peers.                                                                                                                                                                                                                                            |
+| `E_SPEC_PEER`                                      | Install compatible builds of both SDK peers, and TypeScript 6 (`npm install -D typescript@^6.0.3`).                                                                                                                                                                                     |
 | `E_SPEC_TARGET`                                    | Choose an empty directory or an existing spec project. The message names the file or folder to move.                                                                                                                                                                                    |
 | `E_APPROVAL_STALE`                                 | A `pending` line, which fails nothing: the approval in `workflow/approval.json` is out of date for the request, spec or invariants. Run `--workflow propose`. Then a person reviews the proposal and runs `--workflow approve`. `--ready` and `--deploy` refuse the project until then. |
 | `E_WORKFLOW`                                       | A `--workflow` step cannot run: something that it needs is missing or out of date, or the folder of `start` is not empty. Do what the message says.                                                                                                                                     |
@@ -788,9 +788,11 @@ that a tool can read. The checks are:
 - `invariants`: `tests/invariants.test.ts` passes, and `checkInvariants` ran at
   least one rule in it. The check warns when the
   project has no such file.
-- `twin.refusals`: the emulator had a measured answer for each request of the
-  add-on. When it answers 501, the offline result says nothing about that
-  operation, so compare it with a real workspace. A request that depends on an
+- `twin.refusals`: the emulator refused no request of the add-on. When it
+  answers 501, the offline result says nothing about that operation, so compare
+  it with a real workspace. The message names each operation that this check
+  answered from the behaviour model or by inference, not from a recording. Try
+  these in a real workspace. A request that depends on an
   example value of the checks does not count here: `routes.success` warns about it.
   A warning names each write that a `transport` of the project's own tests
   answered with a success in place of the emulator.
