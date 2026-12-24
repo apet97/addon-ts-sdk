@@ -732,6 +732,11 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- The settings form of Add-on Studio shows the values that the add-on has stored, also after a restart, a change of the
+  role or a reload of the page. Before, it showed the defaults or the values of the session before, and saving one field
+  wrote the others too. The form takes a fraction such as 7.5. It keeps a stored secret that it does not show.
+- The webhook examples of Add-on Studio are about a record of its workspace, so a handler that reads the record finds it.
+  Before, Send gave a correct add-on a 500, or tested nothing.
 - The local host and Add-on Studio have no limit of requests in one second. The twin's clock stands still there, so the
   51st request of a session got a 429, and so did each one after it, until the host started again.
 - The local host and the Studio show an add-on page at `/pto`, `/locations` or `/screenshots`. Before, the emulator took

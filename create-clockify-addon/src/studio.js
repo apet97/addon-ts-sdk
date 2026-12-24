@@ -1,4 +1,6 @@
 const pollMs = 1500;
+/** What the server shows in place of a value whose name says that it is a secret. */
+const mask = "[redacted]";
 const $ = (id) => document.getElementById(id);
 let state;
 let shown;
@@ -71,6 +73,8 @@ function field(setting, users) {
     return [input, () => input.checked];
   }
   input.type = setting.type === "NUMBER" ? "number" : "text";
+  // Without it, a browser takes whole numbers only. The add-on itself refuses a fraction that it does not take.
+  if (setting.type === "NUMBER") input.step = "any";
   input.value = setting.value ?? "";
   return [
     input,
@@ -78,7 +82,8 @@ function field(setting, users) {
   ];
 }
 
-function settingsForm(definition, users) {
+/** The form shows what the add-on has stored, and the default of a setting that nobody saved. */
+function settingsForm(definition, users, saved = {}) {
   $("settings-section").hidden = !definition;
   if (!definition) return;
   const fields = definition.tabs
@@ -87,10 +92,19 @@ function settingsForm(definition, users) {
       ...(tab.groups ?? []).flatMap((group) => group.settings),
     ])
     .map((setting) => {
-      const [input, read] = field(setting, users);
+      const value = saved[setting.id] ?? setting.value;
+      const row = { setting, masked: value === mask };
+      const [input, read] = field(
+        { ...setting, value: row.masked ? undefined : value },
+        users,
+      );
+      input.oninput = () => (row.masked = false);
       const label = document.createElement("label");
-      label.append(setting.name + " ", input);
-      return { setting, read, label };
+      label.append(
+        `${setting.name}${row.masked ? " (stored, not shown)" : ""} `,
+        input,
+      );
+      return Object.assign(row, { read, label });
     });
   const save = document.createElement("button");
   save.textContent = "Save settings";
@@ -99,11 +113,14 @@ function settingsForm(definition, users) {
     event.preventDefault();
     post({
       kind: "settings",
-      settings: fields.map(({ setting, read }) => ({
-        id: setting.id,
-        name: setting.name,
-        value: read(),
-      })),
+      // A value that the form does not show stays as it is stored until somebody enters another one.
+      settings: fields
+        .filter(({ masked }) => !masked)
+        .map(({ setting, read }) => ({
+          id: setting.id,
+          name: setting.name,
+          value: read(),
+        })),
     });
   };
 }
@@ -185,8 +202,8 @@ async function refresh() {
       : state.pages[0]?.path;
     tabs();
   }
-  if (!same("settings") || !same("users"))
-    settingsForm(state.settings, state.users);
+  if (!same("settings") || !same("users") || !same("savedSettings"))
+    settingsForm(state.settings, state.users, state.savedSettings?.values);
   if (!same("webhooks")) {
     choose(
       $("webhook"),
