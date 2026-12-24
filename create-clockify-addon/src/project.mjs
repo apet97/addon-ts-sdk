@@ -188,7 +188,7 @@ function packageJson(
       [sdk]: options.sdkSpec ?? pkg.peerDependencies[sdk],
       [client]: options.clientSpec ?? clockifyRanges[client],
       ...(postgres && { pg: "^8.23.1" }),
-      ...(once && { "@noble/hashes": "^2.0.1" }),
+      ...(once && { "@noble/hashes": "^2.5.1" }),
     },
     devDependencies: {
       [pkg.name]: options.creatorSpec ?? "^" + pkg.version,
@@ -204,7 +204,7 @@ function packageJson(
         wrangler: "^4.0.0",
         miniflare: "^5.20261210.0",
         esbuild: "^0.28.2",
-        "@cloudflare/workers-types": "^5.20261210.1",
+        "@cloudflare/workers-types": "^5.20261217.1",
       }),
     },
   };
