@@ -637,11 +637,17 @@ test("a week with more entries than a page is paid in full when an entry goes du
 
 test("a week whose entries change during every read is not given to anybody for approval", async () => {
   let changing = true;
-  await using world = await longWeek(() => changing);
+  let reads = 0;
+  await using world = await longWeek(() => {
+    reads++;
+    return changing;
+  });
   await world.act(MANAGER, "/actions/prepare", { period: WEEK });
   await world.idle();
   assert.equal((await world.period(WEEK))?.stage, "preparing");
   assert.match(world.errors.join("\n"), /changed during each/);
+  // It gives up after five reads, as the error says, and leaves the week to the hourly check.
+  assert.equal(reads, 5);
   changing = false;
   await world.hourly();
   assert.equal((await world.period(WEEK))?.stage, "open");
