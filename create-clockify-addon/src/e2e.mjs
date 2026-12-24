@@ -482,23 +482,35 @@ export const answersTest = "tests/answers.test.ts";
 /** What npm run answers writes. The file name is that of node:test. */
 export const recordedAnswers = answersTest + ".snapshot";
 
-/** tests/answers.test.ts: what each page, view and action answered when somebody last read the answers. */
+/**
+ * tests/answers.test.ts: what each page, view and action answered when somebody last read the answers. Without a request
+ * it holds what the add-on sends for the events of its webhooks and in its jobs.
+ */
 export function answerTests(requests, jobs) {
+  const asks = requests.length > 0;
+  const given = `{...edgeWorkspace(${JSON.stringify(answerDay)}, hour), transport`;
+  const options = jobs ? ", {jobs:true}" : "";
   return `import {existsSync} from "node:fs";
     import {test, type TestContext} from "node:test";
     import {isDeepStrictEqual} from "node:util";
-    import {edgeWorkspace, everyAnswer, type AnswerRequest} from "@apet97/clockify-addon-sdk/testing";
-    import {startTwin} from "./twin.js";
+    import {edgeWorkspace, ${asks ? "everyAnswer, type AnswerRequest" : "everyEvent"}} from "@apet97/clockify-addon-sdk/testing";
+    ${asks ? "" : 'import {webhookExamples} from "../src/generated/fixtures.js";\n    '}import {startTwin} from "./twin.js";
 
-    // What the owner and a member get in a workspace with an entry at the start of every day, a running timer, breaks,
+    // What ${asks ? "the owner and a member get" : "the add-on sends when people change records and when its jobs run,"} in a workspace with an entry at the start of every day, a running timer, breaks,
     // time off and a time zone far from UTC. npm run answers records it in ${recordedAnswers}. From
     // then on, a change of an answer fails. A recorded answer is not proven right: read it.
     const recorded = existsSync(import.meta.filename + ".snapshot") || process.execArgv.includes("--test-update-snapshots");
 
-    async function unchanged(t:TestContext, request:AnswerRequest) {
+    async function unchanged(t:TestContext${asks ? ", request:AnswerRequest" : ""}) {
       if (!recorded) return t.skip("no recorded answers: run npm run answers");
-      const answersAt = (hour:number) => everyAnswer(
-        transport => startTwin(t, {...edgeWorkspace(${JSON.stringify(answerDay)}, hour), transport}), request${jobs ? ", {jobs:true}" : ""});
+      const answersAt = (hour:number) => ${
+        asks
+          ? `everyAnswer(
+        transport => startTwin(t, ${given}}), request${options});`
+          : `everyEvent(
+        // The answers hold the errors of the add-on, so the console does not need them.
+        transport => startTwin(t, ${given}, env:{onError:()=>undefined}}), webhookExamples${options});`
+      }
       const evening = await answersAt(18.5);
       t.assert.snapshot(evening);
       // At 08:30 the day is the same there and still the day before in UTC. A figure of "today" must be about the same day.
@@ -506,7 +518,16 @@ export function answerTests(requests, jobs) {
       t.assert.snapshot(isDeepStrictEqual(morning, evening) ? "the same at 08:30" : {"at 08:30":morning});
     }
 
-    ${requests.map(({ name, request }) => `test(${JSON.stringify(name)}, t => unchanged(t, ${JSON.stringify(request)}));`).join("\n")}`;
+    ${
+      asks
+        ? requests
+            .map(
+              ({ name, request }) =>
+                `test(${JSON.stringify(name)}, t => unchanged(t, ${JSON.stringify(request)}));`,
+            )
+            .join("\n")
+        : 'test("what the add-on sends by itself", unchanged);'
+    }`;
 }
 
 /**
