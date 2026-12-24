@@ -304,6 +304,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Changed
 
+- `workflow/PROPOSAL.md` of an add-on without tables no longer says "Stored tables: none". It says that handlers can keep
+  data in `ctx.storage` and `ctx.secrets`. The risk of an add-on that follows time entries without a job names the
+  documented repeats of a refused delivery: at most four, the last one 72 hours later. Before, it said 24 hours. An
+  approved add-on with one of these texts needs one new approval.
 - The generated `wrangler.toml` turns on `[observability]`, so Cloudflare keeps the log of the Worker. The operations
   guide told authors to keep that table, and no project had it. Add it by hand to a project that `npm run deploy` has
   changed.

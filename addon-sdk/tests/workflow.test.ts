@@ -67,7 +67,7 @@ async function started() {
  * The examples whose proposal waits for the owner's approval, the first one or a new one. Remove the entry when the
  * owner has approved it: the test fails until then.
  */
-const awaitingApproval: readonly string[] = [];
+const awaitingApproval: readonly string[] = ["long-entry-flag", "short-entries"];
 
 async function refusal(promise: Promise<unknown>) {
   const error = await promise.then(
@@ -106,7 +106,10 @@ describe("request-to-add-on workflow", { timeout: 300_000 }, () => {
     expect(proposal).not.toMatch(/`tags.create` writes to Clockify .* must make it idempotent/);
     expect(proposal).toContain("- a short entry is tagged once: No entry gets two tags.");
     expect(proposal).toContain("Faults: clockify-429 on tags.create.");
-    expect(proposal).toContain("- Stored tables: none.\n");
+    // The proposal comes before the handlers, so a reader must not take "none" for "nothing is stored".
+    expect(proposal).toContain(
+      "- Stored tables of its own: none. Handlers can still keep data in `ctx.storage` and `ctx.secrets`, which this proposal does not list. Uninstall deletes it.\n",
+    );
   });
 
   it("starts with a valid manifest key when the directory name is too short for one", async () => {

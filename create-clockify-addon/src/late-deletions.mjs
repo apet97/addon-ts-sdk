@@ -1,7 +1,7 @@
 /**
  * The deletions that a person can undo, each with the operations that read its record: the event table has a `_RESTORED`
- * event for the same record. Clockify sends a refused delivery again for up to 24 hours, so such a deletion can arrive
- * after the restore.
+ * event for the same record. By its documentation, Clockify sends a refused delivery again up to four times, the last one
+ * 72 hours later, so such a deletion can arrive after the restore.
  */
 const reads = {
   TIME_ENTRY_DELETED: [

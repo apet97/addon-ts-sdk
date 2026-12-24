@@ -194,6 +194,6 @@ export function addonLines(spec, { manifest, slots }, stored) {
     ),
     tables.length
       ? `- Stored tables: ${tables.map(([name]) => code(name)).join(", ")}. Uninstall deletes the workspace's rows from ${swept.length === tables.length ? "each" : swept.map(code).join(", ") || "none of them"}.`
-      : "- Stored tables: none.",
+      : "- Stored tables of its own: none. Handlers can still keep data in `ctx.storage` and `ctx.secrets`, which this proposal does not list. Uninstall deletes it.",
   ];
 }
