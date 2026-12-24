@@ -1004,7 +1004,8 @@ answers`.
 - A start names everything that is missing or wrong. Before, it stopped at the first variable, so a new project needed a
   start for each of them. The `.env` of "Getting started" missed `DEVELOPER_MODE=true`. `codec` of `serve` and `worker`
   also takes a function, which runs with these checks. A project gets it with a new `src/index.ts`:
-  `codec: () => tokenCodec(process.env.ADDON_KEY)`.
+  `codec: () => tokenCodec(process.env.ADDON_KEY)`. White space around `ADDON_KEY`, such as the line break of a file, is no
+  part of the key, as in `ADDON_KEY_NEW`.
 - `create-clockify-addon --check` refuses a time that is text and becomes a number with `+` or `Number`, such as
   `ctx.now() < +clockHourIn(day, 15, zone)`, with `E_TIME_TEXT`. The type check accepts it, the result is `NaN`, and each
   comparison with it is false. `propose` refuses it in `workflow/invariants.ts`, where such a rule never fails.
