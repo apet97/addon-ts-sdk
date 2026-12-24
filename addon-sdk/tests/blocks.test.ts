@@ -148,6 +148,7 @@ class FakeElement {
   parent: FakeElement | undefined;
   value = "";
   checked = false;
+  readonly validity = { badInput: false };
   constructor(
     readonly tagName: string,
     readonly page: FakePage,
@@ -389,6 +390,9 @@ function browse(markup: string, href: string, send: Send, writeText = async (_: 
       scrollTo: () => undefined,
       FormData: FakeFormData,
       navigator: { clipboard: { writeText } },
+      ResizeObserver: class {
+        observe() {}
+      },
       fetch: (path: string, init: RequestInit) => {
         sent.push([path, init]);
         return send(path, init);

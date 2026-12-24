@@ -19,8 +19,11 @@ The `status` of `ctx.jobs.start` is `refused` while a run of the same `subjectId
 
 ```ts
 const started = await ctx.jobs.start("backfill");
-if (started.status === "started") return { message: "Saved. The add-on reads the entries now." };
-const open = started.reason === "already-running" || started.reason === "open-subject-exists";
+if (started.status === "started")
+  return { message: "Saved. The add-on reads the entries now." };
+const open =
+  started.reason === "already-running" ||
+  started.reason === "open-subject-exists";
 return {
   message: open
     ? "Saved. A run is open. Start it again when it has ended."

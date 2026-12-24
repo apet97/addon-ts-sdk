@@ -768,6 +768,13 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- A form of the page script marks a date or a number that the browser cannot read, such as 31.02.2026 or a day and a month
+  without a year, and sends nothing. The value of such a field is empty, so an optional date field went out as if nobody
+  had typed in it, and the add-on answered for another period without a word.
+- The page script saves a file under its whole name when the name holds a semicolon. `Smith; Jones 2026-11.csv` was saved
+  as `Smith`, without its extension.
+- The result bar at the lower edge of a page no longer hides the field or button that gets the focus when its text is
+  long, such as the address of a feed in a narrow window. The space was fixed at `11em`; it is now the height of the bar.
 - A person can start a job while the schedules run. The hourly check of an add-on with many installations took all four
   places for jobs until every workspace had its run, and each button that starts a job was refused with `too-many-jobs`
   for that time. Jobs with `every` now take at most half of the places (`maxConcurrentJobs`), and one at least. The check

@@ -509,6 +509,7 @@ const unsure = "The add-on did not answer, so this may be done already. Check th
 /** What a proxy answers when the add-on did not. */
 const gateway = [502, 504, 520, 521, 522, 523, 524];
 const unread = "The page could not read the file. Save it as UTF-8 text and choose it again.";
+const correct = "Correct the marked fields and try again.";
 const lost = "The page could not show the new state. Open the page again.";
 const url = new URL(location.href);
 const linked = document.documentElement.hasAttribute("data-addon-link");
@@ -575,12 +576,21 @@ async function refusal(reply, sent) {
   const json = /^application\\/json/i.test(reply.headers.get("content-type") ?? "");
   const answer = json ? JSON.parse(text) : undefined;
   const errors = reply.status === 400 ? answer?.errors : undefined;
-  return { outcome: "failed", status: reply.status, errors, text: errors ? "Correct the marked fields and try again." : failure(reply.status, answer, sent) };
+  return { outcome: "failed", status: reply.status, errors, text: errors ? correct : failure(reply.status, answer, sent) };
+}
+/** The file name in a content-disposition header (RFC 6266). A name in quotes can hold a semicolon. */
+function fileName(disposition) {
+  const encoded = /filename\\*=UTF-8''([^;\\s]+)/i.exec(disposition.replace(/"[^"]*"/g, '""'))?.[1];
+  try {
+    if (encoded) return decodeURIComponent(encoded);
+  } catch {
+    // The plain name stands beside it.
+  }
+  return (/filename="([^"]+)"/i.exec(disposition) ?? /filename=([^";]+)/i.exec(disposition))?.[1] ?? "download";
 }
 /** Save the file that an action answers with. A plain link to it cannot send the page credential. */
 function save(file, disposition) {
-  const encoded = /filename\\*=UTF-8''([^;\\s]+)/i.exec(disposition)?.[1];
-  const name = encoded ? decodeURIComponent(encoded) : (/filename="?([^";]+)/i.exec(disposition)?.[1] ?? "download");
+  const name = fileName(disposition);
   const link = document.createElement("a");
   link.href = URL.createObjectURL(file);
   link.download = name;
@@ -798,6 +808,16 @@ function emptySecrets(form) {
 function wait(form) {
   show(form.querySelector("output"), "pending", "Working…");
 }
+/**
+ * What a person typed that the browser cannot read, such as 31.02.2026 or a date without its year. The value of such a
+ * field is empty, so only the page can tell it from a field that was left empty.
+ */
+function unreadable(form) {
+  const wrong = [...form.querySelectorAll("input")].filter((field) => field.validity.badInput);
+  return wrong.length
+    ? Object.fromEntries(wrong.map(({ name, type }) => [name, type === "date" ? "Enter a full date that exists." : "Enter a number."]))
+    : undefined;
+}
 async function send(form, id) {
   const data = new FormData(form);
   for (const field of form.querySelectorAll("[readonly]")) data.delete(field.name);
@@ -810,6 +830,8 @@ async function send(form, id) {
   };
   const path = form.getAttribute("action");
   show(notice, "done", "");
+  const errors = unreadable(form);
+  if (errors) return { outcome: "failed", errors, text: correct };
   if (path === null) {
     accepted.add(id);
     const problem = await draw(query(form, data), true);
@@ -913,6 +935,10 @@ function enhance(scope, seen = new Map()) {
 /** The buttons of the page and the live region stay in place when the content changes. */
 const notice = output();
 notice.setAttribute("data-notice", "");
+/** The bar covers the lower edge of the page, so a control that gets the focus stops above it, however long the text is. */
+new ResizeObserver(() => {
+  document.documentElement.style.scrollPaddingBottom = notice.offsetHeight + "px";
+}).observe(notice);
 const tools = (linked ? [] : (pages[location.pathname] ?? [])).map(([name, path]) => {
   const button = document.createElement("button");
   button.type = "button";
@@ -961,7 +987,6 @@ output[data-outcome="failed"],[data-error]{color:light-dark(#c62828,#ef9a9a);fon
 output:empty{margin:0}
 [data-notice]{position:sticky;bottom:0;background:light-dark(#fff,#1e2226)}
 [data-notice]:not(:empty){padding:8px 0}
-:root:has([data-notice]:not(:empty)){scroll-padding-bottom:11em}
 [data-options]{max-height:16em;overflow:auto}
 form{margin:0 0 20px}
 td form,li form{display:inline-block;margin:0}
