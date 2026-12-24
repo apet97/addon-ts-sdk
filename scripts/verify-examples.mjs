@@ -21,8 +21,8 @@ import { createInterface } from "node:readline";
 import { divide, secondsOf, times } from "./by-time.mjs";
 
 /**
- * How many projects a job checks at once. The test clock of an add-on waits in real time before each jump, so one
- * project with four test processes leaves about a third of the processor free.
+ * How many projects a job checks at once. Many tests wait for a database, for workerd or for a pause in real time, so one
+ * project with four test processes leaves a part of the processor free.
  */
 const atOnce = 2;
 /**
@@ -31,7 +31,7 @@ const atOnce = 2;
  */
 const cores = 3;
 /** An example that took more seconds is several items: its checks, and pieces of its planted bugs. */
-const tooLong = 400;
+const tooLong = 450;
 const plantedStep = /^npm run planted(?: |$)/;
 const planted = "npm run planted";
 const shapes = "create-clockify-addon/shapes";
@@ -84,9 +84,13 @@ const projects = [
   })),
 ];
 const seconds = ({ name }) => secondsOf("projects", name);
-/** The work of this job. It runs `atOnce` of these at the same time, the slowest first. */
-const mine = divide(projects, parts, seconds, ({ name }) => name)
-  [part - 1].slice()
+/**
+ * The work of this job. It runs `atOnce` of these at the same time, the slowest first. The job takes as long as the slower
+ * of its rows, so the rows of all jobs share the work, and not the jobs.
+ */
+const mine = divide(projects, parts * atOnce, seconds, ({ name }) => name)
+  .slice((part - 1) * atOnce, part * atOnce)
+  .flat()
   .sort((a, b) => seconds(b) - seconds(a));
 
 /** A new project from a shape, made with the command that a person uses. */
