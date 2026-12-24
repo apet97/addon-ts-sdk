@@ -1766,14 +1766,15 @@ run local:new`. Before, it named an `npx` command for packages that npm does not
 - `create-clockify-addon --check` reports `E_BARE_WRITE` in the `changed` handler of a projection too. Clockify sends its
   delivery again after an error, as for a webhook, so such an add-on made an expense twice without a word from the check.
 - `--check` reads a query that the code builds in steps (`let text = "SELECT …"; text += " WHERE workspace_id = ?"`) with
-  all its steps. It read only the first one, so it refused a right query with `E_ROWS_UNSCOPED`.
+  the steps before its use. It read only the first one, so it refused a right query with `E_ROWS_UNSCOPED`. A query that
+  gets its `workspace_id` only in an `if`, or loses it in a later step, is a finding.
 - `E_BODY_UNDECLARED` looks only at the body of the request. It also took `const { subject, body } = reminder()` for it.
 - The questions and risks of a proposal count an add-on that keeps the time entries in a projection. `period.lateTime` is
   asked for a scheduled job that reads only the projection, `records.handEdits` for a write in `changed` or `reconciled`,
   and a page or view that every person can open is a risk when only admins may see the hours. Before, the proposal said
   nothing in these cases.
 - The answer `skipped` to `period.runningTimers` also counts for the rows of a projection: `row.endedAt ?? ctx.now()` in a
-  total fails `--check`. Code that skips each timer before it counts no longer fails, in whatever way it writes the skip,
+  total fails `--check`. Code that tests the end and leaves before it counts, as in `if (!end) continue;`, no longer fails,
   and a `// running-timers: <reason>` comment accepts a clock that no total takes, as in a warning about a long timer.
 - A `type` of the add-on's own data, such as the lines of a message, no longer stands for the check that leaves breaks and
   time off out of the rows of a detailed report. Only the `type` of a row does.
@@ -1788,7 +1789,7 @@ run local:new`. Before, it named an `npx` command for packages that npm does not
   `project.memberships.map(({ userId }) => ({ userId }))`: it keeps each member and clears the hourly and cost rate of all.
   It also follows the bodies that `list.push(…)` adds to the list of a bulk update.
 - The planted bugs also find a helper that the code imports in single quotes, read a test script with a second command or
-  with an option such as `--test-reporter spec`, and run the tests in a folder of `tests/` that the script names. When
+  with an option such as `--test-reporter spec` or `--import ./tests/setup.ts`, and run the tests in a folder of `tests/` that the script names. When
   the only test of a place fails now and then, the report says so. Before, it counted such a bug as one that nobody can see.
 - `npm run workflow -- propose` accepts a helper or a loop of `workflow/invariants.ts` that picks the call for each path, as
   in `method === "POST" ? world.action(path) : world.clock.sendFromComponent(path)`. A path that fits nothing in the spec
@@ -1815,7 +1816,8 @@ run local:new`. Before, it named an `npx` command for packages that npm does not
   also when they reach the call through a class, an options object, a pattern or a list. Before, such an add-on could send
   data to an address that its proposal does not name. `{ ...shared, method: "GET" }` is no `E_RAW_SEND` any more.
 - `E_FIELD_EMPTY` of `--check` also finds a `readOnly` field that the body of the action needs: the page does not send such
-  a field, so the action refused the form each time. It accepts a short `dropdown` whose first option is always selected.
+  a field, so the action refused the form each time. It accepts a `dropdown` of at most seven options that starts with one
+  of them, because one is always selected.
 
 ### Maintainer tools
 

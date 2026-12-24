@@ -45,6 +45,10 @@ const wrong = [
   "sql(`INSERT INTO budgets (workspace_id, id, hours) SELECT ?, id, 1 FROM notes WHERE true ON CONFLICT (workspace_id, id) DO UPDATE SET hours = 2`, [id])",
   "sql(cut, [id])",
   "sql(longer)",
+  "sql(replaced)",
+  // Only some of the ways add the workspace.
+  "sql(maybe, [id])",
+  "sql(either, [id])",
 ];
 const right = [
   'sql("SELECT text FROM notes WHERE workspace_id = ?", [id])',
@@ -67,8 +71,9 @@ const right = [
   // A later step adds the workspace, or can.
   "sql(steps, [id])",
   'sql("SELECT text FROM notes" + where, [id])',
-  "sql(replaced)",
   "sql(open)",
+  "sql(branches, [id])",
+  "sql(chosen, [id])",
   // No query, only a text about one.
   '{ sql: "", params: [], label: "Delete from notes" }',
 ];
@@ -98,6 +103,18 @@ it.each(["sqlite", "postgres"])(
       'where = " WHERE workspace_id = ?";',
       'let replaced = "DELETE FROM notes WHERE workspace_id = ?";',
       'replaced = "DELETE FROM notes WHERE id = 1";',
+      'let maybe = "SELECT text FROM notes";',
+      'if (OWN) maybe += " WHERE workspace_id = ?";',
+      "let either: string;",
+      'if (OWN) either = "SELECT text FROM notes WHERE workspace_id = ?";',
+      'else either = "SELECT text FROM notes WHERE id = ?";',
+      'let branches = "SELECT text FROM notes";',
+      'if (OWN) branches += " WHERE workspace_id = ? AND id = 1";',
+      'else branches += " WHERE workspace_id = ?";',
+      "let chosen: string;",
+      'if (OWN) chosen = "SELECT id FROM notes";',
+      'else chosen = "SELECT text FROM notes";',
+      'chosen += " WHERE workspace_id = ?";',
       'let open = "SELECT text FROM notes";',
       "for (const name of process.argv) open += ` AND ${name} = 1`;",
       "",
@@ -114,7 +131,7 @@ it.each(["sqlite", "postgres"])(
       wrong.map((statement) => `${statement},`),
     );
     expect(found[0]?.message).toBe(
-      "The query at src/lib/notes.ts:22 takes the rows of every workspace in notes, so one customer sees or changes the data of another. Add workspace_id = ? to its WHERE, and give it ctx.workspaceId.",
+      "The query at src/lib/notes.ts:34 takes the rows of every workspace in notes, so one customer sees or changes the data of another. Add workspace_id = ? to its WHERE, and give it ctx.workspaceId.",
     );
   },
   300_000,
@@ -128,6 +145,7 @@ const inside = [
   "sql(`SELECT text FROM notes WHERE workspace_id = ? AND id = ${String(query.id)}`, [id])",
   "{ sql: `DELETE FROM notes WHERE workspace_id = ? AND id = ${form(ctx.body).id}`, params: [id] }",
   "sql(`INSERT INTO notes (workspace_id, id, text) VALUES (?, ?, '${ctx.params.text.trim()}')`, [id, id])",
+  "sql(steps, [id])",
 ];
 const apart = [
   'sql("SELECT text FROM notes WHERE workspace_id = ? AND text LIKE ?", [id, `%${ctx.query.find}%`])',
@@ -136,6 +154,7 @@ const apart = [
   "sql(`SELECT text FROM notes WHERE workspace_id = ? AND text <> '' ORDER BY ${order}`, [id])",
   "sql(`SELECT text FROM notes WHERE workspace_id = ? AND text <> '' LIMIT ${ids.length}`, [id])",
   'sql(`SELECT text FROM notes WHERE workspace_id = ? AND text = \'${ctx.query.kind === "a" ? "a" : "b"}\'`, [id])',
+  "sql(tested, [id])",
 ];
 
 it("finds a query that has a value of a request in its text", async () => {
@@ -154,6 +173,10 @@ it("finds a query that has a value of a request in its text", async () => {
     "  const { query } = ctx;",
     "  const { sort } = ctx.query;",
     '  const ids = ctx.query.ids.split(",");',
+    '  let steps = "SELECT text FROM notes WHERE workspace_id = ?";',
+    '  steps += " ORDER BY " + ctx.query.sort;',
+    '  let tested = "SELECT text FROM notes WHERE workspace_id = ?";',
+    '  if (sort === "id") tested += " ORDER BY " + sort;',
     "  return [",
     ...[...inside, ...apart].map((statement) => `    ${statement},`),
     "  ];",
@@ -168,6 +191,6 @@ it("finds a query that has a value of a request in its text", async () => {
     inside.map((statement) => `${statement},`),
   );
   expect(found[0]?.message).toBe(
-    'The query at src/lib/notes.ts:12 has a value in its text, so the person who enters the value can change the query and read or delete the rows of every customer. Write ? in the query and give the value in the list of parameters: sql("… WHERE id = ?", [value]). Take the name of a column from a list in your code.',
+    'The query at src/lib/notes.ts:16 has a value in its text, so the person who enters the value can change the query and read or delete the rows of every customer. Write ? in the query and give the value in the list of parameters: sql("… WHERE id = ?", [value]). Take the name of a column from a list in your code.',
   );
 }, 300_000);

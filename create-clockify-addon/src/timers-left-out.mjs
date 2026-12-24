@@ -145,7 +145,7 @@ export function timersLeftOut({ ts, checker, sourcesOf, isEnd }) {
   }
   /**
    * Whether the values of these statements reach no result before `turn` sends the timers away. A declaration may take a
-   * value on, and `turn` may test it or give it to a call, as in a warning about a long timer.
+   * value on, and `turn` may test it, and give it to a call behind that test, as in a warning about a long timer.
    */
   function waits([first, ...between], turn) {
     const names = new Set();
@@ -155,24 +155,30 @@ export function timersLeftOut({ ts, checker, sourcesOf, isEnd }) {
     const mentions = (node) =>
       (ts.isIdentifier(node) && names.has(node.text)) ||
       Boolean(ts.forEachChild(node, mentions));
-    const keeps = (node) =>
+    const keeps = (node, tested) =>
       ts.isReturnStatement(node) ||
       (ts.isBinaryExpression(node) &&
         node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
         node.operatorToken.kind <= ts.SyntaxKind.LastAssignment) ||
       (ts.isCallExpression(node) &&
-        /^(?:push|unshift|set|add)$/.test(
-          memberName(ts, bare(ts, node.expression)),
-        ));
-    const takes = (node) =>
-      (keeps(node) && mentions(node)) || Boolean(ts.forEachChild(node, takes));
+        (!tested ||
+          /^(?:push|unshift|set|add)$/.test(
+            memberName(ts, bare(ts, node.expression)),
+          )));
+    const takes = (node, tested) =>
+      ts.isIfStatement(node)
+        ? [node.thenStatement, node.elseStatement].some(
+            (item) => item && takes(item, tested || mentions(node.expression)),
+          )
+        : (keeps(node, tested) && mentions(node)) ||
+          Boolean(ts.forEachChild(node, (child) => takes(child, tested)));
     declare(first);
     for (const statement of between)
       if (mentions(statement)) {
         if (!ts.isVariableStatement(statement)) return false;
         declare(statement);
       }
-    return !takes(turn);
+    return !takes(turn.thenStatement, false);
   }
 
   return leavesOut;
