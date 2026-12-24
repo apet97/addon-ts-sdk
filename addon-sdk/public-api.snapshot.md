@@ -13659,8 +13659,8 @@ export interface Projection<F extends ProjectionField = never> extends DeclaredP
     with<const C extends Uses = never, const R extends Uses = never>(hooks: ProjectionHooks<F, C, R>): Projection<F>;
 }
 /**
- * Create each projection's table once. It runs before the add-on's own migrations, so they can add an index. After a
- * change of `fields` the statements differ, and a migration of the add-on adds the column.
+ * Create each projection's table once. It runs before the add-on's own migrations, so they can add an index. A
+ * change of `fields` needs a new name: a table that exists keeps its columns.
  */
 export declare function migrateProjections(db: SqlDatabase | undefined, key: string, projections?: readonly DeclaredProjection[], now?: () => number): Promise<void>;
 interface EntryReader {
