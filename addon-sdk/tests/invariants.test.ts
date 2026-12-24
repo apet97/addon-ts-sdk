@@ -1632,7 +1632,7 @@ describe("checkInvariants and the rest of the world", { timeout: 120_000 }, () =
             // The mistake: only the owner counts as an administrator.
             if (role !== "OWNER" && (planted === "role" || role !== "ADMIN"))
               return json({ error: "Only an administrator can read this." }, 403);
-            const workspace = (await ctx.clockify.workspaces.get()) as {
+            const workspace = (await ctx.clockify.workspaces.get()) as unknown as {
               featureSubscriptionType: string;
               currencies: { code: string; isDefault: boolean }[];
               workspaceSettings: { weekStart: string };
