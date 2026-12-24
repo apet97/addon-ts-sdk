@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { describe, expect, it, onTestFinished } from "vitest";
 import {
   approveAddon,
@@ -287,6 +288,31 @@ describe("the choice of a shape", () => {
       request: "Show the hours of the team.",
     });
     expect(rows.map(({ name }) => name)).toEqual(names);
+  });
+
+  // The rules of the shape run one workspace, so they never meet the jobs of others.
+  it("bulk-fix says that another fix runs only when one does", async () => {
+    const file = join(
+      repository,
+      "create-clockify-addon/shapes/bulk-fix/src/handlers/components.fix.actions.apply.ts",
+    );
+    const { default: apply } = await import(pathToFileURL(file).href);
+    const answer = (reason: string) =>
+      apply({
+        body: {
+          entries: [`${"a".repeat(24)} ${"b".repeat(24)} 2026-12-01T09:00:00Z 1`],
+          text: "Work",
+        },
+        now: () => 0,
+        storage: { put: async () => {}, delete: async () => {} },
+        jobs: { start: async () => ({ status: "refused", reason }) },
+      });
+    for (const reason of ["already-running", "open-subject-exists"])
+      expect(await answer(reason)).toEqual({
+        status: "refused",
+        message: "Another fix runs. Try again when it has ended.",
+      });
+    expect(await answer("too-many-jobs")).toEqual({ status: "refused", reason: "too-many-jobs" });
   });
 
   it("reads the same in the skill and the README", async () => {
