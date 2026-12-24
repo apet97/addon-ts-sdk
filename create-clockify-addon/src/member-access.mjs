@@ -1,6 +1,6 @@
 import { tableTexts } from "./cleanup.mjs";
 import { handlerFile } from "./scopes.mjs";
-import { readsBody } from "./wrong-input.mjs";
+import { bodyUse } from "./wrong-input.mjs";
 
 /** The check tries records of this many other people. */
 const somePeople = 3;
@@ -9,6 +9,9 @@ const handlerTable = /^(?!clockify_)|^clockify_addon_data$/;
 const keyColumn = /(?:id|key)$/i;
 /** From this length on, a value is an ID wherever it stands, also inside JSON. A short one can be part of a number. */
 const idLength = 12;
+
+/** Whether an answer refuses the values of the request, or fails. Then it says nothing about the person. */
+const isRefusal = ({ status }) => status === 400 || status >= 500;
 
 const unique = (items) => [...new Set(items)];
 const names = (row, id) =>
@@ -198,21 +201,24 @@ export async function memberAccess({
       (forOthers ? meant : failures).push(`${name} (${found.join(", ")})`);
     else if (unseen) warnings.push(`${name} (${unseen})`);
   }
+  const refusedValues = "it refused the values that this check entered";
   const noForm =
     "the spec does not declare its body, and no page has a form for it";
-  /** The actions whose fields only the forms name: what each one changes, and why the check does not know it. */
-  const undeclared = new Map();
+  /** The actions to try with the forms too: what each one changes, and why the check does not know it. */
+  const inForms = new Map();
   for (const slot of open) {
-    if (
-      !slot.start &&
-      !slot.descriptor.body &&
-      (await readsBody(directory, handlerFile(slot)))
-    ) {
-      undeclared.set(slot, { found: [], unseen: noForm });
+    const use =
+      slot.start || slot.descriptor.body
+        ? undefined
+        : await bodyUse(directory, handlerFile(slot));
+    if (use === "reads") {
+      inForms.set(slot, { found: [], unseen: noForm });
       continue;
     }
     let found = [];
     let missing = false;
+    let refused = true;
+    let takes = false;
     let more = true;
     for (let turn = 0; more && !found.length; turn++) {
       more = false;
@@ -228,22 +234,41 @@ export async function memberAccess({
         else missing = true;
         return id;
       });
-      const { value: response, calls } = await call(
-        slot,
-        {
-          ...sample,
-          query: reworded(sample.query),
-          body: reworded(sample.body),
-        },
-        { user: member },
+      takes ||= [sample.query, sample.body].some(
+        (fields) => fields && Object.keys(fields).length,
       );
-      if (response.ok) found = unasked(before, await state(), sent, calls);
+      const changedSample = {
+        ...sample,
+        query: reworded(sample.query),
+        body: reworded(sample.body),
+      };
+      // The add-on can refuse the other values. The same ones as the owner's can change nothing a second time, so then
+      // only a change says something.
+      for (const request of [changedSample, sample]) {
+        const { value: response, calls } = await call(slot, request, {
+          user: member,
+        });
+        if (response.ok) found = unasked(before, await state(), sent, calls);
+        if (!isRefusal(response)) {
+          if (request === changedSample) refused = false;
+          break;
+        }
+      }
     }
-    judge(slot, found, missing && "no record of another person has such an ID");
+    const unseen = missing && "no record of another person has such an ID";
+    // A helper of the project can read the body. An action that takes nothing refuses for another reason.
+    if (found.length || !(use || (refused && takes)))
+      judge(slot, found, unseen);
+    else if (refused)
+      inForms.set(slot, {
+        found,
+        unseen: use ? noForm : unseen || refusedValues,
+      });
+    else inForms.set(slot, { found, unseen });
   }
-  if (undeclared.size)
+  if (inForms.size)
     await asOwner(async (slot, form, { path, body }) => {
-      const seen = undeclared.get(slot);
+      const seen = inForms.get(slot);
       if (!seen || seen.found.length) return;
       // A form without the ID of another person's record gives nothing to try.
       if (seen.unseen === noForm) seen.unseen = undefined;
@@ -259,19 +284,15 @@ export async function memberAccess({
         });
         if (response.ok)
           seen.found = unasked(before, await state(), sent, calls);
-        // A refused value says nothing about the person.
-        if (response.status !== 400 && response.status < 500) {
+        if (!isRefusal(response)) {
           seen.answered = true;
           seen.unseen = undefined;
           return;
         }
-        if (!seen.answered)
-          seen.unseen =
-            "it refused the values that this check entered in its form";
+        if (!seen.answered) seen.unseen = `${refusedValues} in its form`;
       }
     });
-  for (const [slot, { found, unseen }] of undeclared)
-    judge(slot, found, unseen);
+  for (const [slot, { found, unseen }] of inForms) judge(slot, found, unseen);
   return {
     failures,
     failed:

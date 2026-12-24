@@ -16,7 +16,13 @@ import { watchSecrets } from "./typed-secrets.mjs";
 import { verdict } from "./verdict.mjs";
 import { peopleCheck, weekHours, weekStep, workDone } from "./worker-load.mjs";
 import { jobsCheck, workSeen } from "./work-seen.mjs";
-import { readsBody, wrongQueries, wrongRequests } from "./wrong-input.mjs";
+import {
+  bodyUse,
+  queriesOf,
+  queryNames,
+  wrongQueries,
+  wrongRequests,
+} from "./wrong-input.mjs";
 
 /** Longer than any schedule waits, so that every scheduled job is due again. */
 const nextScheduleMs = 8 * 24 * 3_600_000;
@@ -358,7 +364,8 @@ export function createExercise(options) {
       .catch(() => undefined);
     return (
       Boolean(reply?.errors) ||
-      (!slot.descriptor.body && (await readsBody(directory, handlerFile(slot))))
+      (!slot.descriptor.body &&
+        (await bodyUse(directory, handlerFile(slot))) === "reads")
     );
   }
 
@@ -707,10 +714,24 @@ export function createExercise(options) {
   async function wrongInput() {
     const found = { failures: [], warnings: [] };
     const accepted = new Set();
+    const names = await queryNames(directory);
+    const shared = [...names].flatMap(([file, read]) =>
+      file.startsWith("src/lib/") ? read : [],
+    );
+    /** The parameters that a view or an action without a declared query reads. An action can change something. */
+    const undeclared = ({ type, descriptor, ...slot }) => {
+      if (descriptor.query) return [];
+      const own = names.get(handlerFile(slot)) ?? [];
+      return type === "View" ? [...own, ...shared] : own;
+    };
     for (const slot of slots) {
       const { path, body } = formOf(slot) ?? {};
       const sample = { ...sampleOf(slot, clock), ...(body && { path, body }) };
-      for (const { label, ...wrong } of wrongRequests(slot, sample)) {
+      const read = undeclared(slot);
+      for (const { label, ...wrong } of [
+        ...wrongRequests(slot, sample),
+        ...(read.length ? wrongQueries(read) : []),
+      ]) {
         const response = await judge(
           nameOf(slot),
           label,
@@ -720,7 +741,7 @@ export function createExercise(options) {
         if (response.ok) accepted.add(nameOf(slot));
       }
     }
-    const queries = await wrongQueries(directory);
+    const everywhere = [...names.values()].flat();
     for (const { path } of pages) {
       const name = `GET ${path}`;
       const before = found.failures.length;
@@ -733,7 +754,11 @@ export function createExercise(options) {
           found,
         );
       if (found.failures.length > before) continue;
-      for (const { label, query } of queries)
+      const html = await cloneOf(usual.get(name).response).text();
+      const read = [...everywhere, ...queriesOf(html)];
+      for (const { label, query } of wrongQueries(
+        read.length ? read : ["page"],
+      ))
         await judge(name, label, () => visit(urlOf(path, query)), found);
     }
     checks.push(

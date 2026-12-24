@@ -54,15 +54,52 @@ async function filesIn(directory, folder) {
     .sort();
 }
 
-/** The node flags of the project's test script, without the ones that choose and order the test files. */
-function testFlags(script = "") {
-  const words = script.split(/\s+/);
-  if (words[0] !== "node") return ["--import", "tsx"];
-  return words
-    .slice(1)
-    .filter(
-      (word) => !/^--test(?:-|$)/.test(word) && !/^["']?tests\//.test(word),
-    );
+/** The options of the test runner that take no value. The value of another one can be the next word. */
+const switches = /^--test(?:-only|-force-exit|-update-snapshots|-randomize)?$/;
+const isTestPath = (word) => /^(?:\.\/)?tests\//.test(word);
+const nested = /^tests\/.+\/[^/]+\.test\.ts$/;
+
+/**
+ * What the project's test script says: the flags of node without the ones that choose and order the test files, and
+ * whether it runs a file in a folder of tests/.
+ */
+export function testScript(script = "") {
+  const commands = [[]];
+  for (const [word] of script.matchAll(
+    /&&|\|\||[;|&]|(?:[^\s"';|&]|"[^"]*"|'[^']*')+/g,
+  ))
+    if (/^[;|&]/.test(word)) commands.push([]);
+    else commands.at(-1).push(word.replace(/["']/g, ""));
+  const paths = commands
+    .flat()
+    .filter(isTestPath)
+    .map((path) => {
+      const glob = path
+        .replace(/^\.\//, "")
+        .replace(/[.+^$(){}|[\]\\]/g, "\\$&")
+        .replace(/\*\*\/|\*|\?/g, (all) =>
+          all === "**/" ? "(?:.*/)?" : all === "*" ? "[^/]*" : "[^/]",
+        );
+      return new RegExp(`^${glob}$`);
+    });
+  const command = commands.find(
+    ([program, ...words]) => program === "node" && words.includes("--test"),
+  );
+  // Without a path, node finds each test file itself.
+  const every = Boolean(command) && !command.some(isTestPath);
+  const flags = [];
+  const words = command?.slice(1) ?? ["--import", "tsx"];
+  for (let at = 0; at < words.length; at++) {
+    const word = words[at];
+    if (!/^--test(?:-|$)/.test(word)) {
+      if (!isTestPath(word)) flags.push(word);
+    } else if (!word.includes("=") && !switches.test(word)) at++;
+  }
+  return {
+    flags,
+    runs: (file) =>
+      nested.test(file) && (every || paths.some((path) => path.test(file))),
+  };
 }
 
 /**
@@ -819,6 +856,7 @@ async function load(directory) {
   );
   const { program, typeErrors } = typesOf(ts, directory);
   const uses = helperUses(ts, directory, program, own);
+  const script = testScript(pkg.scripts?.test);
   return {
     directory,
     ts,
@@ -830,13 +868,15 @@ async function load(directory) {
     modules: new Set([
       define,
       ...[...helperModules.keys()].filter((module) =>
-        [...sources.values()].some((text) => text.includes(`"${module}"`)),
+        [...sources.values()].some((text) =>
+          [`"${module}"`, `'${module}'`].some((name) => text.includes(name)),
+        ),
       ),
     ]),
     sites: own.flatMap((file) => codeSites(ts, file, sources.get(file))),
-    flags: testFlags(pkg.scripts?.test),
-    tests: (await filesIn(directory, "tests")).filter((name) =>
-      /^tests\/[^/]+\.test\.ts$/.test(name),
+    flags: script.flags,
+    tests: (await filesIn(directory, "tests")).filter(
+      (name) => /^tests\/[^/]+\.test\.ts$/.test(name) || script.runs(name),
     ),
     whole: spec.store === "postgres",
   };
@@ -1070,6 +1110,8 @@ export async function checkPlantedBugs({
           limit: ms * SLOWER + GRACE_MS,
         });
       const passed = [];
+      // The tests that ran with the bug, and that also fail and pass without a reason in the code.
+      const wavering = [];
       const left = [...(bug.tests ?? usable)];
       const others = [...(bug.others ?? [])];
       while (left.length || others.length) {
@@ -1077,7 +1119,10 @@ export async function checkPlantedBugs({
           left.length ? left : others,
           found,
         );
-        if (unstable.has(test)) continue;
+        if (unstable.has(test)) {
+          wavering.push(test);
+          continue;
+        }
         const result = await against(test, ms);
         if (trials.ended) return;
         const { runs = 0, failures = 0 } = found.get(test) ?? {};
@@ -1105,6 +1150,7 @@ export async function checkPlantedBugs({
           report.noticed++;
           return removeCopy(copy);
         }
+        wavering.push(test);
         if (unstable.has(test)) continue;
         unstable.add(test);
         report.skipped.push({
@@ -1151,6 +1197,11 @@ export async function checkPlantedBugs({
         report.missed.push({ ...unnoticed, why: `${noTest} has ${needs}.` });
       else if (difference || kind === "declared")
         report.missed.push({ ...unnoticed, ...(difference && { difference }) });
+      else if (!passed.length && wavering.length)
+        report.missed.push({
+          ...unnoticed,
+          why: `Only a test that fails now and then runs this code: ${wavering.join(", ")}.`,
+        });
       else if (undecided)
         report.undecided.push({ ...unnoticed, difference: undecided });
       else

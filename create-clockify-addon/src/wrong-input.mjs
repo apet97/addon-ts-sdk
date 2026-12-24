@@ -1,6 +1,7 @@
 import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { parse } from "./code.mjs";
+import { formsOf, partsOf } from "./page-forms.mjs";
 import { loadTypeScript } from "./project-tools.mjs";
 import { bare } from "./syntax.mjs";
 
@@ -107,10 +108,10 @@ function namesRead(ts, source) {
   return names.filter(Boolean);
 }
 
-/** The names of the query parameters that the code under src/ reads. A page declares none. */
-async function queryNames(directory) {
+/** The names of the query parameters that each file under src/ reads, by the path of the file. */
+export async function queryNames(directory) {
   const ts = loadTypeScript(directory);
-  const names = new Set();
+  const names = new Map();
   for (const folder of ["src/handlers", "src/lib"]) {
     const files = await readdir(join(directory, folder), {
       recursive: true,
@@ -119,51 +120,113 @@ async function queryNames(directory) {
       return [];
     });
     for (const file of files.filter((name) => name.endsWith(".ts")))
-      for (const name of namesRead(
-        ts,
-        parse(ts, await readFile(join(directory, folder, file), "utf8")),
-      ))
-        names.add(name);
+      names.set(
+        `${folder}/${file.replaceAll("\\", "/")}`,
+        namesRead(
+          ts,
+          parse(ts, await readFile(join(directory, folder, file), "utf8")),
+        ),
+      );
   }
-  return [...names];
+  return names;
 }
 
-/** Query strings that no page should fail on, for the parameters that the code reads. */
-export async function wrongQueries(directory) {
-  const names = await queryNames(directory);
-  const read = names.length ? names : ["page"];
+/** The query parameters that a page itself sends: the fields of a form without an action, and the lists in parts. */
+export const queriesOf = (html) => [
+  ...formsOf(html)
+    .filter(({ action }) => action === undefined)
+    .flatMap(({ fields }) => fields.map(({ name }) => name)),
+  ...[...partsOf(html)].flatMap(
+    ({ attributes }) => attributes?.["data-part"] ?? [],
+  ),
+];
+
+/**
+ * Query strings that no request should fail on, for these parameters. Each one is wrong alone too: an add-on that
+ * refuses the first of them does not show what the others do.
+ */
+export function wrongQueries(names) {
+  const all = [...new Set(names)];
   return [
     ["with words in its query", "not-a-value"],
     ["with an empty query value", ""],
     ["with a very long query value", longQuery],
-  ].map(([label, value]) => ({
-    label,
-    query: Object.fromEntries(read.map((name) => [name, value])),
-  }));
+  ].flatMap(([label, value]) =>
+    [all, ...(all.length > 1 ? all.map((name) => [name]) : [])].map((some) => ({
+      label: some === all ? label : `${label} (only ${some[0]})`,
+      query: Object.fromEntries(some.map((name) => [name, value])),
+    })),
+  );
 }
 
-/** Whether the handler in `file` reads the body of its request: `ctx.body` or `{ body }`, whatever it calls `ctx`. */
-export async function readsBody(directory, file) {
+/**
+ * How the handler in `file` uses the body of its request, whatever it calls `ctx`: "reads" for `ctx.body`, `{ body }` or
+ * the same of `ctx.request`, "hands on" when it gives `ctx` to a function of the project, which can read it.
+ */
+export async function bodyUse(directory, file) {
   const ts = loadTypeScript(directory);
-  const parameters = new Set();
-  let found = false;
-  const isContext = (expression) => {
+  const contexts = new Set();
+  const requests = new Set();
+  /** The functions of the project that the file names: its own and those that it imports. */
+  const functions = new Set();
+  let reads = false;
+  let handsOn = false;
+  const isNamed = (node, names) =>
+    ts.isIdentifier(node) && names.has(node.text);
+  const holdsBody = (expression) => {
     const node = expression && bare(ts, expression);
-    return node && ts.isIdentifier(node) && parameters.has(node.text);
+    if (!node) return false;
+    return (
+      isNamed(node, contexts) ||
+      isNamed(node, requests) ||
+      (ts.isPropertyAccessExpression(node) &&
+        node.name.text === "request" &&
+        isNamed(bare(ts, node.expression), contexts))
+    );
   };
+  const source = parse(ts, await readFile(join(directory, file), "utf8"));
+  (function collect(node) {
+    if (
+      ts.isImportDeclaration(node) &&
+      node.moduleSpecifier.text.startsWith(".")
+    ) {
+      const { name: whole, namedBindings } = node.importClause ?? {};
+      for (const item of [whole, ...(namedBindings?.elements ?? [])])
+        if (item) functions.add((item.name ?? item).text);
+      if (namedBindings?.name) functions.add(namedBindings.name.text);
+    }
+    if (
+      (ts.isFunctionDeclaration(node) || ts.isVariableDeclaration(node)) &&
+      node.name &&
+      ts.isIdentifier(node.name)
+    )
+      functions.add(node.name.text);
+    ts.forEachChild(node, collect);
+  })(source);
   (function visit(node) {
     if (ts.isParameter(node) && ts.isIdentifier(node.name))
-      parameters.add(node.name.text);
+      contexts.add(node.name.text);
     else if (ts.isPropertyAccessExpression(node) && node.name.text === "body")
-      found ||= isContext(node.expression);
-    else if (
-      ts.isBindingElement(node) &&
-      (node.propertyName ?? node.name).text === "body"
-    ) {
+      reads ||= holdsBody(node.expression);
+    else if (ts.isBindingElement(node)) {
+      const taken = (node.propertyName ?? node.name).text;
       const holder = node.parent.parent;
-      found ||= ts.isParameter(holder) || isContext(holder.initializer);
+      const fromContext =
+        ts.isParameter(holder) || holdsBody(holder.initializer);
+      // `({ request: { body } })` takes it from a pattern in a pattern.
+      const fromRequest =
+        ts.isBindingElement(holder) && holder.propertyName?.text === "request";
+      if (taken === "body") reads ||= fromContext || fromRequest;
+      if (taken === "request" && fromContext && ts.isIdentifier(node.name))
+        requests.add(node.name.text);
+    } else if (ts.isCallExpression(node)) {
+      let called = bare(ts, node.expression);
+      while (ts.isPropertyAccessExpression(called)) called = called.expression;
+      handsOn ||=
+        isNamed(called, functions) &&
+        node.arguments.some((item) => isNamed(bare(ts, item), contexts));
     }
     ts.forEachChild(node, visit);
-  })(parse(ts, await readFile(join(directory, file), "utf8")));
-  return Boolean(found);
+  })(source);
+  return reads ? "reads" : handsOn ? "hands on" : undefined;
 }

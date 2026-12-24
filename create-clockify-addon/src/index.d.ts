@@ -724,7 +724,8 @@ export interface ScopeReport {
    * under `// raw-day-hour: <reason>`, each CSV file of its own under `// raw-csv: <reason>`, each send with `ctx.outside` under
    * `// raw-send: <reason>`, each start of another program under `// raw-program: <reason>`, each update under `// partial-update: <reason>`, each list call under
    * `// first-page: <reason>`, each write of a job or a webhook under `// bare-write: <reason>`, each read of the
-   * running timers of a period alone under `// older-timers: <reason>`, and each write behind a method under `// stale-resend: <reason>`.
+   * running timers of a period alone under `// older-timers: <reason>`, each write behind a method under `// stale-resend: <reason>`, and each reading
+   * against a decision under `// wide-window: <reason>` or `// running-timers: <reason>`.
    */
   readonly escapes: readonly {
     readonly code:
@@ -742,6 +743,7 @@ export interface ScopeReport {
       | "E_RAW_DAY_HOUR"
       | "E_RAW_CSV"
       | "E_OLDER_TIMERS"
+      | "E_DECISION_CONTRADICTED"
       | "E_RAW_SEND";
     readonly item: string;
     /** The operation of a Clockify call. */

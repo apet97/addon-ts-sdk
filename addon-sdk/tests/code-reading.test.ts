@@ -5,7 +5,7 @@ import ts from "typescript";
 import { expect, it, onTestFinished } from "vitest";
 import { parse, tokens } from "../../create-clockify-addon/src/code.mjs";
 import { fits, routesCheck, routesShown } from "../../create-clockify-addon/src/tested-routes.mjs";
-import { wrongQueries } from "../../create-clockify-addon/src/wrong-input.mjs";
+import { queryNames } from "../../create-clockify-addon/src/wrong-input.mjs";
 
 it("compares code by its tokens, so a comment anywhere changes nothing", () => {
   const read = (text: string) => tokens(ts, parse(ts, text));
@@ -93,8 +93,9 @@ ctx.query.page;
 asked.toString();
 // ctx.query.comment`,
   );
-  const [{ query }] = (await wrongQueries(directory)) as unknown as [{ query: object }];
-  expect(Object.keys(query).sort()).toEqual(
+  const names = await queryNames(directory);
+  expect([...names.keys()]).toEqual(["src/handlers/page.ts"]);
+  expect(names.get("src/handlers/page.ts")!.sort()).toEqual(
     ["day", "from", "full", "page", "sort", "to", "zone"].sort(),
   );
 });

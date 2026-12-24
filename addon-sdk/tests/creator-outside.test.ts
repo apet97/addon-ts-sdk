@@ -380,6 +380,57 @@ export const send = (service: TypedOutsideService, at: string) => service.fetch(
 );
 
 it(
+  "follows an address and a service through a class, an options object, a pattern and a list",
+  async () => {
+    /** Each way to hand on an address, with this start of the address. */
+    const ways = (start: string) => [
+      `await new Api(ctx.outside.hook, "${start}/a").go();`,
+      `await new Later(ctx.outside.hook, "${start}/b").go();`,
+      `await byOptions({ service: ctx.outside.hook, url: "${start}/c" });`,
+      `await byPattern({ service: ctx.outside.hook, url: "${start}/d" });`,
+      `const shared = { url: "${start}/e" }; await byRest({ service: ctx.outside.hook, ...shared });`,
+      `for (const to of ["/f", "${start}/f"]) await ctx.outside.hook.fetch(to);`,
+      `await Promise.all(["/g", "${start}/g"].map((to) => ctx.outside.hook.fetch(to)));`,
+      `const [, second] = ["/i", "${start}/i"] as const; await ctx.outside.hook.fetch(second);`,
+    ];
+    const lib = `import type { TypedOutsideService } from "@apet97/clockify-addon-sdk/define";
+interface Options { readonly service: TypedOutsideService; readonly url: string }
+export class Api {
+  constructor(private readonly service: TypedOutsideService, private readonly base: string) {}
+  go() { return this.service.fetch(this.base + "/x"); }
+}
+export class Later {
+  private readonly base: string;
+  constructor(private readonly service: TypedOutsideService, base: string) { this.base = base; }
+  go() { return this.service.fetch(\`\${this.base}/x\`); }
+}
+export const byOptions = (options: Options) => options.service.fetch(options.url);
+export const byPattern = ({ service, url }: Options) => service.fetch(url);
+export const byRest = ({ service, ...rest }: Options) => service.fetch(rest.url);
+`;
+    const imports = 'import { Api, Later, byOptions, byPattern, byRest } from "../lib/send.js";';
+    for (const [start, found] of [
+      ["https://a.example.com", true],
+      ["", false],
+    ] as const) {
+      const lines = ways(start);
+      const directory = await project(
+        handler(lines.map((line) => `  ${line}`).join("\n"), imports),
+        { outside: { hook: outside.hook } },
+        lib,
+      );
+      if (!found) typeCheck(directory);
+      const addresses = (await codes(directory)).filter(([code]) => code === "E_OUTSIDE_ADDRESS");
+      const line = (at = "") => Number(at.split(":")[1]);
+      expect(addresses.map(([, at]) => at).sort((a, b) => line(a) - line(b))).toEqual(
+        found ? lines.map((_, index) => `src/handlers/${slot}.ts:${index + 4}`) : [],
+      );
+    }
+  },
+  timeoutMs,
+);
+
+it(
   "asks for an example of each answer that the add-on reads, and shows where the code asks for it",
   async () => {
     const reads = { address: { url: "https://rates.example.com" }, reads: ["the exchange rates"] };
@@ -391,9 +442,11 @@ it(
   await ctx.outside[service].fetch("/latest");
   await ask(ctx.outside.known);
   await ask(ctx.outside.passed);
+  await new Rates(ctx.outside.kept).today();
+  await latest({ service: ctx.outside.option });
   // Nobody said that the add-on reads what this one answers.
   await ctx.outside.mail.fetch("/messages");`,
-        'import { ask } from "../lib/send.js";',
+        'import { ask, latest, Rates } from "../lib/send.js";',
       ),
       {
         outside: {
@@ -401,11 +454,18 @@ it(
           empty: { ...reads, answers: {} },
           known: { ...reads, answers: { "/latest": { EUR: 0.92 } } },
           passed: reads,
+          kept: reads,
+          option: reads,
           mail: outside.mail,
         },
       },
       `import type { OutsideService } from "@apet97/clockify-addon-sdk/define";
 export const ask = (service: OutsideService) => service.fetch("/latest");
+export class Rates {
+  constructor(private readonly service: OutsideService) {}
+  today() { return this.service.fetch("/today"); }
+}
+export const latest = ({ service }: { readonly service: OutsideService }) => service.fetch("/latest");
 `,
     );
     typeCheck(directory);
@@ -419,6 +479,8 @@ export const ask = (service: OutsideService) => service.fetch("/latest");
     ).toEqual([
       ["E_OUTSIDE_ANSWERS", `src/handlers/${slot}.ts:4`, "rates"],
       ["E_OUTSIDE_ANSWERS", `src/handlers/${slot}.ts:7`, "empty"],
+      ["E_OUTSIDE_ANSWERS", "src/lib/send.ts:7", "option"],
+      ["E_OUTSIDE_ANSWERS", "src/lib/send.ts:5", "kept"],
       ["E_OUTSIDE_ANSWERS", "src/lib/send.ts:2", "passed"],
     ]);
   },

@@ -151,6 +151,12 @@ const cases: readonly (readonly [
         { ...kept, ...job(["clients.list"]) },
         '`projections.entries` calls `timeEntries.listForUser`; `projections.entries` is a table of the add-on; the request says "monthly".',
       ],
+      // This one calls nothing of Clockify.
+      [
+        "On the 1st of each month, send the total hours of the last month to our payroll service.",
+        { ...kept, ...job([]) },
+        '`projections.entries` calls `timeEntries.listForUser`; `projections.entries` is a table of the add-on; the request says "each month", "last month" and "payroll".',
+      ],
     ],
     [
       // A page reads the time as it is when somebody opens it.
@@ -215,6 +221,18 @@ const cases: readonly (readonly [
         job(["projects.update"]),
         "`jobs.check` calls `projects.update`.",
       ],
+      ...["changed", "reconciled"].map(
+        (hook) =>
+          [
+            "Archive a project that has used its hours.",
+            {
+              projections: {
+                entries: { ...kept.projections.entries, [hook]: { uses: ["projects.update"] } },
+              },
+            },
+            `\`projections.entries.${hook}\` calls \`projects.update\`.`,
+          ] as const,
+      ),
       [
         "Put the calendar into Clockify, and never overwrite what somebody changed.",
         page({}, { accept: { uses: ["timeEntries.create", "timeEntries.update"] } }),

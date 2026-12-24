@@ -720,6 +720,19 @@ describe("the decisions of a request", { timeout: 300_000 }, () => {
       expect.stringContaining("every person can open `components.page`"),
     ]);
 
+    // A projection keeps the entries of everybody in a table of the add-on.
+    const projected = {
+      ...base,
+      views: { hours: {} },
+      projections: { entries: { source: "timeEntries", fields: ["projectId"], running: false } },
+    };
+    expect(risks("admins", projected)).toEqual([
+      expect.stringContaining("every person can open `views.hours`"),
+    ]);
+    expect(risks("admins", { ...projected, views: { hours: { accessLevel: "ADMINS" } } })).toEqual(
+      [],
+    );
+
     // The holder of a link is not one of the admins.
     const link = { ...base, links: { hours: { uses: reads } } };
     expect(risks("admins", link)).toEqual([

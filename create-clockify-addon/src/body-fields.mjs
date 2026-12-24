@@ -5,7 +5,7 @@ import { bare } from "./syntax.mjs";
 const code = "E_BODY_UNDECLARED";
 const list = new Intl.ListFormat("en-GB");
 
-/** Whether an expression is the body of the request: `ctx.body`, or `body` from `const { body } = ctx`. */
+/** Whether an expression is the body of the request: `ctx.body`, or `body` from `const { body } = ctx` or `= ctx.request`. */
 function isBody({ ts, checker }, node) {
   const found = bare(ts, node);
   if (ts.isPropertyAccessExpression(found))
@@ -16,11 +16,15 @@ function isBody({ ts, checker }, node) {
   const declaration =
     ts.isIdentifier(found) &&
     checker.getSymbolAtLocation(found)?.valueDeclaration;
-  return (
-    Boolean(declaration) &&
-    ts.isBindingElement(declaration) &&
-    (declaration.propertyName ?? declaration.name).getText() === "body"
-  );
+  if (
+    !declaration ||
+    !ts.isBindingElement(declaration) ||
+    (declaration.propertyName ?? declaration.name).getText() !== "body"
+  )
+    return false;
+  // `const { subject, body } = message` takes the body of something else.
+  const owner = checker.getTypeAtLocation(declaration.parent);
+  return ["userId", "rawBody"].some((key) => owner.getProperty(key));
 }
 
 /** The ID and the type of each field in the list that the code gives to `parseForm`, where the types show them. */

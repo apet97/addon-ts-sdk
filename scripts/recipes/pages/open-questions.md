@@ -29,7 +29,7 @@ While a question has no entry, the approval refuses with `E_WORKFLOW_UNDECIDED`.
 
 - `period.timeZone` with the time zone of `ctx.days`, `dayWindow`, `startOfDayIn`, `localPeriod` and a report request. For `user`, it also accepts the time zone of the viewer, which is right only when the viewer reads their own entries.
 - `period.weekStart` with `weekStart` of `localPeriod` (without it, Monday) and of a report request.
-- `period.runningTimers` with the timers that the code reads, and with the clock in place of the end that a timer lacks.
+- `period.runningTimers` with the timers that the code reads, and with the clock in place of the end that a timer lacks. It accepts code that skips each timer before it counts, and a `// running-timers: <reason>` comment, as above a warning about a long timer.
 - `period.entryTypes` with the `types` of `timeEntriesIn`. For `work`, code that reads the rows of a detailed report must look at their `type`.
 - `period.rounding` and `records.archivedProjects` with `rounding` and `archived` of a report request.
 

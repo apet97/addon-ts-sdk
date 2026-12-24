@@ -5,6 +5,8 @@ const listed = new Intl.ListFormat("en", { type: "conjunction" });
 
 /** The name before the first dot or bracket: `memberships` of `memberships[1]`. */
 const groupOf = (path) => /^\w+/.exec(path)[0];
+/** The field of an item: `hourlyRate` of `memberships[0].hourlyRate`. */
+const partOf = (path) => /\]\.(.+)$/.exec(path)?.[1];
 
 /**
  * The operations that reset what their body leaves out. For each one: `code` builds the body from the record as it was
@@ -168,7 +170,8 @@ export function updateChecks({ ts, checker, replacing, packageOf, values }) {
         hidden: false,
         has(field) {
           if (field === name) return true;
-          if (field.startsWith(`${name}[`)) return startsFrom(value, name);
+          if (field.startsWith(`${name}[`))
+            return startsFrom(value, name, partOf(field));
           return (
             field.startsWith(`${name}.`) &&
             namesOf(value).has(field.slice(name.length + 1))
@@ -181,12 +184,43 @@ export function updateChecks({ ts, checker, replacing, packageOf, values }) {
       has: (field) => parts.some((part) => part.has(field)),
     };
   }
-  /** Whether a list is made from the one that the record has: `[...project.memberships, { userId }]`. */
-  function startsFrom(input, group, seen = new Set()) {
+  /** The function that a call gets, written in the call or by its name. */
+  function functionOf(input) {
+    const node = inner(input);
+    if (ts.isFunctionLike(node)) return node;
+    const found = ts.isIdentifier(node) && symbolOf(node)?.valueDeclaration;
+    if (!found) return;
+    const value = ts.isVariableDeclaration(found)
+      ? found.initializer && inner(found.initializer)
+      : found;
+    return value && ts.isFunctionLike(value) ? value : undefined;
+  }
+  /** Whether what a function makes of an item still has this field: `{ ...member }`, but not `{ userId }`. */
+  function carries(input, field) {
+    const node = inner(input);
+    // A pair for a Map, or the list that flatMap gets.
+    if (ts.isArrayLiteralExpression(node))
+      return (
+        !node.elements.length ||
+        node.elements.some((item) => carries(item, field))
+      );
+    if (ts.isConditionalExpression(node))
+      return carries(node.whenTrue, field) && carries(node.whenFalse, field);
+    const names = namesOf(node);
+    if (names.has(field)) return true;
+    // An item of a list has no ID that shows that it was read. Its type says that it can have the field.
+    const type = checker.getNonNullableType(checker.getTypeAtLocation(node));
+    return names.hidden && type.getProperty(field) !== undefined;
+  }
+  /**
+   * Whether a list is made from the one that the record has: `[...project.memberships, { userId }]`. With `part`, whether
+   * its items also keep this field: a list that the code builds again from the user IDs has all members and no rate.
+   */
+  function startsFrom(input, group, part, seen = new Set()) {
     const node = inner(input);
     if (seen.has(node)) return false;
     seen.add(node);
-    const from = (value) => startsFrom(value, group, seen);
+    const from = (value) => startsFrom(value, group, part, seen);
     if (ts.isArrayLiteralExpression(node))
       return node.elements.some(
         (item) => ts.isSpreadElement(item) && from(item.expression),
@@ -199,8 +233,19 @@ export function updateChecks({ ts, checker, replacing, packageOf, values }) {
     if (isOr(node)) return from(node.left) || from(node.right);
     if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
       const callee = inner(node.expression);
-      if (ts.isPropertyAccessExpression(callee) && from(callee.expression))
-        return true;
+      const method = ts.isPropertyAccessExpression(callee) && callee.name.text;
+      if (part) {
+        const each =
+          (["map", "flatMap"].includes(method) && node.arguments[0]) ||
+          (method === "from" && node.arguments[1]);
+        const change = each && functionOf(each);
+        if (change)
+          return returned(ts, change).every((value) => carries(value, part));
+        // What a function of the project returns says more than what it gets.
+        const values = method ? [] : valuesOf(node);
+        if (values.length) return values.every(from);
+      }
+      if (method && from(callee.expression)) return true;
       if (node.arguments?.some(from)) return true;
     }
     const values = valuesOf(node);
@@ -227,9 +272,35 @@ export function updateChecks({ ts, checker, replacing, packageOf, values }) {
         return returned(ts, inner(each));
     }
     const values = valuesOf(node);
-    return values.length
-      ? values.flatMap((value) => itemsOf(value, seen))
-      : [undefined];
+    if (!values.length) return [undefined];
+    const items = values.flatMap((value) => itemsOf(value, seen));
+    if (!ts.isIdentifier(node)) return items;
+    items.push(...addedTo(node, seen));
+    // A list that starts empty gets its items somewhere.
+    return items.length ? items : [undefined];
+  }
+  /** The bodies that `list.push(…)` adds to a list of the same file. */
+  function addedTo(list, seen) {
+    const symbol = symbolOf(list);
+    const added = [];
+    (function visit(node) {
+      const callee = ts.isCallExpression(node) && inner(node.expression);
+      if (
+        callee &&
+        ts.isPropertyAccessExpression(callee) &&
+        ["push", "unshift"].includes(callee.name.text) &&
+        ts.isIdentifier(inner(callee.expression)) &&
+        symbolOf(inner(callee.expression)) === symbol
+      )
+        for (const item of node.arguments)
+          added.push(
+            ...(ts.isSpreadElement(item)
+              ? itemsOf(item.expression, seen)
+              : [item]),
+          );
+      ts.forEachChild(node, visit);
+    })(list.getSourceFile());
+    return added;
   }
 
   /** The body of a call: the `body` of its request, or the request itself when the fields stand beside the ID. */
@@ -260,19 +331,28 @@ export function updateChecks({ ts, checker, replacing, packageOf, values }) {
       const names = item ? namesOf(item) : nothing;
       // An update of an expense takes only the fields that its `changeFields` lists.
       if (names.has("changeFields")) continue;
+      const gone = fields.filter((field) => !names.has(field));
       const missing = new Set(
-        fields
-          .filter((field) => !names.has(field))
-          .map((field) => {
-            const group = groupOf(field);
-            if (field.includes("[")) return `the ${group} that the record has`;
-            return names.has(group) ? field : group;
-          }),
+        gone.map((field) => {
+          const group = groupOf(field);
+          if (field.includes("[")) {
+            const parts = names.has(`${group}[1]`)
+              ? gone.filter((path) => groupOf(path) === group).map(partOf)
+              : [];
+            return `the ${parts.length ? `${listed.format(parts)} of the ` : ""}${group} that the record has`;
+          }
+          return names.has(group) ? field : group;
+        }),
       );
       if (!missing.size) continue;
       const onPurpose = names.hidden
         ? "The body can also be an object literal that names each field."
-        : fields.some((field) => field.includes("["))
+        : fields.some(
+              (field) =>
+                field.includes("[") &&
+                !partOf(field) &&
+                !names.has(`${groupOf(field)}[1]`),
+            )
           ? "To remove the others on purpose, give it { replace: true } as well."
           : "To reset a field on purpose, name it in the body.";
       return {

@@ -183,6 +183,11 @@ function once(answer) {
   };
 }
 
+/** What the code does with the whole client where the walk does not follow it. */
+const handsOn = "hands on";
+/** A comment that accepts something: `raw-clock: the log needs the real time`. */
+const commentTag = /^([\w-]+):(.*)$/;
+
 /**
  * Find the Clockify operations that code in src reaches, through helpers, aliases and casts.
  * Walks the TypeScript program from a node and follows each declaration in src that it references. A call of
@@ -424,16 +429,62 @@ function analyse(ts, directory, catalog, library = false) {
         .getProperties()
         .some((property) => isResource(checker.getTypeOfSymbol(property))),
   );
+  /** The resources that a type of the project describes by shape, as in `{ tags: { list(…): Promise<…> } }`. */
+  const shapedResources = once((type) =>
+    type.flags & ts.TypeFlags.Any
+      ? []
+      : type.getProperties().filter(
+          (property) =>
+            resources.has(property.name) &&
+            (property.declarations ?? []).some(own) &&
+            checker
+              .getTypeOfSymbol(property)
+              .getProperties()
+              .some(({ name }) => methods.has(name)),
+        ),
+  );
+  /** Whether a member with this name and type is the client: `clockify` of a context, also when the type has only a shape. */
+  const isNamedClient = (name, type) =>
+    !library && name === "clockify" && shapedResources(type).length > 0;
   function isWorkspace(node) {
     const target = bare(ts, node);
+    const type = checker.getTypeAtLocation(target);
+    if (isWorkspaceType(type)) return true;
+    const key = memberName(ts, target);
+    if (isNamedClient(key, type)) return true;
+    // `this.api` of `constructor(private api: Api)` is the parameter.
     const declaration = ts.isIdentifier(target)
       ? declarationOf(target)
-      : undefined;
+      : ts.isPropertyAccessExpression(target)
+        ? checker.getSymbolAtLocation(target.name)?.valueDeclaration
+        : undefined;
+    if (!declaration) return false;
+    if (ts.isBindingElement(declaration))
+      return isNamedClient(elementName(ts, declaration), type);
     return (
-      isWorkspaceType(checker.getTypeAtLocation(target)) ||
-      (declaration !== undefined &&
-        ts.isParameter(declaration) &&
-        (library || flow.isClient(declaration)))
+      ts.isParameter(declaration) && (library || flow.isClient(declaration))
+    );
+  }
+  /** Whether the client goes to a place with a type of the project that says only its shape, so that nothing there names the client. */
+  function hidesClient(node) {
+    if (library || !flow.leaves(node) || !isWorkspace(node)) return false;
+    let child = node;
+    while (wraps(ts, child.parent)) child = child.parent;
+    const { parent } = child;
+    // The package of a function that is not the project's lists what it calls.
+    if (ts.isCallExpression(parent) || ts.isNewExpression(parent)) return false;
+    if (
+      (ts.isPropertyAssignment(parent) && parent.name.text === "clockify") ||
+      (ts.isShorthandPropertyAssignment(parent) && node.text === "clockify") ||
+      (ts.isBinaryExpression(parent) &&
+        memberName(ts, parent.left) === "clockify")
+    )
+      return false;
+    const type = checker.getContextualType(child);
+    return (
+      type !== undefined &&
+      !isWorkspaceType(type) &&
+      shapedResources(type).length > 0
     );
   }
   /** Whether an object pattern takes resources from the client, as in `const { timeEntries } = ctx.clockify`. */
@@ -441,12 +492,17 @@ function analyse(ts, directory, catalog, library = false) {
     ts.isVariableDeclaration(parent) && parent.initializer
       ? isWorkspace(parent.initializer)
       : (ts.isParameter(parent) && flow.isClient(parent)) ||
-        isWorkspaceType(checker.getTypeAtLocation(parent.name));
+        isWorkspaceType(checker.getTypeAtLocation(parent.name)) ||
+        (ts.isBindingElement(parent) &&
+          isNamedClient(
+            elementName(ts, parent),
+            checker.getTypeAtLocation(parent.name),
+          ));
   /** Whether `clockify` of this object is the client, or a name that its type does not have, as in `ctx` of a hook without a client. */
   function isClientOf(owner, node) {
     if (owner.flags & ts.TypeFlags.Any) return false;
     const type = member(owner, "clockify", node);
-    return !type || isWorkspaceType(type);
+    return !type || isWorkspaceType(type) || isNamedClient("clockify", type);
   }
   const packages = new Map();
   /** The name of the package that holds a file. */
@@ -531,7 +587,7 @@ function analyse(ts, directory, catalog, library = false) {
           : [undefined],
     );
   }
-  /** The reason in a `// <tag>: <reason>` comment on the line above a node or above its statement, empty when it gives none. */
+  /** The reason in a `// <tag>: <reason>` comment above a node or above its statement, empty when it gives none. */
   function escapeReason(node, tag) {
     const file = node.getSourceFile();
     const starts = file.getLineStarts();
@@ -539,11 +595,19 @@ function analyse(ts, directory, catalog, library = false) {
     while (statement.parent && !ts.isStatement(statement))
       statement = statement.parent;
     for (const start of [node.getStart(), statement.getStart()]) {
-      const { line } = file.getLineAndCharacterOfPosition(start);
-      const above = file.text.slice(starts[line - 1] ?? 0, starts[line]);
-      const found = /^\s*\/\/\s*([\w-]+):(.*)$/.exec(above.trimEnd());
-      if (found?.[1] === tag)
-        return givesReason(found[2]) ? found[2].trim() : "";
+      let { line } = file.getLineAndCharacterOfPosition(start);
+      // Several comments can stand above one call, and a reason can go on in the lines below its tag.
+      for (let rest = ""; line > 0; line--) {
+        const above = file.text.slice(starts[line - 1], starts[line]).trim();
+        if (!above.startsWith("//")) break;
+        const text = above.slice(2).trim();
+        const found = commentTag.exec(text);
+        if (found?.[1] === tag) {
+          const reason = `${found[2].trim()} ${rest}`.trim();
+          return givesReason(reason) ? reason : "";
+        }
+        rest = found ? "" : `${text} ${rest}`.trim();
+      }
     }
   }
   /** Whether a name is the built-in one, not a declaration of the project. */
@@ -1215,6 +1279,8 @@ function analyse(ts, directory, catalog, library = false) {
         flow.leaves(node)
       )
         left.set(node, resourcesOf(node).named);
+      if ((key !== undefined || ts.isIdentifier(node)) && hidesClient(node))
+        unfollowed.set(node, handsOn);
       if (ts.isCallExpression(node)) {
         const declaration = checker.getResolvedSignature(node)?.declaration;
         const called = declaration && !own(declaration) && helper(declaration);
@@ -1233,7 +1299,7 @@ function analyse(ts, directory, catalog, library = false) {
               ...reading,
               at: where(node),
               ...(reading.decision === "period.timeZone" && {
-                wide: true,
+                accept: wideWindow,
                 reason: escapeReason(node, wideWindow.escape),
               }),
             });
@@ -1295,6 +1361,7 @@ function analyse(ts, directory, catalog, library = false) {
     zoneSource: zones.zoneSource,
     isReportRow,
     escapeReason,
+    callsTo: (called) => time?.callsTo(called) ?? [],
   });
   return {
     program,
@@ -1443,6 +1510,10 @@ function readHandler(
           timerReads.includes(operation) && !withoutTimers.includes(via),
       ),
   );
+  /** Whether a projection keeps running timers, so that a row of it can lack an end. */
+  const keepsTimers = Object.values(spec.projections ?? {}).some(
+    ({ running }) => running,
+  );
   for (const file of files) {
     const reached = analysis.reach(file);
     const clients = hook ? new Set(reached?.clients) : new Set();
@@ -1475,6 +1546,7 @@ function readHandler(
       const choice = spec.decisions?.[call.decision]?.choice;
       if (call.against && call.against !== choice) continue;
       if (timersToo && call.reading === "skipped") continue;
+      if (call.kept && !keepsTimers) continue;
       const place = `${call.decision} ${call.at}`;
       if (reported.has(place)) continue;
       reported.add(place);
@@ -1554,7 +1626,10 @@ function callFindings(
       code: "E_CALL_UNFOLLOWED",
       item: id,
       at,
-      message: `${id} ${what} a Clockify resource at ${at}, and the check cannot see which resource it is. ${way}`,
+      message:
+        what === handsOn
+          ? `${id} hands on ctx.clockify at ${at} to a place whose type says only its shape, so the check cannot see which operations run there. Give the place the type of ctx.clockify, or pass ctx.clockify to the function itself.`
+          : `${id} ${what} a Clockify resource at ${at}, and the check cannot see which resource it is. ${way}`,
     });
   for (const operation of declared) {
     // The stub of a webhook already calls its read, so a stub is unfinished whether or not it calls the operation.
@@ -1617,18 +1692,18 @@ function callFindings(
       { fact: `${id} calls ${operation} directly at ${at}.`, reason },
     );
   }
-  for (const { decision, reading, how, at, wide, reason } of shown) {
+  for (const { decision, reading, how, at, accept, reason } of shown) {
     const choice = spec.decisions?.[decision]?.choice;
     // A list of types can also be sorted out in the code, after a read of all. A rule of the add-on's own is in words.
     if (!choice || [reading, "chosen", "custom"].includes(choice)) continue;
     // Who logs the time is often the viewer: on a page of their own entries, both readings are one time zone.
     if (reading === "viewer" && choice === "user") continue;
     const finding = contradicted(id, decision, reading, how, choice, at);
-    if (wide) finding.message += ` ${wideWindow.advice}`;
+    if (accept) finding.message += ` ${accept.advice}`;
     report(finding, {
       fact: `${shows(id, decision, reading, how, at)}.`,
       reason,
-      escape: wideWindow.escape,
+      escape: accept?.escape,
     });
   }
   for (const item of timing) {

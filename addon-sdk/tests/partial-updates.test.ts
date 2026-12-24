@@ -33,6 +33,7 @@ const project = (body: string) =>
   `await ctx.clockify.projects.update({ projectId, body: ${body} });`;
 const members = (list: string) =>
   `await ctx.clockify.projects.updateMemberships({ projectId, body: { memberships: ${list} } });`;
+const rates = "the hourlyRate and costRate of the memberships that the record has";
 const estimate = (body: string) =>
   `await ctx.clockify.projects.updateEstimate({ projectId, body: ${body} });`;
 const bulk = (body: string) =>
@@ -99,6 +100,26 @@ describe("the check of an update that replaces a record", { timeout: 300_000 }, 
         "leaves out the memberships that the record has. Clockify can reset",
       ],
       [members("entries.map(({ userId }) => ({ userId }))"), "leaves out the memberships that"],
+      // Each member stays, and Clockify clears both rates of each one.
+      ...[
+        "[...project.memberships.map(({ userId }) => ({ userId })), { userId }]",
+        "[...new Set([...project.memberships.map((member) => member.userId), userId])].map((userId) => ({ userId }))",
+        "Array.from(project.memberships, ({ userId }) => ({ userId }))",
+      ].map((list) => [members(list), `leaves out ${rates}. Clockify can reset`] as const),
+      [
+        members("project.memberships.map(alone)"),
+        `leaves out ${rates}.`,
+        "const alone = ({ userId }: { userId: string }) => ({ userId });",
+      ],
+      [
+        members("alone(project.memberships)"),
+        `leaves out ${rates}.`,
+        "const alone = (all: readonly { userId: string }[]) => all.map(({ userId }) => ({ userId }));",
+      ],
+      [
+        members("project.memberships.map(({ userId, hourlyRate }) => ({ userId, hourlyRate }))"),
+        "leaves out the costRate of the memberships that the record has.",
+      ],
       [
         estimate('{ timeEstimate: { estimate: "PT10H", type: "MANUAL", active: true } }'),
         "leaves out timeEstimate.resetOption and budgetEstimate.",
@@ -107,6 +128,13 @@ describe("the check of an update that replaces a record", { timeout: 300_000 }, 
         bulk(
           'entries.map(({ id, timeInterval: { start } }) => ({ id, start, description: "New" }))',
         ),
+        "leaves out customFields, end, tagIds, taskId, and type.",
+      ],
+      // The same list, filled in a loop.
+      [
+        `const list: { id: string; start: string; description: string }[] = [];
+  for (const { id, timeInterval: { start } } of entries) list.push({ id, start, description: "New" });
+  ${bulk("list")}`,
         "leaves out customFields, end, tagIds, taskId, and type.",
       ],
       // Nothing shows where this body comes from.
@@ -156,6 +184,19 @@ describe("the check of an update that replaces a record", { timeout: 300_000 }, 
         ),
       ],
       [`const { memberships } = project;\n  ${members("memberships")}`],
+      ...[
+        "[...project.memberships.map((member) => ({ ...member })), { userId }]",
+        "project.memberships.map((member) => member.userId === userId ? { ...member, hourlyRate: { amount: 1 } } : member)",
+        "project.memberships.map(({ userId, hourlyRate, costRate }) => ({ userId, hourlyRate, costRate }))",
+        "project.memberships.flatMap((member) => (member.userId === userId ? [] : [member]))",
+        "[...new Map(project.memberships.map((member) => [member.userId, member])).values()]",
+        "[...project.memberships].slice(0, 5)",
+      ].map((list) => [members(list)] as const),
+      [
+        `const list: ({ id: string } & ReturnType<typeof timeEntryUpdate.body>)[] = [];
+  for (const entry of entries) list.push({ id: entry.id, ...timeEntryUpdate.body(entry, { description: "New" }) });
+  ${bulk("list")}`,
+      ],
       [estimate('projectEstimateBody(project, { timeEstimate: { estimate: "PT10H" } })')],
       [
         estimate(

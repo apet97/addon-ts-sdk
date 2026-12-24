@@ -8,13 +8,14 @@ const rules = "workflow/invariants.ts";
 
 /** What propose says about invariants with this code before the suite and in it, in a project with these other files. */
 async function proposed(
-  { before = "", inside = "" },
+  { before = "", inside = "", step = "() => undefined" },
   files: Record<string, string> = {},
+  own?: object,
 ): Promise<string> {
   const directory = await mkdtemp(join(tmpdir(), "proposal-invariants-"));
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
   await startAddonRequest({ directory, request: "Count the tags." });
-  const spec = {
+  const spec = own ?? {
     specVersion: 2,
     key: "tags",
     name: "Tags",
@@ -35,7 +36,7 @@ export const invariants = defineInvariants({
       return world.now() > 0;
     },
   }],
-  steps: [{ name: "wait", run: () => undefined }],
+  steps: [{ name: "wait", run: ${step} }],
 });
 `;
   for (const [name, text] of Object.entries({
@@ -119,4 +120,83 @@ it("accepts a setup that prepares Clockify, and one that needs the add-on", asyn
   // A setup may do its work before it returns.
   const inside = 'setup(world) { if (!world.app.jobs.accepting) throw new Error("closed"); },';
   expect(await proposed({ inside })).toBe("accepted");
+}, 300_000);
+
+const goals = {
+  specVersion: 2,
+  key: "goals",
+  name: "Goals",
+  description: "Keeps goals.",
+  runtime: "node",
+  store: "sqlite",
+  components: {
+    goals: {
+      type: "sidebar",
+      actions: { save: { body: { hours: "number" } } },
+      views: { rows: {} },
+    },
+  },
+};
+const working = (code: string) => `async (world) => { ${code} }`;
+const direct = `await world.action("/actions/save", { hours: 1 });
+  await world.clock.sendFromComponent("/views/rows");`;
+const world = 'import type { InvariantWorld } from "@apet97/clockify-addon-sdk/testing";\n';
+/** Sends an action or opens a view, as the method or the path says. */
+const chosen = {
+  "a helper with ?:": {
+    before: `const ask = (world: InvariantWorld, method: "GET" | "POST", path: string) =>
+  method === "POST" ? world.action(path, { hours: 1 }) : world.clock.sendFromComponent(path);`,
+    calls: (save: string) =>
+      `await ask(world, "POST", "${save}"); await ask(world, "GET", "/views/rows");`,
+  },
+  "a helper with an early return": {
+    before: `const ask = async (world: InvariantWorld, path: string) => {
+  if (path.startsWith("/actions/")) return world.action(path, { hours: 1 });
+  return world.clock.sendFromComponent(path);
+};`,
+    calls: (save: string) => `await ask(world, "${save}"); await ask(world, "/views/rows");`,
+  },
+  "a loop": {
+    before: "",
+    calls: (save: string) => `for (const path of ["${save}", "/views/rows"])
+      if (path.startsWith("/actions/")) await world.action(path, { hours: 1 });
+      else await world.clock.sendFromComponent(path);`,
+  },
+  "a loop over objects": {
+    before: "",
+    calls: (
+      save: string,
+    ) => `for (const { kind, path } of [{ kind: "page", path: "/components/goals" }, { kind: "action", path: "${save}" }])
+      if (kind === "action") await world.action(path, { hours: 1 });
+      else await world.clock.sendComponent(path);`,
+  },
+};
+
+it("accepts a helper or a loop that picks the call for each path", async () => {
+  expect(await proposed({ step: working(direct) }, {}, goals)).toBe("accepted");
+  for (const [name, { before, calls }] of Object.entries(chosen)) {
+    const said = await proposed(
+      { before: before && world + before, step: working(calls("/actions/save")) },
+      {},
+      goals,
+    );
+    expect(said, name).toBe("accepted");
+  }
+}, 300_000);
+
+it("still rejects a path that fits no call, and one that nothing keeps from the wrong call", async () => {
+  for (const [name, { before, calls }] of Object.entries(chosen)) {
+    const said = await proposed(
+      { before: before && world + before, step: working(calls("/actions/sve")) },
+      {},
+      goals,
+    );
+    expect(said, name).toContain("/actions/sve");
+  }
+  for (const code of [
+    'for (const path of ["/actions/save", "/views/rows"]) await world.action(path, { hours: 1 });',
+    'if (world.now() > 0) for (const path of ["/actions/save", "/views/rows"]) await world.action(path, { hours: 1 });',
+    'if (world.now() > 0) await world.action("/views/rows");',
+  ])
+    expect(await proposed({ step: working(code) }, {}, goals), code).toContain("/views/rows");
 }, 300_000);

@@ -202,6 +202,23 @@ export const message = (now: number): DeliveryMessage =>
       ["E_OUTSIDE_ADDRESS", "src/lib/report.ts:8"],
       ["E_OUTSIDE_ADDRESS", "src/lib/report.ts:9"],
     ]);
+
+    // The same for an address in the options of a helper.
+    for (const [address, places] of [
+      ["https://hooks.example.com/a", ["src/handlers/jobs.send.ts:4"]],
+      ["/a", []],
+    ] as const) {
+      const { findings: optional } = await check(
+        outside,
+        `return message(ctx.deliver, { id: "1", url: "${address}" });`,
+        `import type { Deliver } from "@apet97/clockify-addon-sdk/define";
+export const message = (deliver: Deliver, { id, url }: { readonly id: string; readonly url: string }) =>
+  deliver("hook", { id, to: url, body: {} });
+`,
+      );
+      const written = optional.filter(({ code }) => code === "E_OUTSIDE_ADDRESS");
+      expect(written.map(({ at }) => at)).toEqual(places);
+    }
   });
 
   it("need readAnswer when they go to the Slack Web API, which answers 200 for a failure too", async () => {
@@ -526,6 +543,15 @@ export const typed: DeliveryMessage = plain;
       ],
       spread: [
         `const more: RequestInit = {};\n  await ctx.outside.chat.fetch("/x", { method: "GET", ...more });`,
+        ["E_RAW_SEND"],
+      ],
+      // The method after the spread wins.
+      spreadBefore: [
+        `const more: RequestInit = {};\n  await ctx.outside.chat.fetch("/x", { ...more, method: "GET" });`,
+        [],
+      ],
+      spreadPost: [
+        `const more: RequestInit = {};\n  await ctx.outside.chat.fetch("/x", { ...more, method: "POST" });`,
         ["E_RAW_SEND"],
       ],
       renamed: [

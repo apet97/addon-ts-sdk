@@ -3,7 +3,7 @@ node_modules/
 .dev.vars*
 .wrangler*/
 *.sqlite*
-coverage/
+/coverage/
 dist/
 .planted-*/
 workflow/verified.json

@@ -15,7 +15,7 @@ import {
   type ShapeName,
 } from "create-clockify-addon";
 import { workflowRunsInvariants } from "../../create-clockify-addon/src/approval.mjs";
-import { shapes } from "../../create-clockify-addon/src/shapes.mjs";
+import { askedIn, requestText, shapes } from "../../create-clockify-addon/src/shapes.mjs";
 
 const repository = resolve(import.meta.dirname, "../..");
 const creator = join(repository, "create-clockify-addon/bin/create-clockify-addon.mjs");
@@ -124,6 +124,39 @@ describe("a new add-on from a shape", { timeout: 900_000 }, () => {
     );
     expect(ask).not.toContain("period.entryTypes");
     expect(take).not.toContain("questions.");
+  });
+
+  it("tells the questions that the request itself raises when it creates the add-on", async () => {
+    const directory = await empty();
+    const request =
+      "A report of overtime per week against a budget, with the amount to bill in the currency of the client.";
+    const options = { directory, shape: "team-report", request } as const;
+    const { open, decisions } = await createFromShape(options);
+    expect(open).toEqual(
+      expect.arrayContaining(["money.amount", "money.currency", "limits.budget"]),
+    );
+    const proposal = await proposeAddon({ directory });
+    const asked = proposal.decisions.filter(({ open }) => open).map(({ id }) => id);
+    expect(open.toSorted()).toEqual(asked.toSorted());
+    expect(decisions.filter(({ open }) => open)).toHaveLength(open.length);
+    const words = [join(directory, "new"), "--shape", "team-report", "--request", request];
+    const { stdout } = spawnSync(process.execPath, [creator, ...words], { encoding: "utf8" });
+    for (const id of open) expect(stdout, id).toContain(id);
+  });
+
+  it("takes only a heading of its own off a request", () => {
+    for (const [request, kept] of [
+      ["# Request\n\nShow hours.\n", "Show hours."],
+      ["# Request \r\nShow hours.", "Show hours."],
+      ["Show hours.", "Show hours."],
+      ["# Request: weekly report\n\nShow hours.", "# Request: weekly report\n\nShow hours."],
+      ["# Requests from payroll\n\nShow hours.", "# Requests from payroll\n\nShow hours."],
+      ["# Requested change", "# Requested change"],
+    ] as const) {
+      const text = requestText(request);
+      expect(text, request).toBe(`# Request\n\n${kept}\n`);
+      expect(askedIn(text), request).toBe(kept);
+    }
   });
 
   it("proposes with its open questions and refuses the approval until they are decided", async () => {

@@ -43,6 +43,7 @@ async function projectWith(steps = `node --import ${tsx} --test tests/invariants
   await write(folder, {
     "package.json": JSON.stringify({ type: "module", scripts: { "verify:steps": steps } }),
     "src/handler.ts": "export const answer = 1;\n",
+    "src/coverage/rate.ts": "export const rate = 1;\n",
     "tests/invariants.test.ts": `import { test } from "node:test";\ntest("rules", () => console.log("${HELD}"));\n`,
     "node_modules/.package-lock.json": "{}\n",
     ...kit("@apet97/clockify-addon-sdk"),
@@ -78,6 +79,7 @@ describe("the record of the last green npm run verify", () => {
   const kit = "node_modules/@apet97/clockify-addon-sdk";
   it.each<[string, (folder: string) => Promise<unknown>]>([
     ["a changed source file", (at) => appendFile(join(at, "src/handler.ts"), " ")],
+    ["a changed file in src/coverage", (at) => appendFile(join(at, "src/coverage/rate.ts"), " ")],
     ["a new file", (at) => write(at, { "src/new.ts": "" })],
     ["a deleted file", (at) => rm(join(at, "src/handler.ts"))],
     ["a changed test", (at) => appendFile(join(at, "tests/invariants.test.ts"), "\n")],

@@ -42,7 +42,7 @@ const {
 } = await import("../src/index.mjs");
 const { impactLines } = await import("../src/impact.mjs");
 const { nextSteps } = await import("../src/next-steps.mjs");
-const { openLine, openQuestions, whoAnswers } =
+const { neverAsked, openLine, openQuestions, whoAnswers } =
   await import("../src/open-questions.mjs");
 const { shownFile, verifyProject } = await import("../src/last-verify.mjs");
 const { complete, plantedCheck, provesMiss } =
@@ -426,8 +426,11 @@ try {
             await readFile(join(result.directory, "addon.spec.json"), "utf8"),
           ),
         ),
+        neverAsked(result.decisions),
         ...(await nextSteps(result.directory)),
-      ].join("\n"),
+      ]
+        .filter((line) => line !== undefined)
+        .join("\n"),
     );
   } else if (values.studio) {
     const port = values.port === undefined ? undefined : Number(values.port);

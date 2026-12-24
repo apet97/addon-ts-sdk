@@ -73,16 +73,93 @@ const bare = (text) =>
     (part) => (part.startsWith('"') ? part : part.startsWith("'") ? "''" : " "),
   );
 
-/** Whether the column list of a CREATE TABLE has a workspace_id. A key or a reference that names one is no column. */
-function declares(rest, tables) {
-  const list = /^\s*\(([\s\S]*)\)/.exec(rest)?.[1];
-  // Without a list, the columns come from a query or from another table.
-  if (list === undefined) return new RegExp(column, "i").test(rest);
-  let flat = list;
-  for (let last; last !== flat;) {
-    last = flat;
-    flat = flat.replace(/\([^()]*\)/g, " ");
+/** A text with each part in brackets as a number, and the parts. */
+function folded(text) {
+  const parts = [];
+  for (let last; last !== text;) {
+    last = text;
+    text = text.replace(
+      /\(([^()]*)\)/g,
+      (_, part) => `\u0001${parts.push(part) - 1}\u0002`,
+    );
   }
+  return { text, parts };
+}
+const part = String.raw`\u0001(\d+)\u0002`;
+const source = new RegExp(
+  String.raw`^\s*(?:LATERAL\s+|ONLY\s+)?(?:${part}|${name})(?:\s+(?:AS\s+)?("[^"]+"|[\w$]+))?`,
+  "i",
+);
+const withQuery = new RegExp(
+  String.raw`^\s*(?:WITH\s+(?:RECURSIVE\s+)?|,\s*)("[^"]+"|[\w$]+)\s*(?:${part})?\s*AS\s+(?:(?:NOT\s+)?MATERIALIZED\s+)?${part}`,
+  "i",
+);
+const lastColumn = new RegExp(String.raw`(?:^|[\s.])${column}\s*$`, "i");
+
+/** Whether a query gives a workspace_id: its select list names it, or takes each column of a table that has one. */
+function selects({ text, parts }, tables) {
+  const inside = (index, known) =>
+    selects({ text: parts[index], parts }, known);
+  const known = new Map(tables);
+  for (let found; (found = withQuery.exec(text));) {
+    const [whole, called, columns, body] = found;
+    known.set(
+      plain(called),
+      columns === undefined
+        ? inside(body, known)
+        : new RegExp(column, "i").test(parts[columns]),
+    );
+    text = text.slice(whole.length);
+  }
+  const [, only] = new RegExp(String.raw`^\s*${part}`).exec(text) ?? [];
+  if (only !== undefined) return inside(only, known);
+  const [, whole] =
+    new RegExp(String.raw`^\s*TABLE\s+(?:ONLY\s+)?${name}`, "i").exec(text) ??
+    [];
+  if (whole) return known.get(plain(whole)) === true;
+  // The first query of a UNION names the columns.
+  const [first] = text.split(/\b(?:UNION|INTERSECT|EXCEPT)\b/i);
+  const [, list, from = ""] =
+    /^\s*SELECT\b([\s\S]*?)(?:\bFROM\b([\s\S]*))?$/i.exec(first) ?? [];
+  if (list === undefined) return false;
+  const sources = from
+    .split(/\b(?:WHERE|GROUP|HAVING|WINDOW|ORDER|LIMIT|OFFSET|FETCH|FOR)\b/i)[0]
+    .split(/,|\b(?:(?:NATURAL|LEFT|RIGHT|FULL|INNER|OUTER|CROSS)\s+)*JOIN\b/i)
+    .flatMap((text) => {
+      const [, index, table, alias] = source.exec(text) ?? [];
+      if (index === undefined && !table) return [];
+      const other = alias && !/^(?:ON|USING)$/i.test(alias) && alias;
+      return {
+        called: plain(other || table || ""),
+        scoped:
+          index === undefined
+            ? known.get(plain(table)) === true
+            : inside(index, known),
+      };
+    });
+  return list.split(",").some((item) => {
+    const [, of] = /(?:^|\s)(?:((?:"[^"]+"|[\w$]+))\s*\.\s*)?\*\s*$/.exec(
+      item,
+    ) ?? [item, false];
+    if (of === false) return lastColumn.test(item);
+    return sources.some(
+      ({ called, scoped }) => scoped && (!of || called === plain(of)),
+    );
+  });
+}
+
+/** Whether a new table has a workspace_id. A key or a reference that names one in its column list is no column. */
+function declares(rest, tables) {
+  const { text, parts } = folded(rest);
+  const [, index] = new RegExp(String.raw`^\s*${part}`).exec(text) ?? [];
+  // Without a list, the columns come from a query, or from another table as in PARTITION OF.
+  if (index === undefined) {
+    const [, query] = /\bAS\b([\s\S]*)$/i.exec(text) ?? [];
+    return query === undefined
+      ? new RegExp(column, "i").test(rest)
+      : selects({ text: query, parts }, tables);
+  }
+  const flat = parts[index];
   const [, copied] = like.exec(flat) ?? [];
   return (
     (copied !== undefined && tables.get(plain(copied)) === true) ||

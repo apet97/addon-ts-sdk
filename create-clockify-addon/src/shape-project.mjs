@@ -51,16 +51,21 @@ export async function createFromShape({
     recursive: true,
     filter: (source) => relative(folder, source) !== workflowFiles.spec,
   });
-  // The project has its invariants now, so it gets their test, and its lint and its type check read them.
-  await generateFromSpec({ ...dependencies, directory: target });
   if (text !== undefined)
     await writeFile(
       join(target, workflowFiles.request),
       await formatted(workflowFiles.request, text),
     );
+  // The project has its invariants now, so it gets their test, and its lint and its type check read them. It has its
+  // request too, which can raise questions that the shape does not have.
+  const { decisions } = await generateFromSpec({
+    ...dependencies,
+    directory: target,
+  });
   return {
     ...result,
+    decisions,
     shape,
-    open: result.decisions.filter(({ open }) => open).map(({ id }) => id),
+    open: decisions.filter(({ open }) => open).map(({ id }) => id),
   };
 }

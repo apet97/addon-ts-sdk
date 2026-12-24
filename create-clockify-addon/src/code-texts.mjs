@@ -25,6 +25,29 @@ export function textReader({ ts, checker, own }) {
     const found = symbol?.valueDeclaration;
     return found && own(found) ? found : undefined;
   };
+  /** The assignments to variables in a file: what gets a value, and the value. */
+  const assignments = new Map();
+  function assignedTo(declaration) {
+    const file = declaration.getSourceFile();
+    if (!assignments.has(file)) {
+      const found = [];
+      const collect = (node) => {
+        if (
+          ts.isBinaryExpression(node) &&
+          ts.isIdentifier(node.left) &&
+          node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+          node.operatorToken.kind <= ts.SyntaxKind.LastAssignment
+        )
+          found.push([declarationOf(node.left), node.right]);
+        ts.forEachChild(node, collect);
+      };
+      collect(file);
+      assignments.set(file, found);
+    }
+    return assignments
+      .get(file)
+      .flatMap(([target, value]) => (target === declaration ? [value] : []));
+  }
   function textsOf(node, seen = new Set()) {
     node = bare(node);
     if (!node || seen.has(node)) return [unknown];
@@ -60,8 +83,18 @@ export function textReader({ ts, checker, own }) {
     if (literals.every((item) => item.isStringLiteral()))
       return literals.map(({ value }) => value);
     const declaration = ts.isIdentifier(node) && declarationOf(node);
-    if (declaration && ts.isVariableDeclaration(declaration))
-      return textsOf(declaration.initializer, seen);
+    if (declaration && ts.isVariableDeclaration(declaration)) {
+      const later = assignedTo(declaration);
+      if (!later.length) return textsOf(declaration.initializer, seen);
+      // The code builds the text in steps, and not each step always runs. One text with all the parts stands for it.
+      if (seen.has(declaration)) return [""];
+      seen.add(declaration);
+      return join(
+        [declaration.initializer ?? [], ...later]
+          .flat()
+          .map((part) => textsOf(part, seen)),
+      );
+    }
     // `["a", "b"].map((id) => …)`: the parameter has each value of the list.
     if (
       declaration &&
@@ -83,7 +116,9 @@ export function textReader({ ts, checker, own }) {
     node = bare(node);
     const declaration = node && ts.isIdentifier(node) && declarationOf(node);
     if (declaration && ts.isVariableDeclaration(declaration))
-      return listOf(declaration.initializer);
+      return assignedTo(declaration).length
+        ? undefined
+        : listOf(declaration.initializer);
     return node &&
       ts.isArrayLiteralExpression(node) &&
       !node.elements.some(ts.isSpreadElement)

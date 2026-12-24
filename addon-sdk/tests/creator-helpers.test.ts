@@ -404,6 +404,46 @@ export default handler;
   );
 
   it(
+    "reads each comment above one call, in any order, and a reason of two lines",
+    async () => {
+      const firstPage = window.replace('"page-size": 1', '"page-size": 50');
+      const raw = "raw-time-window: the import replays a recorded request";
+      const page = "first-page: one page holds the day";
+      for (const lines of [
+        [raw, page],
+        [page, raw],
+        [`${page},`, "because nobody logs more", raw, "as it was sent"],
+        ["The week of the viewer.", raw, page],
+      ]) {
+        const above = lines.map((line) => `  // ${line}\n`).join("");
+        const directory = await addon([entryList], direct(firstPage, above));
+        const { findings, escapes } = await checkAddonScopes({ directory });
+        expect(findings, above).toEqual([]);
+        const reasons = Object.fromEntries(escapes.map(({ code, reason }) => [code, reason]));
+        const long = lines.length === 4 && lines[3] === "as it was sent";
+        expect(reasons, above).toEqual({
+          E_RAW_TIME_WINDOW: `the import replays a recorded request${long ? " as it was sent" : ""}`,
+          E_FIRST_PAGE: `one page holds the day${long ? ", because nobody logs more" : ""}`,
+        });
+      }
+      // The comment of another line, and one without a reason, accept nothing.
+      for (const above of [
+        `  // ${raw}\n\n  // ${page}\n`,
+        `  // ${page}\n  // raw-time-window:\n`,
+        `  // raw-time-window:\n  // ${page}\n`,
+      ]) {
+        const directory = await addon([entryList], direct(firstPage, above));
+        const { findings } = await checkAddonScopes({ directory });
+        expect(
+          findings.map(({ code }) => code),
+          above,
+        ).toEqual(["E_RAW_TIME_WINDOW"]);
+      }
+    },
+    timeoutMs,
+  );
+
+  it(
     "rejects a raw-time-window comment without a reason, or one that is not directly above",
     async () => {
       const empty = await checkAddonScopes({

@@ -33,9 +33,12 @@ const packages = [
   "@apet97/clockify115-testkit",
   "create-clockify-addon",
 ];
-/** What a run leaves behind. A build in dist counts, because a test can read it. */
+/**
+ * What a run leaves behind. A build in dist counts, because a test can read it. Only the folder coverage at the top is a
+ * report: src/coverage is code.
+ */
 const leftovers =
-  /^(?:node_modules|coverage|\.git|\.wrangler.*|\.planted-.*|\.workflow-invariants-.*|.*\.sqlite.*)$/;
+  /^coverage$|(?:^|\/)(?:node_modules|\.git|\.wrangler[^/]*|\.planted-[^/]*|\.workflow-invariants-[^/]*|[^/]*\.sqlite[^/]*)$/;
 /** This record and the one of the workflow. No test reads them. */
 const records = [recordFile, "workflow/verified.json"];
 
@@ -44,8 +47,8 @@ async function filesBelow(root, leftOut, folder = "") {
   const entries = await readdir(join(root, folder), { withFileTypes: true });
   const found = [];
   for (const entry of entries.sort((a, b) => (a.name < b.name ? -1 : 1))) {
-    if (leftOut.test(entry.name)) continue;
     const name = folder ? `${folder}/${entry.name}` : entry.name;
+    if (leftOut.test(name)) continue;
     if (entry.isDirectory())
       found.push(...(await filesBelow(root, leftOut, name)));
     else if (statSync(join(root, name)).isDirectory())
@@ -96,7 +99,10 @@ async function digestOf(directory) {
     const folder = packageFolder(name, directory);
     add(name, folder ?? "");
     if (folder)
-      for (const file of await filesBelow(folder, /^(?:node_modules|\.git)$/))
+      for (const file of await filesBelow(
+        folder,
+        /(?:^|\/)(?:node_modules|\.git)$/,
+      ))
         add(file, await readFile(join(folder, file)));
   }
   return hash.digest("hex");

@@ -238,7 +238,8 @@ shows the new state. The generated page draws a form for each other action.
 only a caller outside the pages uses the action, name that caller in `calledBy`
 of the action in the spec. The proposal shows it. `--check` reports `E_FIELD_EMPTY`
 for a form field that a person may leave empty when the `body` of its action refuses
-an empty one: declare `string?`, or give the field `required: true`. It reports
+an empty one: declare `string?`, or give the field `required: true`. The page does
+not send a `readOnly` field at all: use `hidden()` for a value that nobody changes. It reports
 `E_DATE_TYPED` for a text field that asks for a day as YYYY-MM-DD: use `date()`. It reports
 `E_BODY_UNDECLARED` when the form of an action has a field that the `body` in the
 spec does not declare: the kit drops such a field. A form with a `secret` field
@@ -354,7 +355,7 @@ derive the exact sorted set from all handlers. If supplied, it must match.
 | `E_WEBHOOK_MODE`                                   | Remove `mode: "once"`. The event can repeat an earlier body for a new change. Read the record again in the handler.                                                                                                                                                                     |
 | `E_SCOPE_MISSING`, `E_SCOPE_UNUSED`                | Add the scope required by the named operation or remove the unused scope.                                                                                                                                                                                                               |
 | `E_SCOPE_CHECK_UNAVAILABLE`                        | The check cannot read the handlers: `typescript` is missing, or it cannot resolve the kit or the client from `src`. Run `npm install` in the project.                                                                                                                                   |
-| `E_CALL_UNFOLLOWED`                                | The check cannot see which resource the code uses. Write it by its name in a direct call of the function, or pass `ctx.clockify`.                                                                                                                                                       |
+| `E_CALL_UNFOLLOWED`                                | The check cannot see which resource the code uses. Write it by its name in a direct call of the function, or pass `ctx.clockify`. A type of your own for a place that gets the client must be the type of `ctx.clockify`.                                                               |
 | `E_CALL_DYNAMIC`                                   | A handler picks a Clockify operation by a computed name. Call each operation by its name, so that the check can prove the scopes.                                                                                                                                                       |
 | `E_RAW_TIME_WINDOW`                                | Read time entries with the helper the message names. Clockify reads a direct call's `start` and `end` on the caller's clock.                                                                                                                                                            |
 | `E_DECISION_CONTRADICTED`                          | The code shows another reading than `decisions` in the spec records. Change the code, or change the decision and get a new approval.                                                                                                                                                    |
@@ -643,8 +644,8 @@ that a tool can read. The checks are:
   Clockify, or when a row about it changes in a table of the add-on and no call
   for the member named the record. `forOthers` of the action in the spec gives
   the reason when this is meant. The check takes the fields from `body` of the
-  action. When the spec does not declare them, it sends the forms that the owner
-  sees on the pages. An action is a warning when no page has a form for it, or
+  action. When the spec does not declare them, or the action refuses each value, it
+  sends the forms that the owner sees on the pages. An action is a warning when no page has a form for it, or
   when it refuses every value that the check enters.
 - `components.managers`: each page and view for everyone opens for the owner, a
   member and a team manager. One that answers an error only to the team manager
@@ -736,6 +737,8 @@ that a tool can read. The checks are:
   compares the record before and after each update, and names the values.
 - `input.wrong`: no page, view or action answers HTTP 500 to a missing field, a
   wrong type, a very long text, a body that is no JSON object or a wrong query.
+  The query has the parameters that the code reads and the fields of the filters
+  that a page shows, all wrong together and each one alone.
   Another answer, such as 503 with a reason, passes.
 - `pages.outage`: each page opens while every call to Clockify answers 500, and
   while it answers 429. The kit answers for a page that lets Clockify's error
@@ -932,14 +935,14 @@ The generator writes the choices to `src/generated/decisions.ts` for the project
 `npm run spec:check` reports `E_DECISION_CONTRADICTED` for code that shows another answer than the spec
 records. It judges what the code writes out, and not a value that the code gets later. It compares:
 
-| Decision                   | What the check looks at                                                                                                                                                                                                                                                                               |
-| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `period.timeZone`          | The time zone that `ctx.days`, `dayWindow`, `startOfDayIn`, `localPeriod` or a report request gets. `"UTC"` in a request whose bounds are exact instants passes.                                                                                                                                      |
-| `period.weekStart`         | The `weekStart` of `localPeriod` and of a report request. `localPeriod` without it starts a week on Monday.                                                                                                                                                                                           |
-| `period.runningTimers`     | With `skipped`: the clock in place of the end that a timer lacks, and a read with `running: true` in code that never looks for an entry without an end. With `counted`: `timeEntriesIn` without `running: true`, and an add-on that knows time only from reports or from a projection without timers. |
-| `period.entryTypes`        | The `types` of `timeEntriesIn`. With `work` also the rows of a detailed report, when no code looks at their `type`.                                                                                                                                                                                   |
-| `period.rounding`          | The `rounding` of a report request. With `clockify`, `rounding: false` passes when the project rounds the hours itself.                                                                                                                                                                               |
-| `records.archivedProjects` | The `archived` of a report request. `false` leaves out the time on archived projects, and `true` reads nothing else.                                                                                                                                                                                  |
+| Decision                   | What the check looks at                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `period.timeZone`          | The time zone that `ctx.days`, `dayWindow`, `startOfDayIn`, `localPeriod` or a report request gets. `"UTC"` in a request whose bounds are exact instants passes.                                                                                                                                                                                                                                                                          |
+| `period.weekStart`         | The `weekStart` of `localPeriod` and of a report request. `localPeriod` without it starts a week on Monday.                                                                                                                                                                                                                                                                                                                               |
+| `period.runningTimers`     | With `skipped`: the clock in place of the end that a timer lacks, also of a row of a projection, unless the code skips the timers before it counts or a `// running-timers: <reason>` comment accepts it. A read with `running: true` in code that never looks for an entry without an end. With `counted`: `timeEntriesIn` without `running: true`, and an add-on that knows time only from reports or from a projection without timers. |
+| `period.entryTypes`        | The `types` of `timeEntriesIn`. With `work` also the rows of a detailed report, when no code looks at their `type`.                                                                                                                                                                                                                                                                                                                       |
+| `period.rounding`          | The `rounding` of a report request. With `clockify`, `rounding: false` passes when the project rounds the hours itself.                                                                                                                                                                                                                                                                                                                   |
+| `records.archivedProjects` | The `archived` of a report request. `false` leaves out the time on archived projects, and `true` reads nothing else.                                                                                                                                                                                                                                                                                                                      |
 
 `ctx.days` without a time zone and `ctx.timeZone` hold the zone of the viewer's token, which is UTC for a
 workspace owner, so they do not count as `viewer`: take the zone from `viewerCalendar`. That zone also

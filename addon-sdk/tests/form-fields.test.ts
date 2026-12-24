@@ -8,7 +8,7 @@ const repository = resolve(import.meta.dirname, "../..");
 
 /** The forms of a page with an action for each entry, whose body and field are those of the entry. */
 async function findings(
-  cases: Record<string, readonly [type: string | undefined, field: string]>,
+  cases: Record<string, readonly [type: string | undefined, field: string, values?: string]>,
   wanted = "E_FIELD_EMPTY",
 ) {
   const directory = await mkdtemp(join(tmpdir(), "form-fields-"));
@@ -30,8 +30,8 @@ async function findings(
   });
   await symlink(join(repository, "node_modules"), join(directory, "node_modules"), "junction");
   const forms = Object.entries(cases).map(
-    ([id, [, field]]) =>
-      `form({ id: "${id}", action: "/actions/${id}", fields: [${field}], submit: "Save", values: {} } as never)`,
+    ([id, [, field, values = "{}"]]) =>
+      `form({ id: "${id}", action: "/actions/${id}", fields: [${field}], submit: "Save", values: ${values} } as never)`,
   );
   await writeFile(
     join(directory, "src/handlers/components.panel.ts"),
@@ -41,6 +41,7 @@ import { defineComponent } from "@apet97/clockify-addon-sdk/ui/component";
 import type { ComponentHandler } from "../generated/handlers.js";
 import { page } from "../generated/pages.js";
 const limit = text({ id: "value", name: "Limit" });
+const kept: Record<string, string> = { value: "" };
 const needed = (required: boolean) => text({ id: "value", name: "Limit", required });
 const handler: ComponentHandler<"components.panel"> = defineComponent({
   ...page("components.panel"),
@@ -53,6 +54,9 @@ export default handler;
   return report.findings.filter(({ code }) => code === wanted);
 }
 
+const choice = (value: string, options: string) =>
+  `dropdown({ id: "value", name: "Unit", value: ${value}, allowedValues: ${options} })`;
+
 it("refuses a field that a person may leave empty when its action needs a value", async () => {
   const refused = {
     text: ["string", 'text({ id: "value", name: "Limit" })'],
@@ -62,6 +66,14 @@ it("refuses a field that a person may leave empty when its action needs a value"
     day: ["date", 'date({ id: "value", name: "Until" })'],
     hours: ["number", 'number({ id: "value", name: "Hours", value: 8 })'],
     choice: ["string", 'dropdown({ id: "value", name: "Who", value: "", allowedValues: ["a"] })'],
+    gone: ["string", choice('"weeks"', '["hours", "days"]')],
+    clear: ["string", choice('"hours"', '["", "hours"]')],
+    long: ["string", choice('"1"', '["1", "2", "3", "4", "5", "6", "7", "8"]')],
+    saved: ["string", choice('"hours"', '["hours", "days"]'), '{ value: "weeks" }'],
+    spread: ["string", choice('"hours"', '["hours", "days"]'), "{ ...kept }"],
+    // The page does not send a field that is read-only.
+    fixed: ["string", 'text({ id: "value", name: "Limit", value: "8", readOnly: true })'],
+    both: ["string", 'text({ id: "value", name: "Limit", required: true, readOnly: true })'],
   } as const;
   const accepted = {
     optional: ["string?", 'text({ id: "value", name: "Limit" })'],
@@ -73,7 +85,9 @@ it("refuses a field that a person may leave empty when its action needs a value"
     // These always send a value.
     box: ["boolean", 'checkbox({ id: "value", name: "Weekends", value: false })'],
     record: ["string", 'hidden({ id: "value", value: "42" })'],
-    fixed: ["string", 'text({ id: "value", name: "Limit", value: "8", readOnly: true })'],
+    fixedOptional: ["string?", 'text({ id: "value", name: "Limit", value: "8", readOnly: true })'],
+    // One of these radio buttons is always selected.
+    unit: ["string", choice('"hours"', '["hours", "days"]')],
     // An empty secret keeps the saved one, which the action must know anyway.
     token: ["string", 'secret({ id: "value", name: "Token", set: false })'],
     // The code does not show whether a person must fill it in.
@@ -85,6 +99,11 @@ it("refuses a field that a person may leave empty when its action needs a value"
   expect(found.map(({ item }) => item)).toEqual(
     Object.keys(refused).map((id) => `components.panel.actions.${id}`),
   );
+  const locked = found.filter(({ message }) => message.includes("because it is readOnly"));
+  expect(locked.map(({ item }) => item)).toEqual(
+    ["fixed", "both"].map((id) => `components.panel.actions.${id}`),
+  );
+  expect(locked[0]!.message).toContain("hidden({ id, value })");
   const { message } = found[0]!;
   expect(message).toContain("src/handlers/components.panel.ts:");
   expect(message).toContain('Write "value": "string?" in addon.spec.json');

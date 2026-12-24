@@ -12,6 +12,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   `https://example.com/addons/rates` sent Clockify to another place on that host, and the installation went nowhere. The
   add-on now does not start and says so, and `--deploy` stops before it replaces the Worker. Migration: give the add-on
   its own host name.
+- `--check` and `--ready` find mistakes that they passed before, so a green add-on can fail: see the entries about
+  `E_OUTSIDE_ADDRESS`, `E_CALL_UNFOLLOWED`, `E_PARTIAL_UPDATE`, `E_BARE_WRITE`, `E_FIELD_EMPTY`, `actions.access` and
+  `input.wrong` under "Fixed". Each message says what to change.
 - `create-clockify-addon` has one generator. The first command of its README made a project without a spec, tests, a scope
   check or `verify`, so whoever took it worked without the checks of this kit. `create-clockify-addon <directory>` alone,
   or with `--runtime`, `--features`, `--schema-version` or `--plan`, now makes nothing and shows the two ways to start:
@@ -1696,6 +1699,59 @@ run local:new`. Before, it named an `npx` command for packages that npm does not
   as `examples/long-entry-flag` does; `--workflow verify` writes it on every passing run.
 - `create-clockify-addon --host --offline` was refused as an unknown option combination; `--offline` is accepted
   again.
+- `create-clockify-addon --check` reports `E_BARE_WRITE` in the `changed` handler of a projection too. Clockify sends its
+  delivery again after an error, as for a webhook, so such an add-on made an expense twice without a word from the check.
+- `--check` reads a query that the code builds in steps (`let text = "SELECT …"; text += " WHERE workspace_id = ?"`) with
+  all its steps. It read only the first one, so it refused a right query with `E_ROWS_UNSCOPED`.
+- `E_BODY_UNDECLARED` looks only at the body of the request. It also took `const { subject, body } = reminder()` for it.
+- The questions and risks of a proposal count an add-on that keeps the time entries in a projection. `period.lateTime` is
+  asked for a scheduled job that reads only the projection, `records.handEdits` for a write in `changed` or `reconciled`,
+  and a page or view that every person can open is a risk when only admins may see the hours. Before, the proposal said
+  nothing in these cases.
+- The answer `skipped` to `period.runningTimers` also counts for the rows of a projection: `row.endedAt ?? ctx.now()` in a
+  total fails `--check`. Code that skips each timer before it counts no longer fails, in whatever way it writes the skip,
+  and a `// running-timers: <reason>` comment accepts a clock that no total takes, as in a warning about a long timer.
+- A `type` of the add-on's own data, such as the lines of a message, no longer stands for the check that leaves breaks and
+  time off out of the rows of a detailed report. Only the `type` of a row does.
+- `actions.access` of `--ready` no longer passes an action that it could not try. An action whose declared body refused
+  every value is a warning. A handler that reads `ctx.request.body`, or gives `ctx` to a function of the project, is tried
+  with the forms of the pages, as one that reads `ctx.body`. Such an add-on passed although a plain member could change the
+  records of other people.
+- `input.wrong` of `--ready` sends a wrong value for each query parameter alone, beside all of them together, also for the
+  fields of a filter that the page shows, and for a view that reads a query which the spec does not declare. Before, a
+  page passed that checks one parameter and breaks on the next.
+- `E_PARTIAL_UPDATE` of `--check` also finds a member list that the code builds again from the user IDs, as in
+  `project.memberships.map(({ userId }) => ({ userId }))`: it keeps each member and clears the hourly and cost rate of all.
+  It also follows the bodies that `list.push(…)` adds to the list of a bulk update.
+- The planted bugs also find a helper that the code imports in single quotes, read a test script with a second command or
+  with an option such as `--test-reporter spec`, and run the tests in a folder of `tests/` that the script names. When
+  the only test of a place fails now and then, the report says so. Before, it counted such a bug as one that nobody can see.
+- `npm run workflow -- propose` accepts a helper or a loop of `workflow/invariants.ts` that picks the call for each path, as
+  in `method === "POST" ? world.action(path) : world.clock.sendFromComponent(path)`. A path that fits nothing in the spec
+  is still a finding.
+- A change in a source folder named `coverage`, such as `src/coverage`, ends the record of the last green `npm run verify`,
+  so `--ready` checks the add-on again. The generated `.gitignore` ignores only the folder `coverage` at the top. In an
+  existing project, `npm run regenerate` adds the line `/coverage/`; remove the line `coverage/` yourself when such a folder
+  is in `src`, because Git leaves its files out.
+- `--check` counts the calls in a helper that describes `ctx` or the client by shape, as in
+  `(ctx: { clockify: { tags: { list(…): … } } })`, and in a class that keeps the client in a constructor parameter. Before, it
+  passed an operation or a time window there that it refuses elsewhere. When the client goes into an object or a field
+  whose type says only its shape, the check reports `E_CALL_UNFOLLOWED`.
+- `--check` reads each comment above a call, so two comments such as `// raw-time-window:` and `// first-page:` can stand above
+  one call in any order, and a reason can go on in the next line.
+- `npm run regenerate` after a change of `store` also moves `tests/invariants.test.ts` to the new store, or names it when
+  you changed it. Before, it kept the test of the old store, and `npm test` failed.
+- For PostgreSQL, the proposal and `E_ROWS_UNSCOPED` of `--check` read the columns of `CREATE TABLE x AS SELECT …` from the
+  query, as for SQLite. A copy with `SELECT *` has the `workspace_id` of its source, and a query on it without the
+  workspace is a finding.
+- `--shape` with `--request` tells the questions that the request itself raises, as `npm run workflow -- propose` does. `open` and
+  `decisions` of `createFromShape` have them too. A request that starts with a heading such as `# Requests from payroll`
+  stays whole.
+- `--check` finds an address in the code (`E_OUTSIDE_ADDRESS`) and a service without an example answer (`E_OUTSIDE_ANSWERS`)
+  also when they reach the call through a class, an options object, a pattern or a list. Before, such an add-on could send
+  data to an address that its proposal does not name. `{ ...shared, method: "GET" }` is no `E_RAW_SEND` any more.
+- `E_FIELD_EMPTY` of `--check` also finds a `readOnly` field that the body of the action needs: the page does not send such
+  a field, so the action refused the form each time. It accepts a short `dropdown` whose first option is always selected.
 
 ### Maintainer tools
 

@@ -232,6 +232,45 @@ export default handler;
       expect(await found(right), right).toEqual([]);
   });
 
+  it("rejects one in the handler of a projection that gets each delivery", async () => {
+    const id = "projections.entries.changed";
+    const directory = await jobAddon(uses, {
+      projections: {
+        entries: {
+          source: "timeEntries",
+          fields: ["billable"],
+          running: false,
+          changed: { uses: ["expenses.create"] },
+        },
+      },
+    });
+    const found = async (body: string) => {
+      await writeFile(
+        join(directory, `src/handlers/${id}.ts`),
+        `import { writeOnce } from "@apet97/clockify-addon-sdk/define";
+import type { ProjectionChangedHandler } from "../generated/handlers.js";
+void writeOnce;
+const handler: ProjectionChangedHandler<"${id}"> = async (ctx) => {
+  const book = () =>
+    ctx.clockify.expenses.create({ userId: "${person}", date: "2026-12-16T00:00:00Z", categoryId: "${policyId}", projectId: "${policyId}", amount: 5 });
+  ${body}
+};
+export default handler;
+`,
+      );
+      const { findings } = await checkAddonScopes({ directory });
+      return findings.filter(({ code }) => code === "E_BARE_WRITE");
+    };
+    expect(await found("await book();")).toEqual([
+      expect.objectContaining({
+        item: id,
+        operation: "expenses.create",
+        message: expect.stringContaining("Clockify sends a failed delivery again"),
+      }),
+    ]);
+    expect(await found("await writeOnce(book);")).toEqual([]);
+  });
+
   it("judges a shared function by what the job does with it, and leaves an action alone", async () => {
     const directory = await jobAddon(uses, {
       actions: { give: { calledBy: "A script of the team.", accessLevel: "ADMINS", uses } },
