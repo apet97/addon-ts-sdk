@@ -24,6 +24,8 @@ import {
 import { bareWorld } from "./bare-world";
 
 const OTHER = "0000000000000000000000c7";
+const PROJECT = "0000000000000000000000a1";
+const TASK = "0000000000000000000000a2";
 /** The four repeats of a refused delivery that Clockify documents: the first three as measured, then one after 72 hours. */
 const DOCUMENTED_RETRY_MS = [60_000, 660_000, 1_860_000, 259_200_000];
 const base = {
@@ -997,6 +999,69 @@ describe("checkInvariants and the Clockify twin", { timeout: 60_000 }, () => {
     });
     expect(report.ok, formatInvariantReport(report)).toBe(true);
     expect(waits).toEqual(DOCUMENTED_RETRY_MS);
+  });
+
+  it("says in the trace why the emulator sent no event", async () => {
+    const heard = defineAddon({
+      ...base,
+      store: "sqlite",
+      webhooks: {
+        tasks: webhook({
+          events: "TASK_UPDATED",
+          async handler(ctx) {
+            await ctx.storage.put("tasks", "changed", true);
+          },
+        }),
+      },
+    });
+    const report = await checkInvariants({
+      ...bareWorld,
+      addon: heard,
+      emulator: {
+        plan: "ENTERPRISE",
+        seed: {
+          projects: [{ id: PROJECT, name: "Website" }],
+          tasks: [{ id: TASK, name: "Design", projectId: PROJECT }],
+        },
+      },
+      invariants: [],
+      settled: [
+        {
+          name: "the add-on hears of a new rate",
+          async check(world) {
+            world.compared(1, "a task");
+            const rows = await world.db.run(
+              sql("SELECT item_key FROM clockify_addon_data WHERE collection = 'tasks'", []),
+            );
+            return rows.length > 0;
+          },
+        },
+      ],
+      steps: [
+        {
+          name: "the owner sets the rate of a task",
+          async run(world) {
+            const { status } = await world.userFetch()(
+              `${world.clock.url}/workspaces/${world.workspaceId}/projects/${PROJECT}/tasks/${TASK}/hourly-rate`,
+              {
+                method: "PUT",
+                headers: { "x-api-key": "local", "content-type": "application/json" },
+                body: JSON.stringify({ amount: 5_000 }),
+              },
+            );
+            if (status !== 200) throw new Error(`The rate got ${status}.`);
+          },
+        },
+      ],
+      runs: 1,
+      length: 1,
+    });
+    expect(report.failures[0]?.message).toBe("the add-on hears of a new rate does not hold.");
+    expect(report.failures[0]!.trace).toContainEqual(
+      expect.stringMatching(
+        /^twin has no recording for the events after tasks\.\w+: No recording shows which events this change raises\./,
+      ),
+    );
   });
 });
 

@@ -8509,6 +8509,18 @@ export interface InvariantEmulator {
             readonly reason: string;
         };
     }[];
+    /**
+     * What the twin could not base on a recording. A `delivery` is an event with a body that the twin made up, or one that
+     * it sent or left out by its own choice. `event` is null when no recording shows the events of the change.
+     */
+    unrecorded?(): readonly ({
+        readonly kind: "request";
+    } | {
+        readonly kind: "delivery";
+        readonly event: string | null;
+        readonly change: string;
+        readonly reason: string;
+    })[];
     asUser(userId: string, options: {
         readonly settings: unknown;
         readonly scope?: unknown;

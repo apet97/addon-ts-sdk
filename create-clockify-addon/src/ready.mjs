@@ -16,7 +16,7 @@ import { lastVerify } from "./last-verify.mjs";
 import { watchTests } from "./own-tests.mjs";
 import { plantedCheck } from "./planted/report.mjs";
 import { checkPlantedBugs } from "./planted/run.mjs";
-import { removeFolder, run } from "./project-tools.mjs";
+import { load, removeFolder, run } from "./project-tools.mjs";
 import { AddonSpecError } from "./schema.mjs";
 import { checkAddonScopes } from "./scopes.mjs";
 import { checkGeneratedAddon } from "./spec.mjs";
@@ -135,6 +135,8 @@ export const readinessGuidance = {
   "jobs.requests":
     "local check: a job that starts every few minutes leaves requests for the pages with 300 people",
   webhooks: checklist + "#webhooks",
+  "webhooks.bodies":
+    "local check: a recording shows the body of each webhook event",
   "jobs.schedules": "local check: scheduled jobs start and succeed",
   "jobs.work": "local check: each job runs and calls Clockify",
   "jobs.messages":
@@ -173,6 +175,26 @@ const result = (id, failures, passed, failed, status = "fail") =>
   failures.length
     ? { id, status, message: `${failed} ${failures.join(", ")}.` }
     : { id, status: "pass", message: passed };
+
+/**
+ * The webhook events of the manifest whose body no recording shows. Every offline test of such an event uses a body that
+ * the emulator made up, so a test that passes says nothing about the fields that Clockify sends.
+ */
+export function madeUpBodies(directory, manifest) {
+  const sdk = load("@apet97/clockify115-sdk/webhook-codecs", directory);
+  const events = [
+    ...new Set((manifest.webhooks ?? []).map(({ event }) => event)),
+  ].filter((event) => sdk?.WEBHOOK_PAYLOAD_EVIDENCE[event] === "unverified");
+  return events.length
+    ? [
+        {
+          id: "webhooks.bodies",
+          status: "warn",
+          message: `No recording holds a body that Clockify sent for ${events.join(", ")}, so every offline test uses one that the emulator made up. Read the record again from Clockify in the handler, and do not rely on the fields of the body. Try the event in a real workspace.`,
+        },
+      ]
+    : [];
+}
 
 async function sources(directory, prefix = "src/") {
   const entries = await readdir(join(directory, prefix), {
@@ -641,6 +663,7 @@ export async function checkAddonReadiness(options = {}) {
     ...deployment(target, { wrangler, ignore }, parsed),
     keyRule(compiled.key, ", then run npm run regenerate"),
     listingRule(compiled),
+    ...madeUpBodies(directory, compiled),
     decisionsRule(parsed, decisions),
     ...(await testedRule(directory, parsed)),
     ...outsideCheck(parsed, directory, wrangler),

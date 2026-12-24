@@ -744,6 +744,11 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- `--ready` warns with `webhooks.bodies` when the add-on subscribes to a webhook event whose body no recording shows, such
+  as `USER_UPDATED` or `TIME_OFF_REQUEST_UPDATED`. Every offline test of such an event uses a body that the emulator made
+  up, and nothing said so. Read the record again from Clockify in the handler, and try the event in a real workspace.
+- The trace of a rule that `checkInvariants` found broken says when the emulator sent no event for a change, or one that
+  no recording shows, and why. Before, the rule failed without a reason when it waited for such an event.
 - `--ready` said that the emulator had "a measured answer for each request" also when an answer came from the behaviour
   model of the Clockify SDK, which is no recording. `twin.refusals` now says that the emulator refused no request, and
   names the operations that it answered from the model or by inference in the runtime checks, such as

@@ -220,6 +220,19 @@ export interface InvariantEmulator {
     /** Why the twin had no answer, on a request of the kind `unknown`. */
     readonly refusal?: { readonly reason: string };
   }[];
+  /**
+   * What the twin could not base on a recording. A `delivery` is an event with a body that the twin made up, or one that
+   * it sent or left out by its own choice. `event` is null when no recording shows the events of the change.
+   */
+  unrecorded?(): readonly (
+    | { readonly kind: "request" }
+    | {
+        readonly kind: "delivery";
+        readonly event: string | null;
+        readonly change: string;
+        readonly reason: string;
+      }
+  )[];
   asUser(
     userId: string,
     options: { readonly settings: unknown; readonly scope?: unknown },
@@ -898,7 +911,10 @@ function earlier(addon: CompiledAddon, from: number): CompiledAddon {
   return redefineAddon(addon, { migrations });
 }
 
-/** One trace line for each request the twin had no recording for, so a 501 names its operation and the reason. */
+/**
+ * One trace line for each thing the twin had no recording for, so a 501 names its operation and the reason, and a rule
+ * that waited for an event says why none came or that its body was made up.
+ */
 function unrecorded(clock: InvariantEmulator): string[] {
   const seen = new Set<string>();
   for (const { kind, action, method, path, refusal } of clock.requests ?? [])
@@ -906,6 +922,11 @@ function unrecorded(clock: InvariantEmulator): string[] {
       seen.add(
         `twin has no recording for ${action} (${method} ${path})` +
           (refusal ? `: ${refusal.reason}` : ""),
+      );
+  for (const gap of clock.unrecorded?.() ?? [])
+    if (gap.kind === "delivery")
+      seen.add(
+        `twin has no recording for ${gap.event ?? "the events"} after ${gap.change}: ${gap.reason}`,
       );
   return [...seen];
 }
