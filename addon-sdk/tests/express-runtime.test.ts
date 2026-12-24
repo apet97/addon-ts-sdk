@@ -1,13 +1,18 @@
 import { afterEach, describe, expect, it } from "vitest";
 import express from "express";
 import { createRequire } from "node:module";
-import type { Server } from "node:http";
+import type { IncomingMessage, Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { ClockifyAddon, ClockifyManifest } from "../src";
 import { createExpressAddonHandler } from "../src/adapters";
 
 const require = createRequire(import.meta.url);
 const expressVersion = require("express/package.json").version as string;
+
+/** The sender of an incoming call signs these bytes. */
+const keepBytes = (req: IncomingMessage & { rawBody?: Buffer }, _res: unknown, bytes: Buffer) => {
+  req.rawBody = bytes;
+};
 
 describe("Express runtime adapter", () => {
   let server: Server | undefined;
@@ -34,7 +39,9 @@ describe("Express runtime adapter", () => {
   function listen(addon: ClockifyAddon, queryParser = "simple"): Promise<number> {
     const app = express();
     app.set("query parser", queryParser);
-    app.use(express.json({ limit: "1mb" }));
+    app.use(express.json({ limit: "1mb", verify: keepBytes }));
+    // A Slack command and many forms are not JSON. The add-on reads their text.
+    app.use(express.text({ limit: "1mb", verify: keepBytes, type: () => true }));
     app.use(createExpressAddonHandler(addon));
     app.use(
       (err: Error, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
@@ -97,6 +104,34 @@ describe("Express runtime adapter", () => {
     expect(webhookResponse.status).toBe(202);
     expect(await webhookResponse.json()).toEqual({ accepted: true });
     expect(received).toEqual({ event: "NEW_PROJECT" });
+  });
+
+  it("gives a handler the text of a form and the bytes of each body, as the other adapters do", async () => {
+    const addon = new ClockifyAddon(manifest());
+    const received: unknown[] = [];
+    addon.registerHandler("/feed", "POST", ({ body, rawBody }) => {
+      received.push(body, rawBody && new TextDecoder().decode(rawBody));
+      return { status: 204 };
+    });
+    const port = await listen(addon);
+    for (const [type, body] of [
+      ["application/x-www-form-urlencoded", "command=%2Fclock&text=in"],
+      ["text/plain", "in"],
+      ["application/json", '{ "a": 1 }'],
+    ] as const)
+      await fetch(`http://127.0.0.1:${port}/feed`, {
+        method: "POST",
+        headers: { "content-type": type },
+        body,
+      });
+    expect(received).toEqual([
+      "command=%2Fclock&text=in",
+      "command=%2Fclock&text=in",
+      "in",
+      "in",
+      { a: 1 },
+      '{ "a": 1 }',
+    ]);
   });
 
   it("delegates adapter errors to Express error middleware", async () => {

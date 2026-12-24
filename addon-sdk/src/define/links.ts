@@ -90,7 +90,7 @@ export type Link<U extends Uses = never, S = Values, Body = unknown> = Operation
   readonly parseBody?: (input: unknown) => Body;
   /**
    * Handle a same-origin POST from the link page, or a POST of another system to a feed. `ctx.body` is the parsed JSON, or
-   * the text of another body.
+   * the text of another body. In an Express application, the body parsers of the adapter's documentation give both.
    */
   submit?(ctx: LinkContext<U, S> & { readonly body: Body }): Result;
 };

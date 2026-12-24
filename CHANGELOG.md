@@ -768,6 +768,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- The documented Express setup gives a feed the text of a Slack command or of a form, and `ctx.request.rawBody` for the
+  signature of the sender. `ctx.body` was `undefined` there, and the call still got a 200. An application that has only
+  `express.json` needs the second parser and `verify` from the [routing guide](addon-sdk/docs/routing.md#request-body-limits).
 - The guide about storage says what a wrong `ADDON_KEY` looks like: webhooks answer 401 and jobs fail, and the log names
   the workspace, while pages and `/healthz` still answer 200. It said that each page answers 500.
 - When Clockify refuses a change because the time is approved or before the lock date, the person reads that, and who can

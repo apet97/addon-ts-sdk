@@ -109,14 +109,22 @@ Clockify fetches `${baseUrl}/manifest` over public HTTPS. It cannot reach `local
 
 `createNodeHttpAddonServer` applies the SDK's request-body limit before dispatch. Your application starts the process.
 
-For Express, use the structurally typed optional adapter and set your own body parser limit:
+For Express, use the structurally typed optional adapter and set your own body parsers and their limit:
 
 ```typescript
+import type { IncomingMessage } from "node:http";
 import express from "express";
 import { createExpressAddonHandler } from "@apet97/clockify-addon-sdk/adapters/express";
 
+/** The sender of an incoming call signs these bytes. */
+const keepBytes = (req: IncomingMessage & { rawBody?: Buffer }, _res: unknown, bytes: Buffer) => {
+  req.rawBody = bytes;
+};
+
 const app = express();
-app.use(express.json({ limit: "1mb" }));
+app.use(express.json({ limit: "1mb", verify: keepBytes }));
+// A Slack command and many forms are not JSON. The add-on reads their text.
+app.use(express.text({ limit: "1mb", verify: keepBytes, type: () => true }));
 app.use(createExpressAddonHandler(addon));
 ```
 
