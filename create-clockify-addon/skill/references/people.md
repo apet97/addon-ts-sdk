@@ -13,7 +13,7 @@
 
 Do not use `userNames` as the list of employees: a reminder to people without entries then also goes to people who left. Do not use the list of active people for a total: it misses the hours of a person who left in the middle of the month. The answer to `people.inactiveUsers` in `decisions` tells which list the request means.
 
-A reminder on a working day needs `workingDays`: without it, a person who works part time gets a message on a free day. Each person takes one request, so read the profile only of those who would get the message. When a scheduled job sends reminders and no handler reads the profile, the proposal asks `delivery.freeDays`.
+A reminder on a working day needs `workingDays`: without it, a person who works part time gets a message on a free day. Each person takes one request, so read the profile only of those who would get the message. Clockify refuses this read to team managers and members, also for their own profile (measured). For a page that they open, read it in a job and store it. When a scheduled job sends reminders and no handler reads the profile, the proposal asks `delivery.freeDays`.
 
 `dayOff(day, person, { timeOff, holidays, groups })` from `@apet97/clockify-addon-sdk/define` says why this person does not work on a day, or `undefined`:
 

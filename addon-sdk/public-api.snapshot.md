@@ -8609,7 +8609,7 @@ export interface InvariantWorld {
     }[]>;
     /** Drop the next deliveries before they reach the add-on, as if Clockify gave up on them. */
     loseWebhooks(count?: number): void;
-    /** Deliver each of the next deliveries twice with the same idempotency key, as a Clockify retry does. */
+    /** Deliver each of the next deliveries twice, each time with its own idempotency key, as a Clockify retry does. */
     repeatWebhooks(count?: number): void;
     /**
      * Send a page action as the installing user, or as another person of the workspace, and return its response. It throws
@@ -13797,8 +13797,8 @@ export interface Projection<F extends ProjectionField = never> extends DeclaredP
     with<const C extends Uses = never, const R extends Uses = never>(hooks: ProjectionHooks<F, C, R>): Projection<F>;
 }
 /**
- * Create each projection's table once. It runs before the add-on's own migrations, so they can add an index. After a
- * change of `fields` the statements differ, and a migration of the add-on adds the column.
+ * Create each projection's table once. It runs before the add-on's own migrations, so they can add an index. A
+ * change of `fields` needs a new name: a table that exists keeps its columns.
  */
 export declare function migrateProjections(db: SqlDatabase | undefined, key: string, projections?: readonly DeclaredProjection[], now?: () => number): Promise<void>;
 interface EntryReader {
@@ -14271,7 +14271,7 @@ export interface StartOptions {
     run?(ctx: AddonJobContext): unknown;
 }
 export interface AddonJobs {
-    /** Start the declared job `name` for one subject of this installation. A refusal such as `already-running`, `conflict` or `shutting-down` is returned, not thrown. When another process holds the subject's lease, a start without `expectedRevision` tries once more after that lease expires, if that process never ended its run. */
+    /** Start the declared job `name` for one subject of this installation. A refusal such as `already-running`, `conflict` or `shutting-down` is returned, not thrown. When another process holds the subject's lease, a start without `expectedRevision` tries once more after that lease expires, if that process never ended its run. On D1 it does not. */
     start(name: string, options?: StartOptions): Promise<JobStart<unknown> & {
         readonly subjectId: string;
     }>;
@@ -14992,6 +14992,7 @@ import { type Bindings, type RuntimeOptions } from "./shared.js";
 export interface ServeOptions extends RuntimeOptions {
     readonly env?: Bindings;
     readonly port?: number;
+    /** The address to listen on. Default: the variable `LISTEN_HOST`, else 127.0.0.1. A container needs 0.0.0.0. */
     readonly host?: string;
     readonly listener?: boolean;
     readonly databasePath?: string;

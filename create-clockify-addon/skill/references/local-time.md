@@ -75,12 +75,12 @@ export default handler;
 - In a page, view or action, use `viewerCalendar`. It gives the zone of the viewer's token, or else of the profile, and the week start of the profile, because no token has it. `ctx.timeZone` and `ctx.days(from, to)` hold only the zone of the token, and UTC when the token names none. The one recorded token, of a workspace owner, names none. So `npm run spec:check` refuses both when the spec records `viewer` for `period.timeZone`.
 - When Clockify does not give the profile, `viewerCalendar` throws: a page asks the person to try again, and an action writes nothing. A page that must show something passes `{ assumeUtc: true }` as the third argument. Then UTC and Monday apply and `assumed` is true. Say so on the page, and never write from such a calendar.
 - Show the time zone beside the figures. When the request names a zone, use it.
-- A job or webhook handler has no viewer. Read `settings.timeZone` of the user from `users.list`. It has no true week start: see below.
+- A job or webhook handler has no viewer. Read the time zone from `settings` of the user in `users.list`, and the week start as the next section says.
 - For people in several zones, read each person with their own window: `timeEntriesIn(ctx.clockify, localPeriod(day, { timeZone: user.settings.timeZone }), { userId: user.id, types })`. One read for all needs a window that is one day longer on each side; `dayIn(start, timeZone)` then gives each entry its day. Such a window can be in UTC: write `// wide-window: <reason>` above it, because `npm run spec:check` refuses a zone that the decision does not name.
 
 ## The week of a timesheet
 
-- An approval request covers one week of the person who submits it: seven days from midnight to midnight in that person's time zone, from the first day of the week in that person's profile (measured). The week start of the workspace and of the viewer do not count.
+- With the workspace setting `approvalSettings.approvalPeriod` at `WEEKLY`, an approval request covers one week of the person who submits it: seven days from midnight to midnight in that person's time zone, from the first day of the week in that person's profile (measured). The week start of the workspace and of the viewer do not count. For `SEMI_MONTHLY` and `MONTHLY` too, `approvalPeriod(day, { timeZone, weekStart }, period)` from `@apet97/clockify115-sdk/dates` gives the days.
 - Read the week start with `memberProfiles.get({ userId })`, one request for each person. `users.list` says `MONDAY` for everybody.
 - `localPeriod(day, { timeZone, period: "week", weekStart })` is the week that contains the day. The day before its `from` lies in the last full week.
 - Some profiles name no week start, and no recording shows which week Clockify takes for them. `examples/approval-nudges` takes the week start of the workspace. Its `src/lib/days.ts` has the last full week as a function, and its tests have the recorded weeks.
