@@ -1425,7 +1425,14 @@ export const invariants = defineInvariants({
       await checkGeneratedAddon({ directory });
 
       // A verify script that skips its checks, a lint script that cannot fail, and no Stop hook.
-      const weakened = { verify: "npm run verify:fast", lint: "true" };
+      const weakened = {
+        verify: "npm run verify:fast",
+        lint: "true",
+        // `create-clockify-addon --verify` starts this one, and it starts the next two.
+        "verify:steps": "echo nothing",
+        planted: "echo nothing",
+        "format:check": "echo nothing",
+      };
       await writeFile(
         pkg,
         JSON.stringify({
@@ -1438,8 +1445,7 @@ export const invariants = defineInvariants({
       expect(failed.exitCode).toBe(1);
       expect(failed.stderr).toContain("E_GENERATED_DRIFT");
       for (const item of [
-        "package.json script verify",
-        "package.json script lint",
+        ...Object.keys(weakened).map((name) => `package.json script ${name}`),
         ".claude/settings.json Stop hook",
         "create-clockify-addon --regenerate",
       ])

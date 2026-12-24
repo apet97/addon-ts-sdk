@@ -61,10 +61,13 @@ const stopHooks = [
 /** The last line of the generator, of the type check and of the tests. Agents stopped after one of these. */
 export const finish = "The add-on is done only when npm run verify passes.";
 
-/** The npm scripts that a command runs, with the scripts that those run, by name in the order reached. */
+/**
+ * The npm scripts that a command runs, with the scripts that those run, by name in the order reached.
+ * `create-clockify-addon --verify` starts verify:steps itself (last-verify.mjs).
+ */
 export function reachedScripts(scripts, command, found = new Map()) {
-  for (const [, name] of command.matchAll(
-    /\bnpm (?:run )?(?:-\S+ )*([\w:-]+)/g,
+  for (const [, name = "verify:steps"] of command.matchAll(
+    /\bnpm (?:run )?(?:-\S+ )*([\w:-]+)|\bcreate-clockify-addon --verify\b/g,
   )) {
     if (found.has(name) || scripts[name] === undefined) continue;
     found.set(name, scripts[name]);
