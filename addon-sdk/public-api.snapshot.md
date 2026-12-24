@@ -9807,8 +9807,8 @@ export declare const people: {
  * A person without entries, and entries of two people around `day` (YYYY-MM-DD), in a time zone 14 hours ahead of UTC. An entry starts at the first
  * instant of every day, in that zone and in UTC, so also at both ends of each day, week and month. All have different
  * lengths, and some lack a description, a project and a tag and are not billable. On `day` there are also a running
- * timer, a break, a holiday and time off. In both zones it is `day` now. From `day` on the owner has time off for two
- * halves of a day, twice for hours of one day, and for hours of three days.
+ * timer, a break, a holiday and time off. In both zones it is `day` now. From the first Monday on, the owner has
+ * time off for two halves of a day, twice for hours of one day, and for hours of three days.
  */
 export declare function edgeWorkspace(day: string): EdgeWorkspace;
 export {};
