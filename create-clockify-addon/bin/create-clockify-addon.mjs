@@ -191,7 +191,7 @@ const requestOf = (request) =>
   request?.startsWith("@") ? readFile(request.slice(1), "utf8") : request;
 
 const workflowOptions = {
-  start: ["request", "key", "name"],
+  start: ["request", "key", "name", "json"],
   propose: ["json"],
   approve: ["by", "unattended", "json"],
   generate: ["json"],

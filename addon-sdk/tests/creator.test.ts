@@ -107,6 +107,8 @@ describe("create-clockify-addon", () => {
     expect(alone.files.sort()).toEqual(step.files.sort());
     expect(alone.files).toContain("my-addon/workflow/request.md");
     expect(alone.stdout.replaceAll(alone.parent, "")).toBe(step.stdout.replaceAll(step.parent, ""));
+    const report = await started(["--workflow", "start", ...request, "--json"]);
+    expect(JSON.parse(report.stdout).files).toContain("workflow/request.md");
     const spec = JSON.parse(await readFile(join(alone.parent, "my-addon/addon.spec.json"), "utf8"));
     expect(spec).toMatchObject({ key: "team-time", name: "Team Time" });
   });
