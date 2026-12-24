@@ -374,7 +374,7 @@ derive the exact sorted set from all handlers. If supplied, it must match.
 | `E_OLDER_TIMERS`                                   | Read `timeEntries.listInProgress` too, and take from it the timers that started before the period. `timeEntriesIn` with `running: true` does not give them. A `// older-timers: <reason>` comment accepts a read where only entries that start in the period matter.                    |
 | `E_START_UNREAD`                                   | Read the answer of `ctx.jobs.start`. An open run refuses the start and can be past the data that changed. A `// start-unread: <reason>` comment accepts a start whose work a later run does anyway.                                                                                     |
 | `E_RAW_CLOCK`                                      | Read the time from `ctx.now()` and pass it to library code. The tests run the add-on on Clockify's clock, not the process's.                                                                                                                                                            |
-| `E_PLANTED_BUG`                                    | Run `npm run answers` when the message says so, then write the check that it names. See [Planted bugs](#planted-bugs).                                                                                                                                                                  |
+| `E_PLANTED_BUG`                                    | Read the answers that the command shows, run it again, then write the check that it names. See [Planted bugs](#planted-bugs).                                                                                                                                                           |
 | `E_PLANTED_UNSTABLE`                               | Give the test fixed data. Its answers differ from run to run and hide the effect of the bug.                                                                                                                                                                                            |
 | `E_PLANTED_NONE`                                   | No test notices any planted bug. Compare an answer with a value that the test works out itself.                                                                                                                                                                                         |
 | `E_PLANTED_TEST`                                   | Run `npm test` and correct this test. If it passes there, it must not read or change the text of `src` (list your own bug in `tests/planted.json`) or need `dist`. Use free ports and own files.                                                                                        |
@@ -476,11 +476,14 @@ action, as the owner and as a member, in a workspace that has the difficult case
 instant of each day, a running timer, a break, time off, a second person and a time zone 14 hours ahead of UTC.
 It asks at 18:30 and at 08:30 of one local day. At 08:30 it is still the day before in UTC, so a figure of
 "today" that the code takes from UTC is about another day there.
+In an add-on with none of these, the test plays the events of the spec and the scheduled jobs instead, and holds
+what the add-on sends to Clockify and to outside services, also after a write that failed.
 Run `npm run answers` when the handlers are written. It records the answers in
 `tests/answers.test.ts.snapshot`. Read them: a recorded answer shows what the code does, not that it is right.
-From then on a changed answer fails `npm test`. Until then the test is skipped, and a missed bug says so. The
-test does not cover webhooks and what jobs do later, and it does not replace `tests/routes.test.ts`, which holds
-the answers that you worked out.
+From then on a changed answer fails `npm test`. Until then the test is skipped. When a bug is missed meanwhile,
+`npm run planted` and `npm run verify` record the answers, show them and fail once, so that you read them. In an
+add-on with pages, the test does not cover webhooks and what jobs do later. It does not replace
+`tests/routes.test.ts`, which holds the answers that you worked out.
 
 `npm run verify` ends with `npm run planted -- --within 60`. After 60 s it stops and prints how many
 of the bugs it tried. That is no warning. Test files that call `checkInvariants` or start a Worker run
