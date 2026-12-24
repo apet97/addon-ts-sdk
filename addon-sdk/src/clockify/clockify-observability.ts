@@ -128,6 +128,21 @@ function clockifyRoute(response: unknown): string {
   return ": " + path + (names.length ? "?" + names.join("&") : "") + "." + unknown;
 }
 
+/**
+ * The method and path template that a newer Clockify SDK puts on an error, such as `GET /workspaces/{workspaceId}/tags`.
+ * A timeout or a lost connection has no answer with an address.
+ */
+function clockifyCall(request: unknown): string {
+  if (!request || typeof request !== "object") return "";
+  const { method, path } = { method: data(request, "method"), path: data(request, "path") };
+  return typeof method === "string" &&
+    /^[A-Z]{3,7}$/.test(method) &&
+    typeof path === "string" &&
+    /^(?:\/(?:v\d{1,2}|[a-z][a-z-]{0,40}|\{\w{1,40}\}))+$/i.test(path)
+    ? `: ${method} ${path}.`
+    : "";
+}
+
 /** The scope that Clockify's answer says the add-on lacks. Nothing but the name of a known scope leaves that text. */
 function missingScope(body: unknown): string {
   const text = body && typeof body === "object" ? data(body, "message") : body;
@@ -201,11 +216,17 @@ export function redactClockifyError(error: unknown): RedactedClockifyError {
     const errors = errorList(value);
     const text = data(value, "message");
     const message = service
-      ? (service === "Clockify" ? "Clockify request failed" : "A request failed") +
+      ? (service !== "Clockify"
+          ? "A request failed"
+          : data(value, "name") === "ClockifyApiTimeoutError"
+            ? "Clockify request timed out"
+            : "Clockify request failed") +
         (typeof status === "number" && Number.isInteger(status) && status >= 100 && status < 600
           ? " (HTTP " + status + ")"
           : "") +
-        ((service === "Clockify" && clockifyRoute(data(value, "rawResponse"))) || ".") +
+        ((service === "Clockify" &&
+          (clockifyRoute(data(value, "rawResponse")) || clockifyCall(data(value, "request")))) ||
+          ".") +
         missingScope(data(value, "body")) +
         readFirstOf(value, status)
       : own

@@ -324,6 +324,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   last time after 72 hours. Before, it repeated it five times, the last time after 105 minutes. After a longer outage the
   event stays missing for about three days, unless a job reads the records again. The first three gaps are measured. The
   72 hours come from Clockify's help page, and no recording shows them.
+- A failed webhook is kept for 30 days. Its row holds the whole content of the webhook, and it stayed until the handler
+  accepted it or the add-on was uninstalled. Each start of the add-on and each new failure now delete the older rows of
+  all installations. If you still need them, copy the table `clockify_addon_webhook_failures` before you update.
 - `create-clockify-addon` formats with Prettier 3.10.3 (before: 3.10.1), and a new project pins the same version. Both
   versions format the files of the examples the same way.
 - The SDK needs `jose` 6.3.1 or later (before: 6.2.12). It copies the header and the payload that it gives to a key
@@ -810,6 +813,24 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   names the operations that it answered from the model or by inference in the runtime checks, such as
   `projects.setMembers`. Try those in a real workspace. The check still passes. `refusalLog().inferred` gives a test of
   your own the same list.
+- `onError` hears why signed requests are refused. A wrong public key, or a manifest key other than the registered one,
+  made each page, webhook and installation answer a bare 401, and no log line said so. The add-on now reports the cause,
+  once an hour for each cause and never with the token. A token that is too old and a text that is no token stay
+  unreported. A signed webhook whose token is not the stored one is reported each time. The page says that the session
+  "expired or could not be checked", because it said "expired" for both.
+- A button, a form or a page turn says that the add-on is not active in the workspace. The page script said "You do not
+  have access to this action.", so people asked for a right that they had. A member who presses a button for admins reads
+  "Only an owner or admin of the workspace can use this.", and a page for admins has the same sentence. Migration: run
+  `npm run answers` and read what changed.
+- An `onError` that rejects no longer stops a Node add-on. An alert to a service that was down was an unhandled
+  rejection, which ends the process. Now one redacted line has the error and the reason why `onError` failed. The same
+  line comes when `onError` throws, where nothing was logged before. An `observe` that rejects stopped the process too;
+  `onError` now hears it.
+- When a view, an action, a link or its form fails in the add-on itself after a write or a started job, the answer says
+  so: "The add-on failed before it finished. 1 change is already saved in Clockify. Check Clockify before you try again."
+  It was a bare 500, and the page asked the person to try again, which can make the record twice.
+- The log line of a Clockify call that timed out says so. With a Clockify SDK that puts the call on its errors, the line
+  of a timeout or a lost connection also has the method and the path, such as `GET /workspaces/{workspaceId}/tags`.
 - The step in the `workflow/invariants.ts` that `create-clockify-addon` writes returns when nobody is free. It acted
   as the installing user then.
 - The guide says that a job of the installation runs after `startTwin` has returned, and that `twin.addPerson` sends
@@ -1931,6 +1952,9 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   its own Worker with its own database, so that you can try the next version before customers get it. The file is a copy
   of `wrangler.toml` with other names. The command refuses a file that has the Worker name, a database or the address of
   `wrangler.toml`.
+- `worker()` also returns `instance(env)`, the add-on that its `scheduled` uses. A deployed Worker had no way to call
+  `replayWebhooks`, so the deliveries of an outage that was longer than Clockify's own repeats stayed in the database.
+  `replayWebhooks(identity, { waitUntil })` gives the jobs that a handler starts to the invocation, as `runSchedules` does.
 - `ctx.deliver` takes `notReceived: true` when a person looked at the receiver and the message is not there. With a higher
   `attempt`, a message with the status `unknown` then goes out once more under its ID, also when the spec says `leave`.
   Before, only a new ID could send it, which a receiver cannot recognize as a repeat. The add-on itself still never sends

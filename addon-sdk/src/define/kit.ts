@@ -252,7 +252,10 @@ export interface Kit {
   dataVersion(workspaceId: string, addonId: string): Promise<number>;
   /** Move the version only from `from`. Returns false when another process moved it. */
   setDataVersion(workspaceId: string, addonId: string, from: number, to: number): Promise<boolean>;
-  /** Keep a delivery that failed. A failure with the same ID counts one more attempt and keeps its `failedAt`. */
+  /**
+   * Keep a delivery that failed. A failure with the same ID counts one more attempt and keeps its `failedAt`. It also
+   * forgets the old failures of every installation.
+   */
   recordFailure(
     workspaceId: string,
     addonId: string,
@@ -264,6 +267,8 @@ export interface Kit {
   failedAt(workspaceId: string, addonId: string, id: string): Promise<number | undefined>;
   /** Forget a failure, because a later attempt succeeded. */
   settleFailure(workspaceId: string, addonId: string, id: string): Promise<void>;
+  /** Forget the failures of every installation that are older than 30 days. They hold the content of the webhook. */
+  forgetOldFailures(): Promise<void>;
   /**
    * Store how far a run has come. `owned` is a query that gives a row while the run owns its job: for a run that lost
    * its job, it stores nothing and answers false.
@@ -292,6 +297,9 @@ export interface Kit {
   residual(workspaceId: string, addonId: string): Promise<Record<string, number>>;
   installations(): Promise<Identity[]>;
 }
+
+/** How long a failed webhook stays. Clockify documents that its own last repeat comes after 72 hours. */
+const FAILURE_KEPT_MS = 30 * 86_400_000;
 
 const bound = new WeakMap<WorkspaceData, string>();
 
@@ -435,6 +443,11 @@ function memoryKit(
     if (generation !== undefined) bound.set(handle, generation);
     return handle;
   }
+  function forget() {
+    for (const { failures } of slots.values())
+      for (const [failureId, { failedAt }] of failures)
+        if (failedAt < now() - FAILURE_KEPT_MS) failures.delete(failureId);
+  }
   return {
     data,
     own: (w, a, generation) => data(w, a, generation, checkKey),
@@ -451,6 +464,7 @@ function memoryKit(
       const failures = (await slot(w, a, false, generation))?.failures;
       const { attempts = 0, failedAt = failure.failedAt } = failures?.get(failure.id) ?? {};
       failures?.set(failure.id, { ...failure, attempts: attempts + 1, failedAt });
+      forget();
     },
     async failures(w, a) {
       return [...((await slot(w, a))?.failures.values() ?? [])];
@@ -460,6 +474,9 @@ function memoryKit(
     },
     async settleFailure(w, a, failureId) {
       (await slot(w, a))?.failures.delete(failureId);
+    },
+    async forgetOldFailures() {
+      forget();
     },
     async setProgress(w, a, subject, progress, generation) {
       const current = await slot(w, a, true, generation);
@@ -639,6 +656,10 @@ function sqlKit(db: SqlDatabase, now: () => number, refuse: () => InstallationRe
       ),
     );
   }
+  const oldFailures = () =>
+    sql("DELETE FROM clockify_addon_webhook_failures WHERE failed_at < ?", [
+      now() - FAILURE_KEPT_MS,
+    ]);
   const addonScoped = (table: Table) => table.columns.includes("addon_id");
   const scoped = (table: Table) => (addonScoped(table) ? where : "workspace_id = ?");
   const params = (table: Table, w: string, a: string) => (addonScoped(table) ? [w, a] : [w]);
@@ -804,6 +825,7 @@ function sqlKit(db: SqlDatabase, now: () => number, refuse: () => InstallationRe
         ),
       );
       if (!rows.length && generation !== undefined) await require(w, a, generation);
+      await db.run(oldFailures());
     },
     async failures(w, a) {
       const rows = await db.run(
@@ -842,6 +864,9 @@ function sqlKit(db: SqlDatabase, now: () => number, refuse: () => InstallationRe
           a,
         ]),
       );
+    },
+    async forgetOldFailures() {
+      await db.run(oldFailures());
     },
     async setProgress(w, a, subject, { done, total, message }, generation, owned) {
       const own = installed(w, a, generation);

@@ -14,6 +14,7 @@ import {
   type CompiledAddon,
 } from "../src/define";
 import { worker } from "../src/runtime/worker";
+import { DAY, repairable, workspaceOf } from "./failed-webhooks";
 import { buildInstalledPayload, generateTestKeys, signTestToken } from "../src/testing";
 
 const root = resolve(__dirname, "..");
@@ -208,6 +209,138 @@ describe("Worker runtime", { timeout: 20000 }, () => {
     expect(addon.instantiate).toHaveBeenCalledTimes(5);
     expect((await runtime.fetch(health(), { ...env, DB: db })).status).toBe(503);
     expect((await runtime.fetch(health(), { ...env, DATA: {} })).status).toBe(503);
+  });
+
+  it("gives the operator the add-on of a cron run, to run the failed webhooks again", async () => {
+    const mf = miniflare();
+    const own = repairable("d1");
+    const clock = { now: 1_800_000_000_000 };
+    const vars = {
+      ...env,
+      DB: await mf.getD1Database("DB"),
+      ADDON_KEY: "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
+      PUBLIC_BASE_URL: "https://failed.example",
+    };
+    const app = {} as ReturnType<typeof worker>;
+    const first = await workspaceOf(own, "0000000000000000000000a1", (request) =>
+      app.fetch(request, vars),
+    );
+    onTestFinished(() => first.emulator.close());
+    Object.assign(
+      app,
+      worker(own.addon, {
+        publicKey: first.emulator.publicKeyPem,
+        now: () => clock.now,
+        onError: () => undefined,
+      }),
+    );
+    await first.install();
+    expect(await first.send("late")).toBe(500);
+    own.state.broken = false;
+    clock.now += 4 * DAY;
+
+    const tasks: Promise<unknown>[] = [];
+    const ctx = { waitUntil: (task: Promise<unknown>) => void tasks.push(task) };
+    // The lines that the deployment guide gives.
+    const temporary = {
+      async scheduled(event: { scheduledTime?: number }, bindings: object, context: typeof ctx) {
+        await app.scheduled(event, bindings, context);
+        const instance = await app.instance(bindings);
+        const waitUntil = (task: Promise<unknown>) => context.waitUntil(task);
+        await instance.replayWebhooks(first.ids, { waitUntil });
+      },
+    };
+    await temporary.scheduled({ scheduledTime: clock.now }, vars, ctx);
+    await Promise.all(tasks);
+    expect(own.state).toMatchObject({
+      seen: ["0000000000000000000000a1 late"],
+      ran: ["0000000000000000000000a1"],
+    });
+    expect(await (await app.instance(vars)).failedWebhooks(first.ids)).toEqual([]);
+  });
+
+  it("delivers an alert that onError sends with waitUntil, after a page and after a scheduled job", async () => {
+    const { manifest } = await defineAddon({
+      ...definition,
+      baseUrl: origin,
+      store: "d1",
+      components: { home: component.sidebar({ label: "Home", handler: () => "ok" }) },
+    }).compile();
+    const emulator = emulateAddon({
+      manifest,
+      async handler(request) {
+        const body = request.body ? await request.text() : undefined;
+        const { method, url } = request;
+        const headers = Object.fromEntries(request.headers);
+        const answer = await mf.dispatchFetch(url, { method, headers, body });
+        return new Response(answer.status === 204 ? null : await answer.text(), {
+          status: answer.status,
+        });
+      },
+    });
+    onTestFinished(() => emulator.close());
+    const bundle = await build({
+      stdin: {
+        contents: `import { env, waitUntil } from "cloudflare:workers";
+          import { formatAddonError } from "./src/index.ts";
+          import { component, defineAddon, job } from "./src/define/index.ts";
+          import { worker } from "./src/runtime/worker.ts";
+          const app = defineAddon({
+            key: "demo", name: "Demo", store: "d1",
+            components: { home: component.sidebar({ label: "Home", handler() { throw new Error("Page down"); } }) },
+            jobs: { nightly: job({ every: "day", run() { throw new Error("Job down"); } }) },
+          });
+          async function alert(error, context) {
+            const line = formatAddonError(error, context);
+            console.error(line);
+            await fetch(env.ALERT_URL, {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ text: line }),
+              signal: AbortSignal.timeout(10_000),
+            });
+          }
+          export default worker(app, {
+            publicKey: ${JSON.stringify(emulator.publicKeyPem)},
+            onError: (error, context) => waitUntil(alert(error, context)),
+          });`,
+        resolveDir: root,
+      },
+      external: ["cloudflare:workers"],
+      format: "esm",
+      platform: "browser",
+      bundle: true,
+      write: false,
+    });
+    const alerts: string[] = [];
+    const mf: Miniflare = new Miniflare(
+      convertV4MiniflareOptions({
+        script: bundle.outputFiles[0].text,
+        modules: true,
+        compatibilityDate: "2026-08-01",
+        d1Databases: { DB: "alerts" },
+        bindings: {
+          ...env,
+          ADDON_KEY: "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
+          ALERT_URL: "https://chat.example/hook",
+        },
+        async outboundService(request) {
+          await new Promise((resolve) => setTimeout(resolve, 500));
+          alerts.push(((await request.json()) as { text: string }).text);
+          return new Response("ok");
+        },
+      }),
+    );
+    onTestFinished(() => mf.dispose());
+    expect((await emulator.sendLifecycle("INSTALLED")).status).toBe(204);
+    expect((await emulator.sendComponent("/components/home")).status).toBe(500);
+    await vi.waitFor(() => expect(alerts).toHaveLength(1), 5000);
+    await (await mf.getWorker()).scheduled({ scheduledTime: new Date(), cron: "* * * * *" });
+    await vi.waitFor(() => expect(alerts).toHaveLength(2), 5000);
+    expect(alerts).toEqual([
+      expect.stringMatching(/router GET \/components\/home: Page down$/),
+      expect.stringMatching(/job nightly in workspace \w+: Job down$/),
+    ]);
   });
 
   it("attaches job completion to the originating Worker request", async () => {

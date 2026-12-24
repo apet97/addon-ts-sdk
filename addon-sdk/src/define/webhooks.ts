@@ -9,7 +9,7 @@ import { once } from "../shared/once";
 import type { AddonResponse } from "../shared/response";
 import { WebhookLeaseExpiredError, type ReconcileLeaseInput } from "../stores/schema";
 import type { Subscription } from "./compile";
-import type { ContextRequest, Services } from "./context";
+import { continuation, type ContextRequest, type Services, type WaitUntil } from "./context";
 import {
   accepted,
   deliveryId,
@@ -89,11 +89,12 @@ export interface ReplayOutcome {
 }
 
 /** The request of a delivery that the kit stored: its verified body without the original headers. */
-const storedRequest = ({ path, payload }: Delivery): AddonRequest => ({
+const storedRequest = ({ path, payload }: Delivery, waitUntil?: WaitUntil): ContextRequest => ({
   method: "POST",
   path,
   headers: {},
   body: payload,
+  ...(waitUntil && { [continuation]: waitUntil }),
 });
 
 /** A failed delivery as `failedWebhooks` lists it. */
@@ -318,7 +319,11 @@ export function registerWebhooks(router: Router, services: Services) {
   }
 
   /** Run each kept failure of one installation again, through the same deduplication. */
-  return async function replay(workspaceId: string, addonId: string): Promise<ReplayOutcome[]> {
+  return async function replay(
+    workspaceId: string,
+    addonId: string,
+    waitUntil?: WaitUntil,
+  ): Promise<ReplayOutcome[]> {
     const outcomes: ReplayOutcome[] = [];
     for (const failure of await kit.failures(workspaceId, addonId)) {
       const target = byPath.get(failure.path)?.get(failure.event);
@@ -331,7 +336,12 @@ export function registerWebhooks(router: Router, services: Services) {
       // The payload is as old as the failure, so a newer delivery that waits replaces it.
       const delivery = { at: failedAt, path, event, ...stored };
       try {
-        const answer = await deliver(storedRequest(delivery), target, delivery, failure.id);
+        const answer = await deliver(
+          storedRequest(delivery, waitUntil),
+          target,
+          delivery,
+          failure.id,
+        );
         const status = answer.status ?? 200;
         outcomes.push({
           id: failure.id,

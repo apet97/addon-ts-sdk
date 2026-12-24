@@ -7,7 +7,10 @@ exports[`POST /actions/connect 1`] = `
     }
   },
   "member": {
-    "status": 403
+    "status": 403,
+    "body": {
+      "error": "Only an owner or admin of the workspace can use this."
+    }
   }
 }
 `;
@@ -24,7 +27,10 @@ exports[`POST /actions/switch 1`] = `
     }
   },
   "member": {
-    "status": 403
+    "status": 403,
+    "body": {
+      "error": "Only an owner or admin of the workspace can use this."
+    }
   }
 }
 `;
@@ -65,7 +71,7 @@ exports[`page /components/reminders 1`] = `
     "body": [
       "Reminders",
       "Reminders",
-      "Only an owner or admin of the workspace can open this page."
+      "Only an owner or admin of the workspace can use this."
     ]
   }
 }

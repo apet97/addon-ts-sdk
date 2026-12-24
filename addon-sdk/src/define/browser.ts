@@ -13,7 +13,7 @@ import { assetTypes } from "./compile";
 import type { Services } from "./context";
 import { answerFailure, failedPage } from "./failures";
 import { requestTime } from "./request-time";
-import { HttpError, response } from "./responses";
+import { HttpError, json, response } from "./responses";
 import type { Router } from "./lifecycle";
 import type { ComponentDocument } from "../ui/component";
 
@@ -89,28 +89,33 @@ export function registerPages(router: Router, services: Services) {
       const scripted = subroute || headers(request, ClockifyHeaders.ADDON_TOKEN).length > 0;
       if (scripted && !sameOrigin(request, publicOrigin, method))
         return { status: credentials(request) ? 403 : 401 };
-      // A person who opens the page sees this answer in Clockify's frame. The page script has its own words.
+      // A person who opens the page sees this answer in Clockify's frame. The page script has its own words for a 401.
       const page = {
         title: (spec as { label?: string }).label ?? services.definition.name,
         parentOrigin: services.parentOrigin,
         stylePath,
       };
       const refuse = (status: number, message: string, look?: Pick<ComponentDocument, "theme">) =>
-        scripted ? { status } : failedPage({ ...page, ...look }, status, message);
-      const expired = "Your session expired. Open the page again in Clockify.";
+        !scripted
+          ? failedPage({ ...page, ...look }, status, message)
+          : status === 401
+            ? { status }
+            : response(json({ error: message }, status));
+      const unverified =
+        "Your session expired or could not be checked. Open the page again in Clockify.";
       const token = await viewer(request, scripted, subroute, services);
-      if (!token) return refuse(401, expired);
+      if (!token) return refuse(401, unverified);
       const result = await verifyClockifyToken(verification.parser, token, {
         ...verification,
         requireExpiration: true,
       });
-      if (!result.ok || !verifyOrigins(result.claims, request)) return refuse(401, expired);
+      if (!result.ok || !verifyOrigins(result.claims, request)) return refuse(401, unverified);
       const { workspaceId, addonId, user, workspaceRole, theme } = result.claims;
       const look = { theme };
       if (!workspaceId || !addonId || !user?.trim() || !workspaceRole?.trim())
-        return refuse(401, expired, look);
+        return refuse(401, unverified, look);
       if (admin && !isClockifyAdminRole(workspaceRole))
-        return refuse(403, "Only an owner or admin of the workspace can open this page.", look);
+        return refuse(403, "Only an owner or admin of the workspace can use this.", look);
       if ((await stores.installations.getStatus(workspaceId, addonId)) !== "ACTIVE")
         return refuse(
           403,

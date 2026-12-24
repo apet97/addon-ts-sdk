@@ -51,7 +51,7 @@ export class AddonInstance extends ClockifyAddon<AddonPlan["manifest"]> {
   private readonly scheduler: (now?: number, waitUntil?: WaitUntil) => Promise<ScheduleOutcome[]>;
   private readonly linksFor: (workspaceId: string, addonId: string) => AddonLinks;
   private readonly runtime: Services;
-  private readonly replay: (workspaceId: string, addonId: string) => Promise<ReplayOutcome[]>;
+  private readonly replay: ReturnType<typeof registerWebhooks>;
   private readonly counters: ReturnType<typeof createMetrics>;
 
   constructor(runtime: Services, jobs: JobService, counters: ReturnType<typeof createMetrics>) {
@@ -134,14 +134,25 @@ export class AddonInstance extends ClockifyAddon<AddonPlan["manifest"]> {
     return this.runtime.kit.residual(identity.workspaceId, identity.addonId);
   }
 
-  /** Webhook deliveries of one installation whose handler threw or answered 5xx, each until an attempt succeeds. */
+  /**
+   * Webhook deliveries of one installation whose handler threw or answered 5xx, each until an attempt succeeds. A start
+   * of the add-on and each new failure delete those older than 30 days.
+   */
   failedWebhooks(identity: Identity): Promise<WebhookFailure[]> {
     return this.runtime.kit.failures(identity.workspaceId, identity.addonId);
   }
 
-  /** Run each kept failed delivery again through the same deduplication. An answer of 2xx removes it. */
-  replayWebhooks(identity: Identity): Promise<ReplayOutcome[]> {
-    return this.replay(identity.workspaceId, identity.addonId);
+  /**
+   * Run each kept failed delivery again through the same deduplication. An answer of 2xx removes it. On Workers, give
+   * the `waitUntil` of the invocation, so that a job that a handler starts can end.
+   */
+  async replayWebhooks(
+    identity: Identity,
+    { waitUntil }: { readonly waitUntil?: WaitUntil } = {},
+  ): Promise<ReplayOutcome[]> {
+    // The queries of the replay count too, as in `runSchedules`.
+    if (waitUntil) this.jobs.roomOf(waitUntil);
+    return this.replay(identity.workspaceId, identity.addonId, waitUntil);
   }
 
   /** Run pending install migrations for every stored installation. Startup does this once. Returns the failures, which are also reported. */
@@ -217,10 +228,12 @@ export async function instantiate(definition: Definition, env: RuntimeEnv) {
   const observe = (event: AddonEvent) => {
     counters.record(event);
     if (!observer) return;
+    const failed = (error: unknown) => reportAddonError(report, error, { source: "router" });
     try {
-      observer(event);
+      // One that sends the event to a service is asynchronous, and nothing waits for it.
+      void Promise.resolve(observer(event) as unknown).catch(failed);
     } catch (error) {
-      reportAddonError(report, error, { source: "router" });
+      failed(error);
     }
   };
   const outside = await openOutside(definition.outside, options, definition.variables);
@@ -247,9 +260,11 @@ export async function instantiate(definition: Definition, env: RuntimeEnv) {
     typeof definition.onInstalled === "object" ? definition.onInstalled.start : undefined,
   );
   await migrateApplication(definition, stores.db, options.now);
-  // Finish the cleanup of uninstalls whose purge failed: delete rows of installations that no longer exist.
+  // Finish the cleanup of uninstalls whose purge failed: delete rows of installations that no longer exist. After a
+  // repair of the add-on no webhook fails, so only a start then forgets the old ones.
   try {
     await kit.sweep();
+    await kit.forgetOldFailures();
   } catch (error) {
     reportAddonError(report, error, { source: "storage" });
   }

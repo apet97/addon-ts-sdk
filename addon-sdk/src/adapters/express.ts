@@ -1,6 +1,5 @@
 import { isCanonicalRequestPath } from "../shared/path";
-import { Addon, AddonErrorReporter } from "../shared/addon";
-import { reportAdapterError } from "./report";
+import { Addon, AddonErrorReporter, reportAddonError } from "../shared/addon";
 import { AddonRequest } from "../shared/request";
 import { AddonResponse, encodeAddonResponseBody } from "../shared/response";
 import { withResponseHeaders } from "../shared/response-headers";
@@ -92,7 +91,7 @@ export function createExpressAddonHandler(
         return;
       }
 
-      reportAdapterError(options.onError, e, "express-adapter");
+      reportAddonError(options.onError, e, { source: "express-adapter" });
       setAddonHeaders(res, addon, 500);
       if (next) {
         next(e);

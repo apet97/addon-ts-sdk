@@ -105,6 +105,19 @@ function addonWith(
       undeclared: action({
         handler: (ctx) => (ctx.clockify as unknown as { tags: unknown }).tags as object,
       }),
+      createThenBreak: action({
+        uses,
+        handler: async (ctx) => {
+          await ctx.clockify.tags.create({ name: "Six" });
+          throw new TypeError("own secret");
+        },
+      }),
+      startThenBreak: action({
+        handler: async (ctx) => {
+          await ctx.jobs.start("bill");
+          throw new TypeError("own secret");
+        },
+      }),
       broken: action({
         handler() {
           throw Object.assign(new Error("own failure"), { status: 503 });
@@ -129,6 +142,14 @@ function addonWith(
           return "ok";
         },
         submit: read,
+      }),
+      createThenBreak: linkPage({
+        uses,
+        handler: () => "ok",
+        submit: async (ctx) => {
+          await ctx.clockify.tags.create({ name: "Seven" });
+          throw new TypeError("own secret");
+        },
       }),
       longName: linkPage({ uses, handler: () => "ok", submit: tooLong }),
       gone: linkPage({
@@ -430,6 +451,24 @@ describe("a read of Clockify that fails in a route", () => {
         message,
       ]);
     expect(onError).not.toHaveBeenCalled();
+  });
+
+  it("says what is saved when the add-on itself fails after a write or a started job", async () => {
+    const { post, linkOf, onError } = await start({ method: "GET", answer: () => own429() });
+    for (const [send, message] of [
+      [() => post("/actions/createThenBreak"), SAVED],
+      [async () => (await linkOf("createThenBreak"))("POST"), SAVED],
+      [() => post("/actions/startThenBreak"), STARTED],
+    ] as const) {
+      onError.mockClear();
+      const response = await send();
+      expect([response.status, response.headers.get("retry-after"), await told(response)]).toEqual([
+        500,
+        null,
+        `The add-on failed before it finished. ${message}`,
+      ]);
+      expect(onError).toHaveBeenCalledOnce();
+    }
   });
 
   it("leaves the add-on's own errors alone", async () => {

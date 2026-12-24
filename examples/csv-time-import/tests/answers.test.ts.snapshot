@@ -8,7 +8,10 @@ exports[`POST /actions/cancel 1`] = `
     }
   },
   "member": {
-    "status": 403
+    "status": 403,
+    "body": {
+      "error": "Only an owner or admin of the workspace can use this."
+    }
   }
 }
 `;
@@ -24,7 +27,10 @@ exports[`POST /actions/preview 1`] = `
     }
   },
   "member": {
-    "status": 403
+    "status": 403,
+    "body": {
+      "error": "Only an owner or admin of the workspace can use this."
+    }
   }
 }
 `;
@@ -39,7 +45,10 @@ exports[`POST /actions/start 1`] = `
     }
   },
   "member": {
-    "status": 403
+    "status": 403,
+    "body": {
+      "error": "Only an owner or admin of the workspace can use this."
+    }
   }
 }
 `;
@@ -62,7 +71,7 @@ exports[`page /components/import 1`] = `
     "body": [
       "CSV import",
       "CSV import",
-      "Only an owner or admin of the workspace can open this page."
+      "Only an owner or admin of the workspace can use this."
     ]
   }
 }

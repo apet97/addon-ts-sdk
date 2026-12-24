@@ -11,7 +11,10 @@ exports[`POST /actions/backfill 1`] = `
     ]
   },
   "member": {
-    "status": 403
+    "status": 403,
+    "body": {
+      "error": "Only an owner or admin of the workspace can use this."
+    }
   }
 }
 `;
@@ -31,7 +34,7 @@ exports[`page /components/ledger 1`] = `
     "body": [
       "Time ledger",
       "Time ledger",
-      "Only an owner or admin of the workspace can open this page."
+      "Only an owner or admin of the workspace can use this."
     ]
   }
 }

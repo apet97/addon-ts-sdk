@@ -273,7 +273,10 @@ describe("everyAnswer", () => {
   it("has people whom the emulator lists by their status, one of them without entries", async () => {
     expect(await answers({ method: "POST", path: "/actions/people", body: {} })).toEqual({
       owner: { status: 200, body: expect.arrayContaining(["Idle User"]) },
-      member: { status: 403 },
+      member: {
+        status: 403,
+        body: { error: "Only an owner or admin of the workspace can use this." },
+      },
     });
   });
 

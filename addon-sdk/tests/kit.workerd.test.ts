@@ -7,6 +7,7 @@ import { createD1Database, sql } from "../src/stores/d1";
 import {
   expectCleanupObserved,
   expectIsolated,
+  expectOldFailuresForgotten,
   expectStaleWritesRefused,
   threeInstallations,
 } from "./kit-isolation";
@@ -19,6 +20,7 @@ const mf = new Miniflare(
     d1Databases: {
       DB: "clockify-kit-test",
       ISOLATION: "clockify-kit-isolation",
+      FAILURES: "clockify-kit-failures",
       CLEANUP: "clockify-kit-cleanup",
       STALE: "clockify-kit-stale",
       BUDGET: "clockify-kit-budget",
@@ -114,6 +116,10 @@ it("refuses a stale handler's writes after a reinstall on D1", { timeout: 60_000
   await expectStaleWritesRefused(
     await threeInstallations(createD1Database(await mf.getD1Database("STALE"))),
   );
+});
+
+it("forgets a failed webhook after 30 days on D1", { timeout: 60_000 }, async () => {
+  await expectOldFailuresForgotten(createD1Database(await mf.getD1Database("FAILURES")));
 });
 
 it(

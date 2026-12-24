@@ -1,3 +1,4 @@
+import { ClockifyApiError, ClockifyApiTimeoutError } from "@apet97/clockify115-sdk";
 import { NotFoundError } from "@apet97/clockify115-sdk/errors";
 import { describe, expect, it, vi } from "vitest";
 import { handleFetchRequest } from "../src/adapters/fetch";
@@ -269,6 +270,25 @@ describe("Clockify error redaction", () => {
       "A request failed (HTTP 503). Caused by: A request failed.",
     ],
     ["a Clockify answer", new NotFoundError({}), "Clockify request failed (HTTP 404)."],
+    [
+      "a timeout of the Clockify SDK",
+      Object.assign(new ClockifyApiTimeoutError("private"), {
+        request: { method: "GET", path: "/workspaces/{workspaceId}/tags" },
+      }),
+      "Clockify request timed out: GET /workspaces/{workspaceId}/tags.",
+    ],
+    [
+      "a timeout of an older SDK",
+      new ClockifyApiTimeoutError("private"),
+      "Clockify request timed out.",
+    ],
+    [
+      "a lost connection whose path is no template",
+      Object.assign(new ClockifyApiError({ message: "private" }), {
+        request: { method: "POST", path: "/workspaces/64a687e29ae1f428e7ebe312/tags" },
+      }),
+      "Clockify request failed.",
+    ],
     [
       "a service that failed after Clockify did",
       Object.assign(new Error("private"), { status: 500, cause: new NotFoundError({}) }),

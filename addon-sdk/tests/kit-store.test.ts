@@ -22,6 +22,7 @@ import {
   A2,
   expectCleanupObserved,
   expectIsolated,
+  expectOldFailuresForgotten,
   expectStaleWritesRefused,
   threeInstallations,
   W1,
@@ -177,15 +178,15 @@ describe.each(["memory", "sqlite"] as const)("%s kit", (kind) => {
       event: "NEW_PROJECT",
       payload: { id: 1 },
       error: "HTTP 500",
-      failedAt: 5,
+      failedAt: 1_700_000_000_005,
     };
     expect(await kit.failedAt(W, A, failure.id)).toBeUndefined();
     await kit.recordFailure(W, A, failure);
     expect(await kit.failures(W, A)).toEqual([{ ...failure, attempts: 1 }]);
     // A later attempt of the same delivery: one row, with the time of the first one.
-    await kit.recordFailure(W, A, { ...failure, error: "TypeError", failedAt: 9 });
+    await kit.recordFailure(W, A, { ...failure, error: "TypeError", failedAt: 1_700_000_000_009 });
     expect(await kit.failures(W, A)).toEqual([{ ...failure, attempts: 2, error: "TypeError" }]);
-    expect(await kit.failedAt(W, A, failure.id)).toBe(5);
+    expect(await kit.failedAt(W, A, failure.id)).toBe(failure.failedAt);
     await kit.settleFailure(W, A, "unknown");
     expect(await kit.failures(W, A)).toHaveLength(1);
     await kit.settleFailure(W, A, failure.id);
@@ -216,7 +217,14 @@ describe.each(["memory", "sqlite"] as const)("%s kit", (kind) => {
     const data = kit.data(W, A);
     await data.put("rows", "k", 1);
     await kit.setProgress(W, A, subject, { done: 1 });
-    const failure = { id: "f", path: "/hook", event: "E", payload: null, error: "", failedAt: 1 };
+    const failure = {
+      id: "f",
+      path: "/hook",
+      event: "E",
+      payload: null,
+      error: "",
+      failedAt: 1_700_000_000_001,
+    };
     await kit.recordFailure(W, A, failure);
     expect(Object.keys(await kit.residual(W, A)).length).toBeGreaterThan(0);
 
@@ -451,6 +459,12 @@ describe.each(Object.keys(stores) as (keyof typeof stores)[])("%s kit isolation"
     if (kind === "postgres" && !db) test.skip();
     return threeInstallations(db);
   }
+
+  it("forgets a failed webhook after 30 days", async (test) => {
+    const db = await stores[kind]();
+    if (kind === "postgres" && !db) test.skip();
+    await expectOldFailuresForgotten(db);
+  });
 
   it("keeps rows, versions, progress, settings and failed webhooks to their installation", async (test) => {
     await expectIsolated(await open(test));

@@ -14,7 +14,7 @@ exports[`page /components/review 1`] = `
     "body": [
       "Short entries",
       "Short entries",
-      "Only an owner or admin of the workspace can open this page."
+      "Only an owner or admin of the workspace can use this."
     ]
   }
 }

@@ -11,7 +11,10 @@ exports[`POST /actions/reconcile 1`] = `
     ]
   },
   "member": {
-    "status": 403
+    "status": 403,
+    "body": {
+      "error": "Only an owner or admin of the workspace can use this."
+    }
   }
 }
 `;
@@ -28,7 +31,10 @@ exports[`POST /actions/remove 1`] = `
     }
   },
   "member": {
-    "status": 403
+    "status": 403,
+    "body": {
+      "error": "Only an owner or admin of the workspace can use this."
+    }
   }
 }
 `;
@@ -51,7 +57,10 @@ exports[`POST /actions/save 1`] = `
     }
   },
   "member": {
-    "status": 403
+    "status": 403,
+    "body": {
+      "error": "Only an owner or admin of the workspace can use this."
+    }
   }
 }
 `;
@@ -92,7 +101,7 @@ exports[`page /components/retainers 1`] = `
     "body": [
       "Retainers",
       "Retainers",
-      "Only an owner or admin of the workspace can open this page."
+      "Only an owner or admin of the workspace can use this."
     ]
   }
 }
@@ -143,7 +152,7 @@ exports[`page /settings 1`] = `
     "body": [
       "Retainer pace",
       "Retainer pace",
-      "Only an owner or admin of the workspace can open this page."
+      "Only an owner or admin of the workspace can use this."
     ]
   }
 }

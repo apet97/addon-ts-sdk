@@ -39,6 +39,7 @@ import type { RequestBudget, RequestBudgetOptions, RequestOwner } from "./budget
 import type { Kit, WorkspaceData } from "./kit";
 import type { SentWrites } from "./failures";
 import { bare, type AddonEvent, type AddonObserver } from "./observe";
+import { reportingParser } from "./refused-tokens";
 import { requestTime, timedClient, type arrival, type RequestTime } from "./request-time";
 import { operatorValues, type OutsideEnv } from "./outside";
 
@@ -102,14 +103,14 @@ export type ContextRequest = AddonRequest & {
 
 export function errorReporter(onError: AddonErrorReporter = logAddonError): AddonErrorReporter {
   const own = takesOwnErrors(onError);
-  return (error, { source, request, job, workspaceId }) => {
+  // The result goes back to `reportAddonError`, which hears when an asynchronous reporter fails.
+  return (error, { source, request, job, workspaceId }) =>
     onError(own ? error : redactClockifyError(error), {
       source,
       ...(job !== undefined && { job }),
       ...(workspaceId !== undefined && { workspaceId }),
       ...(request && { request: { method: request.method, path: request.path, headers: {} } }),
     });
-  };
 }
 
 function emptyWorkspace(workspaceId: string) {
@@ -139,15 +140,19 @@ export function services(
   const { key } = definition;
   const { publicKey, parentOrigin, developer, developerWorkspaceId, localEmulatorOrigin } = env;
   const parser = env.parser ?? createClockifySignatureParser(key, { publicKey });
+  const onError = errorReporter(env.onError);
+  const now = env.now ?? (() => Date.now());
   const verification = {
-    parser,
+    parser: reportingParser(
+      parser,
+      (error) => reportAddonError(onError, error, { source: "router" }),
+      now,
+    ),
     expectedAddonId: env.expectedAddonId,
     expectedWorkspaceId: env.expectedWorkspaceId ?? (developer ? developerWorkspaceId : undefined),
   };
   const publicOrigin = plan.manifest.baseUrl;
   const origins = { parentOrigin, developer, developerWorkspaceId, localEmulatorOrigin };
-  const onError = errorReporter(env.onError);
-  const now = env.now ?? (() => Date.now());
   const credentials = linkCredentials(plan.links, env.codec, stores.db !== undefined, now);
 
   function verifyOrigins(claims: ClockifyAddonClaims, request: AddonRequest) {

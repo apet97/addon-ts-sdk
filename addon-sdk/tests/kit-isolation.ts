@@ -29,14 +29,17 @@ export interface Installations {
 }
 
 /** A kit with the three installations, in memory or in `db`. */
-export async function threeInstallations(db?: SqlDatabase): Promise<Installations> {
+export async function threeInstallations(
+  db?: SqlDatabase,
+  now: () => number = Date.now,
+): Promise<Installations> {
   const refused: InstallationRemoved[] = [];
   const report = (error: InstallationRemoved) => void refused.push(error);
   if (!db) {
     const installed = new Map(identities.map(([w, a]) => [w + a, crypto.randomUUID()]));
     const kit = await openKit(
       undefined,
-      Date.now,
+      now,
       async (w, a, generation) =>
         installed.has(w + a) && (generation === undefined || installed.get(w + a) === generation),
       report,
@@ -67,7 +70,7 @@ export async function threeInstallations(db?: SqlDatabase): Promise<Installation
   for (const [workspaceId, addonId] of identities) await install(workspaceId, addonId, 1);
   const kit = await openKit(
     db,
-    Date.now,
+    now,
     async (w, a, generation) => (await stores.installations.getStatus(w, a, generation)) !== null,
     report,
   );
@@ -114,7 +117,7 @@ export async function expectStaleWritesRefused(installations: Installations) {
     event: "E",
     payload: "stale",
     error: "500",
-    failedAt: 1,
+    failedAt: Date.now(),
   };
   await expect(kit.recordFailure(W1, A1, failure, old)).rejects.toBeInstanceOf(InstallationRemoved);
   expect(refused).toHaveLength(5);
@@ -134,6 +137,35 @@ export async function expectStaleWritesRefused(installations: Installations) {
   expect(refused).toHaveLength(5);
 }
 
+/** A failed webhook is kept for 30 days, whichever installation of the database fails next. */
+export async function expectOldFailuresForgotten(db?: SqlDatabase) {
+  const day = 86_400_000;
+  const clock = { now: 1_800_000_000_000 };
+  const { kit } = await threeInstallations(db, () => clock.now);
+  const fail = (w: string, id: string) =>
+    kit.recordFailure(w, A1, {
+      id,
+      path: "/hook",
+      event: "E",
+      payload: id,
+      error: "500",
+      failedAt: clock.now,
+    });
+  const kept = async (w: string) => (await kit.failures(w, A1)).map(({ id }) => id);
+  await fail(W1, "old");
+  clock.now += 2 * day;
+  await fail(W1, "newer");
+  clock.now += 28 * day;
+  await fail(W2, "first");
+  expect(await kept(W1)).toEqual(["old", "newer"]);
+  clock.now += day;
+  await fail(W2, "second");
+  expect(await kept(W1)).toEqual(["newer"]);
+  clock.now += 2 * day;
+  await kit.forgetOldFailures();
+  expect([await kept(W1), await kept(W2)]).toEqual([[], ["first", "second"]]);
+}
+
 /** No read, write, job progress, settings or replay-queue call of one installation reaches another, and purge removes only its own rows. */
 export async function expectIsolated({ kit, settings, remove }: Installations) {
   const own = (w: string, a: string) => (key: string) => `${w}/${a}/${key}`;
@@ -147,7 +179,7 @@ export async function expectIsolated({ kit, settings, remove }: Installations) {
       event: "E",
       payload: own(w, a)("hook"),
       error: "500",
-      failedAt: 1,
+      failedAt: Date.now(),
     });
     await kit.setProgress(w, a, job, { done: w === W1 && a === A1 ? 1 : 7 });
   }

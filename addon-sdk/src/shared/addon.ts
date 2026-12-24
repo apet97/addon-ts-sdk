@@ -1,3 +1,4 @@
+import { logAddonError } from "../clockify/clockify-observability";
 import { requestId, requestIdIssuer } from "./request-id";
 import { AddonRequest } from "./request";
 import { AddonResponse } from "./response";
@@ -26,7 +27,7 @@ export interface AddonErrorContext {
   readonly request?: AddonRequest;
   /** The job that failed, by its name in `jobs`. */
   readonly job?: string;
-  /** The workspace of the job or of the install migration that failed. */
+  /** The workspace of the job or of the install migration that failed, or of the webhook that was refused. */
   readonly workspaceId?: string;
   /** @deprecated Adapters omit native requests because they can contain credentials. */
   readonly nativeRequest?: unknown;
@@ -114,22 +115,35 @@ export function redactAddonRequest(request: AddonRequest): AddonRequest {
   } satisfies AddonRequest);
 }
 
+/**
+ * Tell the reporter of the application. Nothing waits for it and nothing fails with it: a reporter that throws or
+ * rejects, such as one that sends an alert to a service that is down, gives one redacted line with both errors.
+ */
 export function reportAddonError(
   reporter: AddonErrorReporter | undefined,
   error: unknown,
   context: AddonErrorContext,
 ): void {
   if (!reporter) return;
+  let safe: AddonErrorContext = { source: context.source };
+  const unheard = (failure: unknown) => {
+    try {
+      logAddonError(new AggregateError([error, failure], "onError failed for an error"), safe);
+    } catch {
+      return;
+    }
+  };
   try {
     const { source, request, job, workspaceId } = context;
-    reporter(error, {
+    safe = {
       source,
       ...(request && { request: redactAddonRequest(request) }),
       ...(job !== undefined && { job }),
       ...(workspaceId !== undefined && { workspaceId }),
-    });
-  } catch {
-    return;
+    };
+    void Promise.resolve(reporter(error, safe) as unknown).catch(unheard);
+  } catch (failure) {
+    unheard(failure);
   }
 }
 

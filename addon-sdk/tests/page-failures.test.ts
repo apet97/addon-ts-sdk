@@ -89,7 +89,7 @@ it("tells a person who opens a page why it does not show", async () => {
   expect(await seen(await app.fetchHandler(new Request(`${baseUrl}/components/own`)))).toEqual([
     401,
     "Own",
-    "Your session expired. Open the page again in Clockify.",
+    "Your session expired or could not be checked. Open the page again in Clockify.",
   ]);
   expect(await seen(await emulator.sendComponent("/components/own"))).toEqual([
     403,
@@ -109,7 +109,7 @@ it("tells a person who opens a page why it does not show", async () => {
   expect(await seen(await member.emulator.sendComponent("/components/team"))).toEqual([
     403,
     "Team",
-    "Only an owner or admin of the workspace can open this page.",
+    "Only an owner or admin of the workspace can use this.",
   ]);
 });
 
