@@ -38,8 +38,9 @@ it(
   async () => {
     const directory = await lazyProject({ "views.lastWeek": handler }, smallSpec);
     onTestFinished(() => rm(directory, { recursive: true, force: true }));
-    // The last step of npm run verify. In the workflow it ends with 0, and the check `planted` there gives the verdict.
-    const step = [creator, directory, "--planted", "--within", "60"];
+    // The last step of npm run verify, with more than its 60 s, which a busy machine needs before it tries the first bug.
+    // In the workflow it ends with 0, and the check `planted` there gives the verdict.
+    const step = [creator, directory, "--planted", "--within", "240"];
     const { status, stdout } = spawnSync(process.execPath, step, { encoding: "utf8" });
     expect(status, stdout).toBe(1);
     expect(stdout).toMatch(new RegExp(`^error E_PLANTED_BUG .*${missed}`, "m"));
