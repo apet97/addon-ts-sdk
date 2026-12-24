@@ -106,6 +106,8 @@ Until then, an old installation runs the new code with its old scopes, events an
 
 An uninstall deletes everything that the add-on stored for the workspace, and a new installation has a new add-on ID. So do not ask customers to install again to get a new manifest, unless they can lose that data.
 
+The same happens when an owner moves the workspace to another data region. Clockify [documents](https://clockify.me/help/getting-started/data-regions) that the transfer uninstalls all add-ons and locks the API. Clockify keeps a locked backup of the workspace for 7 days, and nothing says that it has data of add-ons. So copy what the customer needs before the move. Afterwards an admin installs the add-on again, as a new installation with another `backendUrl`. Nobody has measured which lifecycle calls the add-on gets during a transfer.
+
 ### Restore a backup
 
 A backup needs the `ADDON_KEY` of its time. Stop the add-on, keep a copy of the present database, restore and start. Then correct what happened after the backup:
