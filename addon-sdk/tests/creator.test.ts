@@ -2076,6 +2076,9 @@ export const note = (token: string) =>
           DOMParser: class {
             parseFromString = () => ({ getElementById: () => ({ childNodes: ["New"] }) });
           },
+          ResizeObserver: class {
+            observe() {}
+          },
           scrollX: 0,
           scrollY: 0,
           scrollTo() {},
