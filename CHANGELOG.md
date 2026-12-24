@@ -768,6 +768,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- `checkInvariants` runs an add-on with the memory store on SQLite in memory. It opened that database and then refused it
+  with "The configured store does not match the database", so in a project with `store: memory` the generated test of
+  the rules, and with it `npm run verify`, could not pass.
 - The shape `import` starts on a Worker. Its job imported `node:timers/promises`, which a Worker does not have, so the
   deployed add-on could not start after a change of the runtime in `addon.spec.json`. The job, and that of the example
   `csv-time-import`, now waits with the global `setTimeout`.
