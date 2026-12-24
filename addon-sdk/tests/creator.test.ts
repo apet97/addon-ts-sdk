@@ -1376,6 +1376,7 @@ export const invariants = defineInvariants({
         at("rules.test.mjs"),
         `import test from "node:test";
         test("the rules hold", () => {
+          console.error("The sync failed.");
           console.error(new Error("Request timed out"));
           throw new Error(${JSON.stringify(thrown)});
         });`,
