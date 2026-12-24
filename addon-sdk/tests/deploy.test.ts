@@ -352,6 +352,13 @@ describe("create-clockify-addon --deploy", { timeout: 300_000 }, () => {
     await rm(at("wrangler.log"));
     await deploy();
     expect(await calls()).not.toContain("d1 create");
+
+    // A copy of the live rows must reach no workspace, so nobody may be sent for the live key or the live name.
+    await writeFile(at("installations.json"), '[{"results":[{"installations":2}]}]');
+    const copied = await refusal(deploy());
+    expect(copied).toContain("The D1 database deploy-test-2 has 2 installations");
+    expect(copied).toContain("give a new key in the environment variable ADDON_KEY");
+    expect(copied).not.toMatch(/present key|put that name back/);
   });
 
   it("refuses an address that the add-on would not start with, before it deploys", async () => {

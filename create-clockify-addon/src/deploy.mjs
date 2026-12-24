@@ -58,7 +58,13 @@ async function hasMigrations(target) {
  * another Worker, or of this one before somebody deleted it, and a new key opens none of them.
  */
 async function requireNoInstallations({ name, database, file, query }) {
-  const way = `Nothing was deployed. If ADDON_KEY is in a Worker with another name, put that name back in ${file}. Otherwise give the present key in the environment variable ADDON_KEY.`;
+  // A test Worker has a copy of the live rows, or rows of its own that nobody misses. With the live key it would run the
+  // jobs of the copy in the workspaces of the customers.
+  const way = `Nothing was deployed. ${
+    file === liveConfig
+      ? `If ADDON_KEY is in a Worker with another name, put that name back in ${file}. Otherwise give the present key in the environment variable ADDON_KEY.`
+      : "For this test deployment, give a new key in the environment variable ADDON_KEY, such as one from openssl rand -base64 32. Never give the live key: a copy of the live database must reach no workspace."
+  }`;
   if (!database)
     fail(
       `The Worker ${name} has no ADDON_KEY, and this command finds no database_name in ${file}, so it cannot tell whether installations use another key. ${way}`,
