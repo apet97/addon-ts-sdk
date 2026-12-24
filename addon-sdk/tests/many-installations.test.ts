@@ -182,6 +182,7 @@ describe("an add-on in many workspaces", { timeout: 120_000 }, () => {
     ["ctx.secrets", (ctx: AddonJobContext) => ctx.secrets.get("token")],
     ["ctx.db", (ctx: AddonJobContext) => ctx.db.run(sql("SELECT 1"))],
     ["ctx.jobs", (ctx: AddonJobContext) => ctx.jobs.status("none")],
+    ["ctx.store", (ctx: AddonJobContext, row: number) => ctx.store.getRow("none", `${row}`)],
   ] as const)(
     "stops a job that uses up the queries with %s, and serves the others",
     async (_, ask) => {
