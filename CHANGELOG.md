@@ -831,8 +831,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   project when the cell is empty. They left it out then, and Clockify made each such entry non-billable. The preview has
   a column Billable.
 - The shape `threshold-alert` sends an alert again when an admin changes the limit of a project in the same month. The
-  page says when the last check failed, and leaves out the limit of a deleted project. `scheduled-job.md` says how a
-  page tells a failed job from one that found nothing. An add-on that has the table needs a migration: its UNIQUE
+  page says when the last check failed and that the time of limited accounts can be missing, and leaves out the limit of
+  a deleted project. `scheduled-job.md` says how a page tells a failed job from one that found nothing. An add-on that has the table needs a migration: its UNIQUE
   constraint now includes `limit_ms`.
 - The advice of `E_BARE_WRITE` names the `read` of `writeOnce` for a write that does not name its record, such as
   `invoiceItems.delete`. Without it, `writeOnce` gives up after one refusal for the rate limit.
