@@ -94,5 +94,11 @@
     "file": "src/handlers/components.reminders.ts",
     "from": "!slack.ok &&",
     "to": "slack.ok &&"
+  },
+  {
+    "bug": "an add-on that reads the pages of a list only once while managers approve",
+    "file": "src/lib/clockify.ts",
+    "from": "let page = last - 1;",
+    "to": "let page = 0;"
   }
 ]

@@ -761,6 +761,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- `approval-nudges` sends no reminder to somebody who submitted while a manager approves another timesheet. With more
+  than 200 open timesheets, each approval during a read moved the list up, and a request on the edge of a page was on
+  neither page. The job now reads the pages again from the last one to the first, as client-approval does.
 - `calendar-import`: the next meeting of a series is a new entry again when the calendar cancelled the one before it,
   whose entry nobody knows about because the answer of Clockify was lost. For a series that is rare or has one other
   meeting left, the page said about the next meeting that its entry is uncertain or that it moves, and brought no
