@@ -86,10 +86,10 @@ const projects = [
 const seconds = ({ name }) => secondsOf("projects", name);
 /**
  * The work of this job. It runs `atOnce` of these at the same time, the slowest first. The job takes as long as the slower
- * of its rows, so the rows of all jobs share the work, and not the jobs.
+ * of its rows, so the rows of all jobs share the work, and not the jobs. A job gets a second row after each has one.
  */
 const mine = divide(projects, parts * atOnce, seconds, ({ name }) => name)
-  .slice((part - 1) * atOnce, part * atOnce)
+  .filter((_, row) => row % parts === part - 1)
   .flat()
   .sort((a, b) => seconds(b) - seconds(a));
 
