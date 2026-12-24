@@ -49,3 +49,12 @@ export const memberName = (ts, node) =>
 /** The member that an element of an object pattern takes, or undefined for a computed name. */
 export const elementName = (ts, element) =>
   nameText(ts, element.propertyName ?? element.name);
+
+/** The value that an element of an object literal gives to `name`, also in the short form `{ name }`, or undefined. */
+export function givenValue(ts, item, name) {
+  if (ts.isShorthandPropertyAssignment(item))
+    return item.name.text === name ? item.name : undefined;
+  return ts.isPropertyAssignment(item) && nameText(ts, item.name) === name
+    ? item.initializer
+    : undefined;
+}

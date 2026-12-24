@@ -315,6 +315,8 @@ export default handler;
         "  const at = Date.parse(dayWindow(day, day, zone).start) + 9 * HOUR;",
         "  const week = localPeriod(day, { timeZone: zone });\n  const at = Date.parse(week.end) + 9 * HOUR;",
         "  const at = span().start + 9 * HOUR;",
+        "  const start = midnight();\n  const shift = { start };\n  const at = shift.start + 9 * HOUR;",
+        "  const { start } = ctx.days(day);\n  const shift = { start };\n  const at = Date.parse(shift.start) + 9 * HOUR;",
         "  let at = midnight();\n  at += 9 * HOUR;",
         "  const at = new Date(startOfDayIn(day, zone));\n  at.setUTCHours(13);",
         "  const at = new Date(startOfDayIn(day, zone));\n  at.setUTCDate(at.getUTCDate() + 1);",
@@ -348,7 +350,9 @@ export default handler;
   it(
     "accepts the helper, a difference, the last moment of a day, another sum, text and a sum with a reason",
     async () => {
-      const { findings, escapes } = await report(`  let started = 0;
+      const { findings, escapes } = await report(`  const end = ctx.now();
+  const shift = { end };
+  let started = 0;
   started = ctx.now();
   const at = [
     midnight() - started,
@@ -360,6 +364,7 @@ export default handler;
     Date.parse(dayWindow(day, day, zone).end) - 1,
     midnight() - MOMENT,
     ctx.now() + 9 * HOUR,
+    shift.end + 9 * HOUR,
     startOfDayIn(day, zone) + " is the start",
     // raw-day-hour: the chart shows elapsed hours
     midnight() + 9 * HOUR,

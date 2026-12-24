@@ -1768,6 +1768,9 @@ run local:new`. Before, it named an `npx` command for packages that npm does not
 - `--check` reads a query that the code builds in steps (`let text = "SELECT …"; text += " WHERE workspace_id = ?"`) with
   the steps before its use. It read only the first one, so it refused a right query with `E_ROWS_UNSCOPED`. A query that
   gets its `workspace_id` only in an `if`, or loses it in a later step, is a finding.
+- `--check` reads the short form of an object as it reads the long one: `{ sql, params }` for `E_ROWS_UNSCOPED` and
+  `E_SQL_VALUE`, `{ start }` for `E_RAW_DAY_HOUR`, and `localPeriod(day, { timeZone })` for the decision about the time zone.
+  Before, a query on the rows of every customer passed when its text stood in a variable with the name `sql`.
 - `E_BODY_UNDECLARED` looks only at the body of the request. It also took `const { subject, body } = reminder()` for it.
 - The questions and risks of a proposal count an add-on that keeps the time entries in a projection. `period.lateTime` is
   asked for a scheduled job that reads only the projection, `records.handEdits` for a write in `changed` or `reconciled`,

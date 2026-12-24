@@ -33,7 +33,14 @@ import { rowFindings } from "./row-scope.mjs";
 import { clientless, givesReason, refuse } from "./schema.mjs";
 import { storedTables } from "./stored-tables.mjs";
 import { handlerStubs, logicSlots } from "./stubs.mjs";
-import { bare, elementName, memberName, returned, wraps } from "./syntax.mjs";
+import {
+  bare,
+  elementName,
+  givenValue,
+  memberName,
+  returned,
+  wraps,
+} from "./syntax.mjs";
 import { timeChecks } from "./time-checks.mjs";
 import { timeText, timeTextAdvice } from "./time-text.mjs";
 import { valueReader } from "./values.mjs";
@@ -711,12 +718,10 @@ function analyse(ts, directory, catalog, library = false) {
     if (dayWindows.includes(dayHelper(node)))
       return name === "start" || name === "end";
     if (ts.isObjectLiteralExpression(node))
-      return node.properties.some(
-        (item) =>
-          ts.isPropertyAssignment(item) &&
-          item.name.getText() === name &&
-          isDayStart(item.initializer, seen),
-      );
+      return node.properties.some((item) => {
+        const value = givenValue(ts, item, name);
+        return value && isDayStart(value, seen);
+      });
     return sourcesOf(node).some((item) => isDayBound(item, name, seen));
   }
   /** Whether an expression is the start of a local day: what a day helper gives, as text, a Date or milliseconds. */
@@ -755,7 +760,7 @@ function analyse(ts, directory, catalog, library = false) {
         return node.arguments.some((item) => isDayStart(item, seen));
     }
     if (ts.isIdentifier(node)) {
-      const declaration = checker.getSymbolAtLocation(node)?.valueDeclaration;
+      const declaration = declarationOf(node);
       if (
         declaration &&
         ts.isBindingElement(declaration) &&
@@ -871,16 +876,16 @@ function analyse(ts, directory, catalog, library = false) {
     const property = (argument, key) => {
       const object = argument && bare(ts, argument);
       return object && ts.isObjectLiteralExpression(object)
-        ? object.properties.find(
-            (item) =>
-              ts.isPropertyAssignment(item) && item.name.getText() === key,
-          )?.initializer
+        ? object.properties
+            .map((item) => givenValue(ts, item, key))
+            .find(Boolean)
         : undefined;
     };
     if (name === "timeEntriesIn") {
       const options = call.arguments[2];
       const types =
         options && member(checker.getTypeAtLocation(options), "types", options);
+      const written = property(options, "types");
       const element =
         types && checker.getIndexTypeOfType(types, ts.IndexKind.Number);
       const reading =
@@ -897,7 +902,7 @@ function analyse(ts, directory, catalog, library = false) {
         reading && {
           decision: "period.entryTypes",
           reading,
-          how: `timeEntriesIn with types: ${property(options, "types")?.getText() ?? checker.typeToString(types)}`,
+          how: `timeEntriesIn with types: ${written && !ts.isIdentifier(written) ? written.getText() : checker.typeToString(types)}`,
         }
       );
     }
