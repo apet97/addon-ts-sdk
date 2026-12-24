@@ -838,9 +838,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   `fetch`. An object that only looks like one is refused.
 - The start of an add-on no longer reads every job that has finished. On D1 a start with 10,000 of them cost 180 queries,
   and with 63,000 the Worker answered 503 to everything. The queries of a start count towards the 850 of its invocation.
-- On D1, `ctx.storage`, `ctx.secrets`, `ctx.links`, `ctx.db` and the reads of `ctx.jobs` in a job stop the run after 850
-  queries, as `ctx.fence` does. A job with many such calls used up the 1,000 queries of the invocation, so in every check
-  the jobs of all other installations failed too. A stopped run can still send 20 queries, to store how far it came.
+- On D1, `ctx.storage`, `ctx.secrets`, `ctx.links`, `ctx.db`, `ctx.store` and the reads of `ctx.jobs` in a job stop the run
+  after 850 queries, as `ctx.fence` does. A job with many such calls used up the 1,000 queries of the invocation, so in
+  every check the jobs of all other installations failed too. A stopped run can still send 20 queries, to store how far it
+  came.
 - A run whose handler catches the error of `ctx.processRow`, `ctx.fencedAtomic`, `ctx.fence` or `ctx.sleep` after a
   shutdown, a lost lease or a disabled installation ends as `interrupted` with that reason. It was stored as `succeeded`,
   although the rows after the stop were not done.

@@ -664,6 +664,8 @@ export async function startRunners(
               await context.fence();
               proceed();
               const own = forInstallation({ workspaceId, addonId }, bind, waitUntil, `job ${name}`);
+              const { createSubject, moveSubject, getSubject, getRow, listRows, getReceipt } =
+                visible.store;
               const result = await run({
                 ...visible,
                 ...bound,
@@ -677,6 +679,13 @@ export async function startRunners(
                         run: (statement: SqlStatement) => db!.run(statement),
                         atomic: (statements: readonly SqlStatement[]) => db!.atomic(statements),
                       },
+                      spend,
+                    ),
+                  },
+                  store: {
+                    ...visible.store,
+                    ...asking(
+                      { createSubject, moveSubject, getSubject, getRow, listRows, getReceipt },
                       spend,
                     ),
                   },
