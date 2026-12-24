@@ -813,13 +813,14 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   for its list of people.
 - The shape `scheduled-export` writes hours with six decimals in place of two, so the sum of a file is right for entries
   of some minutes. The help of Days says to fetch at least one day more than the interval. A new address of a feed whose
-  admin left says that it gives no data. The page says that entries of limited accounts can be missing.
+  admin left says that it gives no data. When Clockify does not answer, the old address stays. The page says that
+  entries of limited accounts can be missing.
 - The example workspace-doctor no longer says that the rate changed for time on a task when the workspace has task
   rates. It cannot read the rate of a task, so it says that the current rate is not known. Without dates, a question is
   about the last seven days in the member's time zone. It took today from UTC, so a member in Auckland missed the
   morning.
 - The example data-feeds says when a new address of a feed gives no data, because the admin who made the feed is not an
-  admin any more. The action asks for `users.list`, which the add-on uses already.
+  admin any more. The action asks for `users.list`, which the add-on uses already, before it stops the old address.
 - The example weekly-report asks for the ID of a project when a saved project was renamed and another one has its old
   name now, or when two saved projects have one name. It kept the wrong project or refused its own form. When Clockify
   does not let the job read the workspace, the page says so. Migration 3 adds the column `read_problem`.
