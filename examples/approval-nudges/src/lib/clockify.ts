@@ -111,16 +111,43 @@ export interface Timesheet {
  * Without `types`, Clockify leaves out those of the type EXPENSE (the SDK's live-approval-types.json, rows 19 to 34), but
  * a person who submits a week with expenses and no time gets a request of the type TIMESHEET_AND_EXPENSE
  * (live-pending-changes.json, rows 52 and 53).
+ *
+ * A decision about one request moves the rest of the list up while the add-on reads it, and another request can move from
+ * a page that comes next to one that was read. So it reads the pages again from the last one to the first.
  */
 export async function readTimesheets(
   { list }: Approvals,
   status: "PENDING" | "APPROVED",
   since = 0,
 ): Promise<Timesheet[]> {
-  const found: Timesheet[] = [];
+  const found = new Map<string, Timesheet>();
   const isOld = ({ approvalRequest }: ClockifyApi.ApprovalRequestListItem) =>
     Date.parse(approvalRequest?.dateRange?.end ?? "") < since;
-  for await (const { items } of iterPages(
+  const read = (
+    items: readonly ClockifyApi.ApprovalRequestListItem[],
+  ): void => {
+    for (const { approvalRequest, entries = [], expenses = [] } of items) {
+      // A request without both is a timesheet: Clockify took it for a timer that runs, and shows no running timer in it.
+      if (!entries.length && expenses.length) continue;
+      const { id, owner, dateRange } = known(
+        approvalRequest,
+        "an approval request",
+      );
+      const { start, end } = known(dateRange, "an approval request");
+      found.set(known(id, "an approval request"), {
+        ownerId: known(owner?.userId, "an approval request"),
+        middle:
+          (Date.parse(known(start, "a period")) +
+            Date.parse(known(end, "a period"))) /
+          2,
+        projectIds: [
+          ...new Set(entries.flatMap(({ project }) => project?.id ?? [])),
+        ],
+      });
+    }
+  };
+  let last = 1;
+  for await (const { items, page } of iterPages(
     list,
     { status },
     {
@@ -133,27 +160,12 @@ export async function readTimesheets(
       },
     },
   )) {
-    for (const { approvalRequest, entries = [], expenses = [] } of items) {
-      // A request without both is a timesheet: Clockify took it for a timer that runs, and shows no running timer in it.
-      if (!entries.length && expenses.length) continue;
-      const { owner, dateRange } = known(
-        approvalRequest,
-        "an approval request",
-      );
-      const { start, end } = known(dateRange, "an approval request");
-      found.push({
-        ownerId: known(owner?.userId, "an approval request"),
-        middle:
-          (Date.parse(known(start, "a period")) +
-            Date.parse(known(end, "a period"))) /
-          2,
-        projectIds: [
-          ...new Set(entries.flatMap(({ project }) => project?.id ?? [])),
-        ],
-      });
-    }
+    read(items);
+    last = page;
     // The latest week comes first. An empty page is the last one.
     if (items.every(isOld)) break;
   }
-  return found;
+  for (let page = last - 1; page > 0; page--)
+    read(await list({ status, page, "page-size": PAGE_SIZE }));
+  return [...found.values()];
 }

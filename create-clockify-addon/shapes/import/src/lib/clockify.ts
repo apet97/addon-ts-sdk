@@ -7,7 +7,13 @@ import { entriesStartingIn } from "@apet97/clockify115-sdk/dates";
 import { iterPages, type IterOptions } from "@apet97/clockify115-sdk/iter";
 import { requiredEntryFields } from "@apet97/clockify115-sdk/timer";
 import type { Context } from "../generated/context.js";
-import { entryKey, type Directory, type Entry, type Named } from "./rows.js";
+import {
+  entryKey,
+  workKey,
+  type Directory,
+  type Entry,
+  type Named,
+} from "./rows.js";
 
 const LIST_PAGE_SIZE = policy.addon.directorySize;
 const MAX_LIST_PAGES = policy.addon.directoryPages;
@@ -171,11 +177,19 @@ export function entriesIn(
   );
 }
 
-/** The ID of each entry that Clockify now has for these import rows, by entryKey. An incomplete list throws. */
+/** What an entry in Clockify means for an import row: it is there already, or it is there with another end. */
+export type Existing =
+  | { readonly outcome: "exists"; readonly entryId: string }
+  | { readonly outcome: "invalid"; readonly problem: string };
+
+/**
+ * What Clockify now has for each of these import rows. The entry of a row that was corrected in the file has another end.
+ * A new entry beside it would count the work twice, so a person corrects it in Clockify. An incomplete list throws.
+ */
 export async function existingEntries(
   timeEntries: EntryList,
   entries: readonly Entry[],
-): Promise<ReadonlyMap<string, string>> {
+): Promise<(entry: Entry) => Existing | undefined> {
   const spans = new Map<string, { first: number; last: number }>();
   for (const { userId, start } of entries) {
     const time = Date.parse(start);
@@ -185,14 +199,30 @@ export async function existingEntries(
       last: Math.max(span.last, time),
     });
   }
-  const existing = new Map<string, string>();
+  const same = new Map<string, string>();
+  const ends = new Map<string, string>();
   for (const [userId, { first, last }] of spans)
     for await (const entry of entriesIn(timeEntries, userId, {
       start: new Date(first).toISOString(),
       end: new Date(last + policy.addon.csvWindow).toISOString(),
-    }))
-      existing.set(listedKey(userId, entry), entry.id);
-  return existing;
+    })) {
+      const { start, end } = entry.timeInterval ?? {};
+      // A timer that runs has no end yet.
+      if (!start || !end) continue;
+      same.set(listedKey(userId, entry), entry.id);
+      ends.set(workKey({ ...entry, userId, start, end }), end);
+    }
+  return (entry) => {
+    const entryId = same.get(entryKey(entry));
+    if (entryId) return { outcome: "exists", entryId };
+    const end = ends.get(workKey(entry));
+    return end === undefined
+      ? undefined
+      : {
+          outcome: "invalid",
+          problem: `Clockify has this entry with another end: ${end}. Correct the entry in Clockify, because the import does not change it.`,
+        };
+  };
 }
 
 /** One complete search for the entries with the key of an import row. An incomplete list throws. */

@@ -540,6 +540,49 @@ test("a timesheet that somebody approves between two reads of a run is submitted
   );
 });
 
+test("an approval between two pages of the list hides no other timesheet", async (t) => {
+  // Clockify gives 200 requests on a page.
+  const many = Array.from({ length: 210 }, (_, index) => index + 1);
+  let approve = false;
+  const { runs, slack, clock } = await startOffice(t, {
+    now: "2026-12-20T10:00:00Z",
+    rateLimit: false,
+    seed: {
+      users: many.map((number) => person(number)),
+      approvals: many.map((number) =>
+        timesheet(number, id(number), "2026-12-14", "2026-12-20"),
+      ),
+    },
+    transport: async (request, next) => {
+      const response = await next(request);
+      if (!approve || !/approval-requests\?.*PENDING/.test(request.url))
+        return response;
+      approve = false;
+      const [first] = (await response.clone().json()) as {
+        approvalRequest: { id: string };
+      }[];
+      Object.assign(
+        clock.state.approvals.find(
+          (request) => request.id === first!.approvalRequest.id,
+        )!,
+        { status: { state: "APPROVED" } },
+      );
+      return response;
+    },
+  });
+  // Each run reads the profiles of 20 people.
+  for (let run = 0; run < 12; run++)
+    await runs(new Date(Date.UTC(2026, 11, 20, 10, run * 5)).toISOString());
+  approve = true;
+  await runs(MORNING[0]!);
+  assert.equal(approve, false);
+  const sent = slack.messages.map(({ to }) => to);
+  assert.deepEqual(
+    many.map((number) => id(number)).filter((userId) => sent.includes(userId)),
+    [],
+  );
+});
+
 test("a week that was submitted with expenses and no time is no timesheet", async (t) => {
   const { runs, slack, clock, user } = await startOffice(t, {
     seed: { users: [manager(1, OWNER), person(2)] },

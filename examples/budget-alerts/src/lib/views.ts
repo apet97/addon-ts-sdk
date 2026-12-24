@@ -47,9 +47,12 @@ export const configFields = (set: boolean) => [
   }),
 ];
 
-/** How an alert is named in the table and in the acknowledge form. */
+/**
+ * How an alert is named in the acknowledge form. No number follows the name of the project, because a browser moves a
+ * number that follows a Hebrew or Arabic name to its other side.
+ */
 export function alertLabel(alert: Alert): string {
-  return `Alert ${alert.number}: ${alert.projectName}, ${alert.percent} % of the ${alert.unit} budget`;
+  return `Alert ${alert.number}: ${alert.percent} % of the ${alert.unit} budget of ${alert.projectName}`;
 }
 
 /** The field that picks alerts to acknowledge from the given ones. */

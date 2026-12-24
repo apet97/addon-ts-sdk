@@ -832,7 +832,7 @@ for (const store of stores) {
       ),
     );
     const label = (number: number) =>
-      `Alert ${number}: Site, 50 % of the time budget`;
+      `Alert ${number}: 50 % of the time budget of Site`;
     const offered = async () => {
       const page = await it.clock.sendComponent("/components/alerts");
       const html = await page.text();

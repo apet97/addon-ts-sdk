@@ -346,7 +346,10 @@ test("the other day is worked out in the zone of the admin who asks, and each ad
   const asAna: Viewer = { user: ANA };
   const own = await ask(twin, "Missing entries", bo, "2026-11-01");
   assert.deepEqual(own.causes, []);
-  assert.doesNotMatch(await page(twin, asAna), /Latest diagnosis: Bo Lind/);
+  assert.doesNotMatch(
+    await page(twin, asAna),
+    /Latest diagnosis: [^<]*,\s+Bo Lind/,
+  );
 
   const other = await ask(
     twin,
@@ -363,8 +366,8 @@ test("the other day is worked out in the zone of the admin who asks, and each ad
   assert.ok(evidence.includes(cites(1)));
 
   await ask(twin, "Missing entries", mira, "2026-10-20", "2026-10-21", asAna);
-  assert.match(await page(twin), /Latest diagnosis: Bo Lind/);
-  assert.match(await page(twin, asAna), /Latest diagnosis: Mira Vale/);
+  assert.match(await page(twin), /Latest diagnosis: [^<]*,\s+Bo Lind/);
+  assert.match(await page(twin, asAna), /Latest diagnosis: [^<]*,\s+Mira Vale/);
 });
 
 test("work during a clock change is explained with the hours that passed, only to a member whose clocks changed", async (t) => {

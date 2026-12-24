@@ -53,7 +53,7 @@ function status(period: Period, config: People): string {
     case "open":
       return "Waiting for a manager's approval.";
     case "approved":
-      return `Approved by ${nameOf(config, period.approval?.by ?? "?")}. Waiting for payroll.`;
+      return `Approved by ${nameOf(config, period.approval?.by ?? "")}. Waiting for payroll.`;
     case "confirmed":
       switch (period.export?.status) {
         case "refused":

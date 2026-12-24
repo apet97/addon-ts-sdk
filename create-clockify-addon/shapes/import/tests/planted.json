@@ -34,5 +34,11 @@
     "file": "src/lib/rows.ts",
     "from": "(project?.billable ?? false)",
     "to": "false"
+  },
+  {
+    "bug": "an add-on that imports a corrected row beside its old entry",
+    "file": "src/lib/clockify.ts",
+    "from": "      ends.set(workKey({ ...entry, userId, start, end }), end);\n",
+    "to": ""
   }
 ]

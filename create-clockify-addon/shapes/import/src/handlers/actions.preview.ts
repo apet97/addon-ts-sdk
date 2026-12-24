@@ -6,9 +6,13 @@ import {
   failureText,
   readDirectory,
 } from "../lib/clockify.js";
-import { database, storePreview, type StoredRow } from "../lib/imports.js";
 import {
-  entryKey,
+  database,
+  NOTHING_WAITS,
+  storePreview,
+  type StoredRow,
+} from "../lib/imports.js";
+import {
   MAX_ROWS,
   PREVIEW_FIELDS,
   readHeader,
@@ -39,7 +43,7 @@ const handler: ActionHandler<"actions.preview"> = async (ctx) => {
     );
   const read: ReadRow[] = [];
   let directory: Directory;
-  let existing: ReadonlyMap<string, string>;
+  let existing: Awaited<ReturnType<typeof existingEntries>>;
   try {
     directory = await readDirectory(ctx.clockify);
     const seen = new Map<string, number>();
@@ -56,10 +60,9 @@ const handler: ActionHandler<"actions.preview"> = async (ctx) => {
   }
   const rows = read.map((row): StoredRow => {
     if (row.outcome === "invalid") return row;
-    const entryId = existing.get(entryKey(row.entry));
-    return entryId
-      ? { ...row, outcome: "exists", entryId }
-      : { ...row, outcome: "pending" };
+    const found = existing(row.entry);
+    if (found?.outcome === "invalid") return { row: row.row, ...found };
+    return found ? { ...row, ...found } : row;
   });
   const importId = crypto.randomUUID();
   const person = directory.users.find(({ id }) => id === ctx.userId);
@@ -75,7 +78,7 @@ const handler: ActionHandler<"actions.preview"> = async (ctx) => {
   return {
     status: "previewed",
     importId,
-    message: `${count("pending")} rows can be imported, ${count("invalid")} rows are not valid and ${count("exists")} rows are already in Clockify. Check the rows on this page, then press Start.`,
+    message: `${count("pending")} rows can be imported, ${count("invalid")} rows are not valid and ${count("exists")} rows are already in Clockify. ${count("pending") ? "Check the rows on this page, then press Start." : NOTHING_WAITS}`,
     rows: rows.map((row) =>
       row.outcome === "invalid"
         ? row

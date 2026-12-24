@@ -37,10 +37,13 @@ reminder on Monday, and the tab says so. The one on Wednesday works for each per
 
 ## How the list stays right
 
-The add-on stores no list. The tab, each event about time off and each run of the job read what Clockify says now, and
-work the reasons out again. So an event that comes late, twice or never leaves nothing wrong behind. An event has one
-effect: it takes back a reminder that waits for its turn when the person is off now. A tab that stays open shows the
-moment when somebody opened it.
+The add-on stores no list of who gets a reminder. The tab, each event about time off and each run of the job read what
+Clockify says now, and work the reasons out again. So an event that comes late, twice or never leaves nothing wrong
+behind. An event has one effect: it takes back a reminder that waits for its turn when the person is off now. A tab that
+stays open shows the moment when somebody opened it.
+
+Managers decide while a run reads the open timesheets. Each decision moves the rest of the list up, and a timesheet can
+move to a page that was read already. So a run reads the pages again from the last one to the first.
 
 Clockify sends no event for a holiday or for a change of a member profile. A new holiday counts when somebody opens the
 tab and in the next run of the job. Clockify gives profiles one by one. So each run and each opening reads 20 of them:
@@ -68,6 +71,11 @@ The message to a person names the week, and the one to a manager names nobody. S
 ## Limits
 
 One run reads at most 20 profiles and sends at most 60 messages, so a morning has room for 2,160 messages.
+
+When somebody is team manager of a user group, Clockify can name the managers of one person only. Then one run asks for
+300 people who have an open timesheet, and keeps the answers for this Wednesday. The next runs ask for the others: 2,000
+people take seven runs, which is about half an hour. A manager can thus get the message later in the morning, and the
+admins after the last of these runs. A team that changes on this Wednesday counts with its old manager.
 
 Cloudflare stops a run that makes more than 1,000 D1 queries or 10,000 subrequests on the paid plan.
 [`tests/worker.test.ts`](tests/worker.test.ts) counts both in a workspace with 300 people. Rounded up to tens:
@@ -124,7 +132,7 @@ To remove the add-on, uninstall it in Clockify, which deletes everything that it
 - [`tests/independent.test.ts`](tests/independent.test.ts) checks the promises above from the outside. Somebody who knew
   only this page and the spec wrote it.
 - [`tests/worker.test.ts`](tests/worker.test.ts) runs the built Worker in workerd on a Monday and a Wednesday with 300
-  people, and counts the queries and requests of each run.
+  people, and counts the queries and requests of each run. It also has a Wednesday with 1,000 open timesheets.
 - [`tests/invariants.test.ts`](tests/invariants.test.ts) runs the rules against the Clockify emulator with lost events,
   a Slack that fails, and people in four time zones.
 - [`tests/planted.json`](tests/planted.json) lists mistakes. `npm run planted` makes each of them in a copy of the app,

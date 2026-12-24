@@ -788,6 +788,39 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   not compile, and `--check` refused it. The recipe also says where the file is that the handler imports.
 - `--workflow verify` removes the folder of its invariants run also when the signal that stops it arrives while the file in
   that folder is written. It sometimes ended with `ENOTEMPTY` and exit code 1.
+- A Hebrew or Arabic name no longer pulls a number to its other side. In a line such as `<name>, 15 Dec 2026` a
+  browser shows the 15 left of the name and the month right of it. The name now comes after the numbers in the entries
+  of the shape `bulk-fix`, the result and the heading of workspace-doctor, the alerts of budget-alerts, and the links
+  and the audit trail of client-approval.
+- Three examples show words in place of a bare ID when a record is gone: `required-fields-audit` for a person who left
+  the workspace, `client-rates` for such a person and for a client that was deleted before the next comparison, and
+  `approval-payroll` for a person of whom its settings have no name. `checkInvariants` fails a page that shows such an
+  ID.
+- `approval-payroll`: the hourly check reads the week of a person again before it calls it changed. It reads half a
+  year of a person in pages, and an entry that somebody deleted between two pages hid an entry of another week. That
+  week lost its approval, or was flagged as changed after the export, although nobody had touched it.
+- `approval-nudges` reminds the managers on Wednesday also when more than about 850 people have open timesheets and
+  Clockify names the managers of one person only, because somebody is team manager of a user group. Each run stopped
+  before the limit of D1 and the next one started again with the first person, so nobody got a message. A run now asks
+  for 300 people and keeps the answers for that day, and the next runs ask for the others.
+- `approval-nudges` sends no reminder to somebody who submitted while a manager approves another timesheet. With more
+  than 200 open timesheets, each approval during a read moved the list up, and a request on the edge of a page was on
+  neither page. The job now reads the pages again from the last one to the first, as client-approval does.
+- `calendar-import`: the next meeting of a series is a new entry again when the calendar cancelled the one before it,
+  whose entry nobody knows about because the answer of Clockify was lost. For a series that is rare or has one other
+  meeting left, the page said about the next meeting that its entry is uncertain or that it moves, and brought no
+  entry in.
+- A person picks an export by its name in the shape `scheduled-export` to renew its address or to remove it, as in
+  data-feeds. They copied a 36-character ID from the table into a field, and the ID of the wrong row stops the nightly
+  export of another tool. The forms are there only when an export is, and the answers say export and not feed.
+- The example csv-time-import and the shape `import` say that there is nothing to import when no row of a file waits,
+  and show no Start button. They asked the admin to press Start, and then said that the import is complete.
+- The example csv-time-import and the shape `import` do not import a row whose length was corrected in the file after
+  its import. Clockify accepts entries that overlap, so the corrected row became a second entry at the same start, and
+  the reports and the invoice had both times. The row is now not valid, and its problem names the end that Clockify
+  has. The same holds when such an entry comes between the preview and the start, and for two rows of one file that
+  differ only in their end. An add-on that was made from the shape needs the same change: see `existingEntries` in
+  `src/lib/clockify.ts`.
 - `required-fields-audit` remembers a deleted entry for four days. It forgot one after a day, so the last repeat of an old
   change, which Clockify documents 72 hours after the third, put the deleted entry back on the list. The guides name the
   four documented repeats instead of 24 hours.
@@ -1393,9 +1426,8 @@ run local:new`. Before, it named an `npx` command for packages that npm does not
 - `approval-payroll`: the hourly check asks once for the time of a person in weeks that follow one another. Before, it asked
   for each of the last 26 weeks: 52,000 requests in a company of 2,000 people, which is 22 minutes of each hour at the
   kit's 40 requests a second.
-- `client-approval`: its list request no longer asks for a sort order, which no recording of Clockify shows, so
-  `--ready` no longer stops at it. When Clockify's event about a decision comes before the answer to it, or when the
-  answer is lost, the audit trail says that the decision is applied.
+- `client-approval`: when Clockify's event about a decision comes before the answer to it, or when the answer is lost, the
+  audit trail says that the decision is applied.
 - `client-approval`: the link page says when Clockify did not take the decision. Before, the approver always read "You
   approved the timesheet." or "You rejected the timesheet.", for example also when a manager had decided a second
   earlier. Only the managers saw on the tab that the decision was not applied.

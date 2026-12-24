@@ -31,10 +31,14 @@ interface Lost {
   readonly unsure: boolean;
 }
 
+/** Whether the rule of the series still gives this start. When the calendar does not have it, somebody cancelled it. */
+const isPlanned = (part: Series, original: string) =>
+  original !== "" && part.planned(dayOf(original)).includes(original);
+
 /** Whether the series still has the weekday and time of a stored occurrence that it lacks: then it was deleted. */
 function deleted(part: Series, { original }: Lost, near: readonly string[]) {
   if (!original) return false;
-  if (part.planned(dayOf(original)).includes(original)) return true;
+  if (isPlanned(part, original)) return true;
   return (
     part.unit === "week" &&
     near.some(
@@ -85,7 +89,8 @@ function stepOf(walls: readonly string[]) {
  * is as far away as for the others, in the same week, or for a monthly or yearly series in the same month or year.
  *
  * An occurrence `unsure` of its entry can have one, so a new occurrence must not get a second one. It belongs to the
- * nearest new occurrence in any week that is less than one step of the series away.
+ * nearest new occurrence in any week that is less than one step of the series away. One that somebody cancelled belongs
+ * to no other.
  */
 export function followSeries(
   calendar: Calendar,
@@ -150,8 +155,9 @@ export function followSeries(
         });
       }
       const step = stepOf(items.map(({ wall }) => wall));
-      for (const { key, at } of missing) {
-        if (!lost.get(key)?.unsure || moved.has(key)) continue;
+      for (const { key, at, original, unsure } of missing) {
+        if (!unsure || moved.has(key)) continue;
+        if (parts.some((one) => isPlanned(one, original))) continue;
         const apart = (wall: string) => Math.abs(minuteOf(wall) - minuteOf(at));
         const [wall] = [...free.keys()].sort((a, b) => apart(a) - apart(b));
         const target = wall === undefined ? undefined : free.get(wall);

@@ -108,6 +108,39 @@ test("a row whose entry was added in Clockify after the preview is not added aga
   });
 });
 
+test("a row whose entry was added with another end after the preview is not added beside it", async () => {
+  await using run = await lab({ store: "sqlite" });
+  const { importId } = await previewed(run, csv(validRows(ROWS)));
+  const { backendUrl, workspaceId } = run.clock;
+  const added = await run.clock.fetch(
+    `${backendUrl}/workspaces/${workspaceId}/time-entries`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        start: "2026-12-01T00:00:00Z",
+        end: "2026-12-01T00:40:00Z",
+        description: "Row 1",
+        billable: false,
+      }),
+    },
+  );
+  assert.ok(added.ok, String(added.status));
+  await run.clock.advance(24 * HOUR_MS);
+  assert.equal((await run.action("/actions/start")).status, "started");
+  assert.equal(await run.settled(importId), "completed");
+  assertEachOnce(run.clock, ROWS);
+  assert.deepEqual(Object.fromEntries(await outcomes(run.db, importId)), {
+    2: "invalid",
+    3: "created",
+    4: "created",
+  });
+  assert.match(
+    await run.page(),
+    /Clockify has this entry with another end: 2026-12-01T00:40:00Z\./,
+  );
+});
+
 test("an import that failed adds nothing twice when it goes on after a newer import of its file", async () => {
   let refusing = true;
   await using run = await lab({

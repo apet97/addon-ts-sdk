@@ -163,6 +163,11 @@ export function entryKey(entry: {
   ]);
 }
 
+/** The key of an entry without its end: the same work, also when somebody corrected how long it took. */
+export function workKey(entry: Parameters<typeof entryKey>[0]): string {
+  return entryKey({ ...entry, end: "" });
+}
+
 function one<T extends Named>(
   items: readonly T[],
   name: string,
@@ -327,7 +332,15 @@ export async function readRow(
       outcome: "invalid",
       problem: `This row repeats row ${first}.`,
     };
+  const other = seen.get(workKey(entry));
+  if (other !== undefined)
+    return {
+      row,
+      outcome: "invalid",
+      problem: `This row is row ${other} with another end. Keep one of them.`,
+    };
   seen.set(key, row);
+  seen.set(workKey(entry), row);
   const named = ({ id, name }: Named) => ({ id, name });
   return {
     row,

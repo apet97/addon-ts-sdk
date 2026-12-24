@@ -711,6 +711,20 @@ test("the sidebar shows the latest 50 of 61 entries and the settings page counts
   ]);
 });
 
+test("the settings page does not show the ID of a person who left", async (t) => {
+  const app = await start(t, undefined, {});
+  assert.equal(await app.backfill(), "succeeded");
+  const { users } = app.clock.state;
+  users.splice(
+    users.findIndex(({ id }) => id !== OWNER),
+    1,
+  );
+  assert.deepEqual((await app.settings()).slice(3), [
+    "Mock User: 1",
+    "Someone who left the workspace: 1",
+  ]);
+});
+
 test("an entry misses only fields that the workspace requires today", async (t) => {
   const app = await start(
     t,

@@ -55,10 +55,14 @@ const handler: ComponentHandler<"components.rates"> = async (ctx) => {
     workspaceCurrency(clockify),
   ]);
   const byId = new Map(clients.map((client) => [client.id, client]));
-  const clientName = (id: string) => byId.get(id)?.name ?? id;
+  /** A project without a client has an empty ID. */
+  const clientName = (id: string) =>
+    byId.get(id)?.name ?? (id && "A deleted client");
   const currency = (id: string) => byId.get(id)?.currencyCode ?? standard;
   const person = (id: string) =>
-    id === EVERYBODY ? "Everybody" : (names.get(id) ?? id);
+    id === EVERYBODY
+      ? "Everybody"
+      : (names.get(id) ?? "Someone who left the workspace");
   const day = (at: number) => dayIn(at, timeZone);
   const works = new Set(active.map(({ id }) => id));
   /** The add-on writes no own rate for a person who left. */

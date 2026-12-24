@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import type { TypedOutsideService } from "@apet97/clockify-addon-sdk/define";
 import { validateWebhookUrl } from "@apet97/clockify115-sdk/webhooks";
+import { nameOf } from "../src/lib/people.js";
 import { fromForm } from "../src/lib/settings.js";
 import { startTwin } from "./twin.js";
 
@@ -142,6 +143,12 @@ test("The Payroll page names who did what, also when that person lost the duty a
     await page.text(),
     /: week 2026-11-23, prepare by Mia Manager<\/li>/,
   );
+});
+
+test("A person whose name no save found is not shown as an ID", () => {
+  // Settings of an older version have no names.
+  const older = { managers: [id(0xa001)], payroll: [], destination: "" };
+  assert.equal(nameOf(older, id(0xa001)), "Someone without a stored name");
 });
 
 test("Two people with the same name can be told apart", async (t) => {

@@ -9,6 +9,8 @@ const DAY = 24 * HOUR;
 /** How long each row lasts, as the file says it and in milliseconds. */
 const DURATION = "1:05:30";
 const LENGTH = 3_930_000;
+/** The other length of a row that somebody corrected in the file after its import. */
+const CORRECTED = "1:10:30";
 const EMAIL = "mock@example.com";
 const OTHER_MEMBER = "0000000000000000000000b2";
 /** The name of a project that is archived before the first file. */
@@ -76,11 +78,15 @@ async function act(world: InvariantWorld, path: string, body: object) {
 
 /**
  * Upload rows with times in the zone of the user. The file also has a repeated row, an unknown user and an archived
- * project.
+ * project. The first row can have a corrected length.
  */
-async function preview(world: InvariantWorld, rows: readonly Row[]) {
-  const line = ({ start, description }: Row) =>
-    `${EMAIL},${local(start, world.setting.timeZone)},${DURATION},${description},`;
+async function preview(
+  world: InvariantWorld,
+  rows: readonly Row[],
+  corrected = false,
+) {
+  const line = (row: Row) =>
+    `${EMAIL},${local(row.start, world.setting.timeZone)},${corrected && row === rows[0] ? CORRECTED : DURATION},${row.description},`;
   const reply = await act(world, "/actions/preview", {
     csv: [
       HEADER,
@@ -211,7 +217,7 @@ export const invariants = defineInvariants({
     {
       name: "each row of a started import is in Clockify exactly once",
       description:
-        "Before the admin presses Start, a file changes nothing. After it, each valid row has one entry at its time in the zone of its user, also when a person added the entry first, when the file is imported again or when Clockify's answer is lost.",
+        "Before the admin presses Start, a file changes nothing. After it, each valid row has one entry at its time in the zone of its user, also when a person added the entry first, when the file is imported again, also with a corrected length, or when Clockify's answer is lost.",
       check(world) {
         const saved = world.clock.state.entries
           .filter(
@@ -300,10 +306,16 @@ export const invariants = defineInvariants({
     {
       name: "an admin uploads a file",
       async run(world) {
-        const { last } = done(world);
+        const { last, wanted } = done(world);
         const again = world.random.chance(0.5);
-        await preview(world, again ? last : rowsOf(world));
-        if (again) world.note("the same file as before");
+        const corrected = again && wanted.has(last[0]!.description);
+        await preview(world, again ? last : rowsOf(world), corrected);
+        if (again)
+          world.note(
+            corrected
+              ? "the imported file with a corrected length"
+              : "the same file as before",
+          );
       },
     },
     {

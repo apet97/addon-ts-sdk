@@ -24,7 +24,7 @@ import {
   type ImportRef,
   type WriteRow,
 } from "../lib/imports.js";
-import { entryKey, MAX_ROWS, PAGE_SIZE } from "../lib/rows.js";
+import { MAX_ROWS, PAGE_SIZE } from "../lib/rows.js";
 
 const MAX_SENDS_PER_ROW = policy.addon.csvAttempts;
 const MAX_PAGES = Math.ceil((MAX_ROWS * MAX_SENDS_PER_ROW) / PAGE_SIZE);
@@ -112,7 +112,8 @@ async function sendKey(ctx: Ctx, row: WriteRow): Promise<string> {
 
 /**
  * Mark the rows whose entry came to Clockify after the preview: a person added it, or another import of the same rows
- * did. A row that this import may have sent keeps its outcome from the ledger.
+ * did. A row whose entry came with another end is not valid any more. A row that this import may have sent keeps its
+ * outcome from the ledger.
  */
 async function markExisting(ctx: Ctx, ref: ImportRef): Promise<void> {
   const db = owned(ctx);
@@ -130,8 +131,8 @@ async function markExisting(ctx: Ctx, ref: ImportRef): Promise<void> {
     db,
     ref,
     unsent.flatMap((row) => {
-      const entryId = existing.get(entryKey(row.entry));
-      return entryId ? [{ row, entryId }] : [];
+      const found = existing(row.entry);
+      return found ? [{ row, found }] : [];
     }),
   );
 }

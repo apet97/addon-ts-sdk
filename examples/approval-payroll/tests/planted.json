@@ -118,5 +118,11 @@
     "file": "src/lib/jobs.ts",
     "from": "const kept: Period = { ...current, changedAfterExport: undefined };",
     "to": "const kept: Period = current;"
+  },
+  {
+    "bug": "an hourly check that takes one read of half a year for the truth",
+    "file": "src/lib/jobs.ts",
+    "from": "        await readAgain(ctx.clockify, period, digests);\n",
+    "to": ""
   }
 ]

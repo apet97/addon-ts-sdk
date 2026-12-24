@@ -106,7 +106,7 @@ const handler: ComponentHandler<"components.reviews"> = async (ctx) => {
             subject: review.subject,
             expiresIn: Math.floor((review.expiresAt - now) / 1000),
           }),
-          description: `For ${review.ownerName}, ${period(review)}. It works once, until ${when(review.expiresAt)}.`,
+          description: `${period(review)}, for ${review.ownerName}. It works once, until ${when(review.expiresAt)}.`,
           readOnly: true,
           copyable: true,
         }),
@@ -148,7 +148,7 @@ const handler: ComponentHandler<"components.reviews"> = async (ctx) => {
         part,
         empty: "Nothing happened yet.",
         value: ({ at, event, detail, review }) =>
-          `${when(at)}: ${review.clientName}, ${review.ownerName}, ${period(review)}: ${SAID[event]({ approver: review.approver, detail, names })}`,
+          `${when(at)}: ${period(review)}, ${review.clientName}, ${review.ownerName}: ${SAID[event]({ approver: review.approver, detail, names })}`,
       }),
     ],
   })(ctx);

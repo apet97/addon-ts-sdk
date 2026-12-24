@@ -66,10 +66,11 @@ export function diagnose(
   }
   const { subject, window } = snapshot;
   const period = `${dayText(window.from)} to ${dayText(window.to)} (${window.timeZone})`;
+  // No number follows the name: a browser moves one that follows a Hebrew or Arabic name to its other side.
   const answer = [
     findings.length
-      ? `For ${subject.name}, ${period}: ${plural(findings.length, "likely cause")}.`
-      : `For ${subject.name}, ${period}: the records the doctor read show none of the causes it checks.`,
+      ? `${period}: ${plural(findings.length, "likely cause")} for ${subject.name}.`
+      : `${period}: the records the doctor read for ${subject.name} show none of the causes it checks.`,
     ...findings.map(
       (finding) => `${finding.title}. ${finding.explanation} ${finding.next}`,
     ),

@@ -29,7 +29,7 @@ const handler: JobHandler<"jobs.remind"> = async (ctx) => {
   )
     return { sent: 0 };
   const { due, unread, failure } = await dueReminders(
-    ctx.clockify,
+    ctx,
     await makePlan(ctx, PROFILES),
     { lookedAt, now },
   );
