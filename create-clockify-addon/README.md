@@ -660,7 +660,9 @@ that a tool can read. The checks are:
   fails: such a person reads other records than a plain member.
 - `links.open`: the check opens the links that the add-on made during the run as a
   person who has only the link, without a login, and fills in and sends the form of
-  the page. A link page or a form that answers HTTP 500 fails. A link page to which
+  the page. A link page or a form that answers HTTP 500 fails, and so does a feed
+  with a calendar (`text/calendar`) in which two events have the same `UID` or one
+  ends before it starts. A link page to which
   the run made no link is a warning, because nothing shows that it opens. An add-on
   without `links` has no such line.
 - `names.escaped`: in the emulator, the name of each client, project, task and

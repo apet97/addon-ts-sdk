@@ -983,11 +983,11 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
   for (const [path, reason] of Object.entries(showsIds)) leaveOut(`names on ${path}`, reason);
   /** A suite without steps only builds the emulator, as the check of a proposal does. */
   const plays = length > 0;
+  // The emulator takes its own option after the world.
   const heldZone =
-    options.setting?.timeZone ??
-    (typeof options.emulator === "object" && typeof options.emulator.timeZone === "string"
+    typeof options.emulator === "object" && typeof options.emulator.timeZone === "string"
       ? options.emulator.timeZone
-      : undefined);
+      : options.setting?.timeZone;
   if (heldZone !== undefined) checkZone(heldZone);
   const weekStarts = WEEK_STARTS.filter((day) => day !== "SUNDAY" || !usesApprovals(facts));
   const worldOf = (seed: number): InvariantSetting => ({

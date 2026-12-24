@@ -57,6 +57,33 @@ export const linkRequest = ({ path, feed, credential }, header) =>
     ? { url: `${path}?key=${encodeURIComponent(credential)}`, headers: {} }
     : { url: path, headers: { [header]: credential } };
 
+/**
+ * What a calendar app gets wrong because of the feed: it keeps one of the events with the same UID, and it leaves out or
+ * misplaces one that ends before it starts. A changed date of a series has the UID of the series and a RECURRENCE-ID.
+ */
+function wrongEvent(calendar) {
+  const seen = new Set();
+  // A long line goes on after a line break and a space.
+  const text = calendar.replace(/\r?\n[ \t]/g, "");
+  for (const [event] of text.matchAll(/^BEGIN:VEVENT\b[^]*?^END:VEVENT\b/gm)) {
+    const field = (name) =>
+      new RegExp(`^${name}((?:;[^:\\r\\n]*)?):(.*?)\\r?$`, "m").exec(event) ??
+      [];
+    const [, , uid] = field("UID");
+    const [, , changed = ""] = field("RECURRENCE-ID");
+    const [, zone, start] = field("DTSTART");
+    const [, endZone, end] = field("DTEND");
+    // Times in two zones cannot be compared as text.
+    if (zone === endZone && end < start)
+      return `the event ${uid} ends before it starts (${start}, ${end})`;
+    const key = JSON.stringify([uid, changed]);
+    if (uid && seen.has(key))
+      return `two events have the UID ${uid}, so a calendar shows one of them. Give each event the ID of its own record`;
+    seen.add(key);
+  }
+  return undefined;
+}
+
 /** Open one link: read the page, and fill in and send its form. */
 async function openLink(link, { header, world, origin, ask }) {
   const { path, feed } = link;
@@ -76,7 +103,15 @@ async function openLink(link, { header, world, origin, ask }) {
     return response;
   }
   if (feed) {
-    opened = (await answer("GET", address)).ok;
+    const response = await answer("GET", address);
+    opened = response.ok;
+    if (
+      opened &&
+      response.headers.get("content-type")?.startsWith("text/calendar")
+    ) {
+      const wrong = wrongEvent(await response.text());
+      if (wrong) broken ??= `GET ${path}: ${wrong}`;
+    }
   } else {
     const visitor = pageUse({
       pages: [{ path }],
@@ -141,7 +176,8 @@ export async function openLinks(links, made, visitor) {
   }
   return verdict("links.open", {
     failures,
-    failed: "These links break for a person who opens them without a login:",
+    failed:
+      "These links break or give a wrong calendar for a person who opens them without a login:",
     warnings,
     warned:
       "These links refused a person without a login, right after the add-on made them:",

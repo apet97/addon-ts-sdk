@@ -118,6 +118,10 @@ it("gives expenses.list a second page, with expenses of three people, with and w
       new Set([true, false]),
     );
   expect(new Set(listed.map(({ category }) => (category as Row).id)).size).toBe(2);
+  // A page about expenses above a limit has rows, with and without a receipt.
+  const large = listed.filter(({ total }) => Number(total) > 100_000);
+  expect(new Set(large.map(({ fileId }) => Boolean(fileId)))).toEqual(new Set([true, false]));
+  expect(large.length).toBeLessThan(25);
   expect((await get(`/expenses/${listed[0]!.id}`)).status).toBe(200);
 });
 
@@ -125,7 +129,7 @@ it("holds time off in halves of a day and in hours, beside the long list of requ
   const { clock } = workspace(["timeOff.list"]);
   const rows = clock.state.timeOffRequests as unknown as {
     status: { statusType: string };
-    timeOffPeriod: { halfDayPeriod: string; period: { start: string } };
+    timeOffPeriod: { halfDayPeriod: string; period: { start: string; end: string } };
     timeUnit: string;
   }[];
   const by = (statusType: string) => rows.filter(({ status }) => status.statusType === statusType);
@@ -139,6 +143,11 @@ it("holds time off in halves of a day and in hours, beside the long list of requ
     ["HOURS", "NOT_DEFINED"],
     ["HOURS", "NOT_DEFINED"],
   ]);
+  // Clockify refuses time off that begins or ends on a weekend (measured 2026-12-23).
+  const days = by("APPROVED").flatMap(({ timeOffPeriod: { period } }) =>
+    [period.start, period.end].map((at) => new Date(at).getUTCDay()),
+  );
+  expect(days.filter((day) => day === 0 || day === 6)).toEqual([]);
 });
 
 it("holds invoices that can be opened, each one of the list", async () => {
