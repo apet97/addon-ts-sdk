@@ -364,6 +364,8 @@ export async function openOutside(
 
   const problem = (address: string) => {
     if (local && parseUrl(address)?.origin === local) return;
+    // The SDK's reason repeats this text, which can hold a token: a chat webhook without its https:// is one.
+    if (!parseUrl(address)) return "the address is not a valid URL. It starts with https://";
     const checked = validateWebhookUrl(address);
     return checked.ok ? undefined : checked.reason.replace(/^webhook URL/, "the address");
   };

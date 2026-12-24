@@ -1,7 +1,7 @@
 import { addon } from "../generated/behavior-policy";
 import { assertNever } from "../shared/assert-never";
 import { firstRow, sqlInt, sql, sqlText, type SqlDatabase, type SqlRow } from "../stores/sql";
-import { JobFenceError, jobFenceErrorOf, type JobFence } from "./fence";
+import { gateOf, jobFenceErrorOf, type JobFence } from "./fence";
 import { rowResult, type ProcessRow, type RowResult } from "./outcomes";
 import { bounded, MAX_TIMER_MS } from "./options";
 import { leaseGuard } from "./leases";
@@ -135,7 +135,7 @@ export function rowProcessor<T extends JobStateTableSpec>(
     const result = row ? rowFrom(row) : await readRow(db, id, rowKey, subject.generation);
     await fence();
     if (!result || (!row && result.status !== "created" && result.status !== "refused"))
-      throw new JobFenceError("lost-lease");
+      return gateOf(fence).stop("lost-lease");
     if (!row) await (ended ??= readEnded());
     return { row: result, sendBy: sendByOf(row) };
   }
@@ -180,7 +180,7 @@ export function rowProcessor<T extends JobStateTableSpec>(
     );
     if (!saved) {
       await fence();
-      throw new JobFenceError("lost-lease");
+      return gateOf(fence).stop("lost-lease");
     }
     return { row: rowFrom(saved), sendBy: sendByOf(saved)! };
   }
@@ -221,7 +221,7 @@ export function rowProcessor<T extends JobStateTableSpec>(
     );
     if (!saved) {
       await fence();
-      throw new JobFenceError("lost-lease");
+      return gateOf(fence).stop("lost-lease");
     }
     const next = rowFrom(saved);
     if (next.status !== row.status) advanced();

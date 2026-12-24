@@ -8,7 +8,9 @@ export { isDay } from "../shared/day";
 /**
  * The type of one declared query parameter or body field. `date` is a real calendar day written
  * `YYYY-MM-DD`; `string[]` takes repeated parameters or one comma-separated value. Add `?` to make a
- * field optional, such as `"date?"`.
+ * field optional, such as `"date?"`. A body keeps the items of a list with several items whole. It cuts
+ * a single one at its commas, because a text box for several values sends one. So a multiple choice
+ * needs values without a comma, such as IDs, or `parseForm`.
  */
 export type InputType = "string" | "date" | "number" | "integer" | "boolean" | "string[]";
 /** Declared query parameters or body fields, keyed by name. A request that breaks one gets HTTP 400. */
@@ -53,7 +55,7 @@ export function checkDeclaration(at: string, declaration: unknown) {
       );
 }
 
-function convert(type: string, raw: unknown): readonly [unknown] | string {
+function convert(type: string, raw: unknown, whole: boolean): readonly [unknown] | string {
   switch (type) {
     case "string":
       return typeof raw === "string" && raw.trim() ? [raw] : "Enter a value.";
@@ -70,9 +72,11 @@ function convert(type: string, raw: unknown): readonly [unknown] | string {
       if (raw === false || raw === "false" || raw === "0") return [false];
       return "Enter true or false.";
     default: {
-      const items = (Array.isArray(raw) ? raw : [raw]).flatMap((item) =>
-        typeof item === "string" ? item.split(",") : [item],
-      );
+      const sent = Array.isArray(raw) ? raw : [raw];
+      const items =
+        whole && sent.length > 1
+          ? sent
+          : sent.flatMap((item) => (typeof item === "string" ? item.split(",") : [item]));
       if (!items.every((item) => typeof item === "string")) return "Enter a list of text values.";
       const values = (items as string[]).map((item) => item.trim()).filter(Boolean);
       return values.length ? [values] : "Enter one or more values.";
@@ -80,7 +84,12 @@ function convert(type: string, raw: unknown): readonly [unknown] | string {
   }
 }
 
-function read(declaration: InputDeclaration, get: (name: string) => unknown): object {
+/** `whole` keeps the items of a list with several items as they are. */
+function read(
+  declaration: InputDeclaration,
+  get: (name: string) => unknown,
+  whole: boolean,
+): object {
   const values: Record<string, unknown> = {};
   const errors: Record<string, string> = {};
   for (const [name, declared] of Object.entries(declaration)) {
@@ -96,7 +105,7 @@ function read(declaration: InputDeclaration, get: (name: string) => unknown): ob
       errors[name] = "Send one value.";
       continue;
     }
-    const outcome = convert(type, Array.isArray(raw) && type !== "string[]" ? raw[0] : raw);
+    const outcome = convert(type, Array.isArray(raw) && type !== "string[]" ? raw[0] : raw, whole);
     if (typeof outcome === "string") errors[name] = outcome;
     else values[name] = outcome[0];
   }
@@ -109,10 +118,14 @@ export function readQuery<const D extends InputDeclaration>(
   declaration: D,
   query: URLSearchParams | undefined,
 ): InputValues<D> {
-  return read(declaration, (name) => {
-    const values = query?.getAll(name) ?? [];
-    return values.length > 1 ? values : values[0];
-  }) as InputValues<D>;
+  return read(
+    declaration,
+    (name) => {
+      const values = query?.getAll(name) ?? [];
+      return values.length > 1 ? values : values[0];
+    },
+    false,
+  ) as InputValues<D>;
 }
 
 /** Check a JSON or form body against a declaration. Throws FormError (HTTP 400) for a missing or malformed field. */
@@ -122,8 +135,10 @@ export function readBody<const D extends InputDeclaration>(
 ): InputValues<D> {
   if (body === null || typeof body !== "object" || Array.isArray(body))
     throw new FormError({ body: "Send the fields as a JSON object." });
-  return read(declaration, (name) =>
-    Object.hasOwn(body, name) ? (body as Record<string, unknown>)[name] : undefined,
+  return read(
+    declaration,
+    (name) => (Object.hasOwn(body, name) ? (body as Record<string, unknown>)[name] : undefined),
+    true,
   ) as InputValues<D>;
 }
 

@@ -13,8 +13,8 @@ import { buildPlan, type AddonPlan } from "./compile";
 import {
   continuation,
   errorReporter,
-  InstallationRemoved,
   services,
+  statusOf,
   type RuntimeEnv,
   type Services,
   type WaitUntil,
@@ -102,13 +102,10 @@ export class AddonInstance extends ClockifyAddon<AddonPlan["manifest"]> {
       try {
         return await next(request);
       } catch (error) {
-        if (
-          error instanceof InstallationRemoved ||
-          (error instanceof Error && error.cause instanceof InstallationRemoved)
-        )
-          return { status: 401 };
+        const status = statusOf(error);
+        if (status === 401) return { status };
         reportAddonError(onError, error, { source: "router", request });
-        return { status: 500, body: "Internal Server Error" };
+        return { status, body: "Internal Server Error" };
       }
     });
     this.registerHealthEndpoint("/healthz", async () => {
@@ -142,7 +139,7 @@ export class AddonInstance extends ClockifyAddon<AddonPlan["manifest"]> {
     return this.runtime.kit.failures(identity.workspaceId, identity.addonId);
   }
 
-  /** Run each kept failed delivery again through the same deduplication. A success removes it. */
+  /** Run each kept failed delivery again through the same deduplication. An answer of 2xx removes it. */
   replayWebhooks(identity: Identity): Promise<ReplayOutcome[]> {
     return this.replay(identity.workspaceId, identity.addonId);
   }

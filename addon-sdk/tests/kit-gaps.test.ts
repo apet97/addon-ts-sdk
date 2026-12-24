@@ -355,6 +355,18 @@ describe("declared inputs", () => {
       status: 200,
       body: { from: "2026-12-01", to: "2026-12-31", userIds: ["u1"] },
     });
+    // The items of a list arrive as they were sent. One text can hold several values: a text box sends it.
+    for (const [sent, got] of [
+      [
+        ["Paris, France", "Rome"],
+        ["Paris, France", "Rome"],
+      ],
+      [["u1, u2"], ["u1", "u2"]],
+      ["u1,u2", ["u1", "u2"]],
+    ])
+      expect(
+        await call("/api/sweep", { method: "POST", body: { ...body, userIds: sent } }),
+      ).toMatchObject({ status: 200, body: { userIds: got } });
     expect(
       await call("/api/sweep", {
         method: "POST",

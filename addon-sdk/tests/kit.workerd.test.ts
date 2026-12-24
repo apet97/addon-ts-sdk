@@ -79,7 +79,8 @@ it(
       });
       expect(await app.residualData(ids)).toMatchObject({
         clockify_installations: 1,
-        clockify_addon_data: 2,
+        // The mark, the value that the migration wrote, and the kit's claim for the migration.
+        clockify_addon_data: 3,
         clockify_addon_versions: 1,
         app_marks: 1,
       });

@@ -3,7 +3,13 @@ import type { ClockifyLifecycleMatchedClaims } from "../clockify/clockify-lifecy
 import { verifyClockifyToken } from "../clockify/clockify-request-verifiers";
 import { resolveClockifyApiBaseUrl } from "../clockify/clockify-request-wire";
 import type { AddonPlan } from "./compile";
-import { continuation, InstallationRemoved, type ContextRequest, type Services } from "./context";
+import {
+  continuation,
+  InstallationRemoved,
+  statusOf,
+  type ContextRequest,
+  type Services,
+} from "./context";
 import { inTime, type SentWrites } from "./failures";
 import { requestTime } from "./request-time";
 import { json, response } from "./responses";
@@ -116,14 +122,21 @@ export function registerLifecycle(router: Router, services: Services) {
 
   const register: Router["registerVerifiedLifecycle"] = (event, options, handler) =>
     router.registerVerifiedLifecycle(event, options, async (request, payload, claims, context) => {
-      const result = await handler(request, payload, claims, context);
-      observe({
-        type: "lifecycle",
-        workspaceId: claims.workspaceId,
-        lifecycle: event.type,
-        status: result.status ?? 200,
-      });
-      return result;
+      const observed = (status: number) =>
+        observe({
+          type: "lifecycle",
+          workspaceId: claims.workspaceId,
+          lifecycle: event.type,
+          status,
+        });
+      try {
+        const result = await handler(request, payload, claims, context);
+        observed(result.status ?? 200);
+        return result;
+      } catch (error) {
+        observed(statusOf(error));
+        throw error;
+      }
     });
 
   for (const { type, path } of plan.manifest.lifecycle!) {

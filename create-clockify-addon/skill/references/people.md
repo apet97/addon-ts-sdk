@@ -87,7 +87,7 @@ export default handler;
 
 `people` is never empty. For a project or person without an active manager, it holds the owner and the admins, and `standIn` is true. Say this in the message. If the request wants no message in this case, test `standIn`. A workspace admin is not a manager of each project: the admins stand in only when no active manager exists.
 
-`projectManagers` reads the projects in `entities` of the role. Clockify gives the people of a team manager in this form (measured). No recording shows the projects of a project manager, so check one in a developer workspace first. The helper throws when a project manager comes without this list.
+`projectManagers` reads the projects in `entities` of the role. Clockify gives the projects of a project manager and the people of a team manager in this form (measured). The helper throws when a project manager comes without this list.
 
 The emulator starts with two people, the owner and a member, and without a manager. In a test, add the people that the rule needs:
 

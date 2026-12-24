@@ -13,7 +13,7 @@ import {
   type JobSubject,
   type RepairingJobSubject,
 } from "../jobs";
-import { fenceQuery, hasAdvanced } from "../jobs/fence";
+import { fenceQuery, gateOf, hasAdvanced } from "../jobs/fence";
 import type { JobLimits, WrappedJobFields } from "../jobs/preset";
 import { D1_QUERY_LIMIT, MAX_TIMER_MS } from "../jobs/options";
 import {
@@ -27,7 +27,15 @@ import { loadSubject, recoverSubject } from "../jobs/repair";
 import { isOpenConflict, openKey } from "../jobs/subjects";
 import { reportAddonError, type AddonErrorReporter } from "../shared/addon";
 import { sleepOrAbort } from "../shared/retry";
-import { firstRow, sql, sqlInt, sqlOptionalText, sqlText, type SqlDatabase } from "../stores/sql";
+import {
+  firstRow,
+  sql,
+  sqlInt,
+  sqlOptionalText,
+  sqlText,
+  type SqlDatabase,
+  type SqlStatement,
+} from "../stores/sql";
 import { AddonDefinitionError } from "./common";
 import { InstallationRemoved, type Fence, type WaitUntil } from "./context";
 import { deliveries, type Deliver, type DeliveryRules } from "./deliver";
@@ -230,6 +238,26 @@ async function restoreOpenSlots(
   byKind: ReadonlyMap<string, { machine: Machine }>,
   phase: "release" | "assign",
 ) {
+  if (phase === "release")
+    return restoreSlotsWhere(db, byKind, phase, sql("s.open_key IS NOT NULL"));
+  // Subjects that have finished stay until the uninstall, so a start must not read them all: they need no slot.
+  for (const [kind, { machine }] of byKind) {
+    const closed = machine.table.states.filter(
+      (state) => openKey(machine.table, { workspaceId: "", addonId: "", kind }, state) === null,
+    );
+    const finished = closed.length
+      ? ` AND NOT (s.open_key IS NULL AND s.running_owner IS NULL AND s.state IN (${closed.map(() => "?").join(", ")}))`
+      : "";
+    await restoreSlotsWhere(db, byKind, phase, sql(`s.kind = ?${finished}`, [kind, ...closed]));
+  }
+}
+
+async function restoreSlotsWhere(
+  db: SqlDatabase,
+  byKind: ReadonlyMap<string, { machine: Machine }>,
+  phase: "release" | "assign",
+  subjects: SqlStatement,
+) {
   let cursor: string | undefined;
   for (;;) {
     const rows = await db.run(
@@ -238,9 +266,9 @@ async function restoreOpenSlots(
           (SELECT r.kind FROM clockify_job_receipts r WHERE r.subject_id = s.id AND r.generation = s.generation
             AND r.owner = s.running_owner AND r.status = 'running') AS running_kind
          FROM clockify_job_subjects s
-         WHERE ${phase === "release" ? "s.open_key IS NOT NULL AND " : ""}${cursor === undefined ? "1 = 1" : "s.id > ?"}
+         WHERE ${subjects.sql}${cursor === undefined ? "" : " AND s.id > ?"}
          ORDER BY s.id LIMIT ?`,
-        cursor === undefined ? [SLOT_PAGE_SIZE] : [cursor, SLOT_PAGE_SIZE],
+        [...subjects.params, ...(cursor === undefined ? [] : [cursor]), SLOT_PAGE_SIZE],
       ),
     );
     const changes = [];
@@ -338,14 +366,15 @@ export async function startRunners(
   /**
    * Whether an invocation of a Worker may send more queries, or `undefined` when the database has no limit. Its
    * `waitUntil` stands for the invocation, and the first call begins to count. The database object counts the queries of
-   * every invocation in its isolate, so an invocation has at least this room.
+   * every invocation in its isolate, so an invocation has at least this room. `spent`: the queries that it sent before,
+   * to start the add-on.
    */
-  function roomOf(waitUntil: WaitUntil): (() => boolean) | undefined {
+  function roomOf(waitUntil: WaitUntil, spent = 0): (() => boolean) | undefined {
     const queries = db?.queries;
     if (!queries) return;
     let room = rooms.get(waitUntil);
     if (!room) {
-      const limit = queries() + D1_QUERY_LIMIT - RESERVED_QUERIES;
+      const limit = queries() + D1_QUERY_LIMIT - RESERVED_QUERIES - spent;
       room = () => queries() < limit;
       rooms.set(waitUntil, room);
     }
@@ -540,16 +569,7 @@ export async function startRunners(
           room,
           countFrom: input.countFrom,
           run: async (context) => {
-            // A denied Clockify request ends the run as interrupted, even when the handler catches the client's error.
-            let denied: JobFenceError | undefined;
-            const check = async () => {
-              try {
-                await context.writeFence();
-              } catch (error) {
-                denied ??= jobFenceErrorOf(error);
-                throw error;
-              }
-            };
+            const { proceed, spend, stopped } = gateOf(context.fence);
             const isSetup = name === setup && subjectId === setup;
             /** The installation that this run sets up. */
             let installed: string | undefined;
@@ -635,18 +655,40 @@ export async function startRunners(
                 ]);
                 installed = sqlText(rows[0].generation, "generation");
               }
-              const bound = await bind(machine.spec, { kind: "job", check, owned, pause });
+              const bound = await bind(machine.spec, {
+                kind: "job",
+                check: context.writeFence,
+                owned,
+                pause,
+              });
               await context.fence();
-              if (!local.accepting()) throw new JobFenceError("shutting-down");
+              proceed();
+              const own = forInstallation({ workspaceId, addonId }, bind, waitUntil, `job ${name}`);
               const result = await run({
                 ...visible,
                 ...bound,
+                // `start` answers for itself when the invocation has no room.
+                jobs: { ...asking(own, spend), start: own.start },
+                ...(room && {
+                  db: {
+                    ...visible.db,
+                    ...asking(
+                      {
+                        run: (statement: SqlStatement) => db!.run(statement),
+                        atomic: (statements: readonly SqlStatement[]) => db!.atomic(statements),
+                      },
+                      spend,
+                    ),
+                  },
+                  storage: asking(bound.storage, spend),
+                  secrets: asking(bound.secrets, spend),
+                  links: asking(bound.links, spend),
+                }),
                 workspaceId,
                 addonId,
                 subjectId,
                 kind,
                 data: context.subject.data,
-                jobs: forInstallation({ workspaceId, addonId }, bind, waitUntil, `job ${name}`),
                 deliver: messages.deliver,
                 async sleep(ms) {
                   if (!Number.isFinite(ms) || ms < 0)
@@ -656,7 +698,7 @@ export async function startRunners(
                   let seen: number | undefined;
                   let still = 0;
                   for (;;) {
-                    if (!local.accepting()) throw new JobFenceError("shutting-down");
+                    proceed();
                     if (now() >= Math.min(ask, until)) {
                       await context.fence();
                       ask = now() + SLEEP_FENCE_MS;
@@ -700,11 +742,13 @@ export async function startRunners(
                   observe({ type: "job-progress", workspaceId, subjectId });
                 },
               });
-              if (denied) throw denied;
+              // The handler caught the error, and what it asked for is not done.
+              const caught = stopped();
+              if (caught) throw caught;
               await endSetup();
               return result;
             } catch (error) {
-              const fenced = denied ?? jobFenceErrorOf(error);
+              const fenced = stopped() ?? jobFenceErrorOf(error);
               if (fenced?.reason === "query-limit") await stoppedAtLimit();
               if (fenced) throw fenced;
               reportAddonError(onError, error, { source: "job", job: name, workspaceId });
@@ -845,6 +889,18 @@ export async function startRunners(
       return local.accepting();
     },
   };
+}
+
+/** The same methods, each of which calls `ask` first. What it throws rejects the call. */
+function asking<T extends object>(target: T, ask: () => void): T {
+  const methods = Object.entries(target).map(([name, method]) => [
+    name,
+    async (...input: unknown[]) => {
+      ask();
+      return (method as (...input: unknown[]) => unknown).apply(target, input);
+    },
+  ]);
+  return Object.fromEntries(methods) as T;
 }
 
 function publicJobContext(

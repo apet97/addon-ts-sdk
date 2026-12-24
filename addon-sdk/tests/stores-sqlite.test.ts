@@ -266,6 +266,43 @@ it("serializes async migrations on one event loop and rolls back failed migratio
   }
 });
 
+it.each(["its own connection", "the same connection"])(
+  "keeps each answered write of a caller on %s when a batch fails",
+  async (connection) => {
+    const filename = temporaryFile();
+    const batches = createSqliteDatabase(filename);
+    const other = createSqliteDatabase(filename);
+    try {
+      await batches.atomic([
+        sql("CREATE TABLE app (id INTEGER PRIMARY KEY)"),
+        sql("CREATE TABLE log (n INTEGER)"),
+      ]);
+      const db = connection === "the same connection" ? batches : other;
+      let refused = 0;
+      async function writeBatches() {
+        for (const id of [1, 1, 2, 3, 3, 4, 5])
+          try {
+            await batches.atomic([sql("INSERT INTO app VALUES (?)", [id])]);
+          } catch {
+            refused++;
+          }
+      }
+      const answered: unknown[] = [];
+      async function writeLog() {
+        for (let n = 0; n < 8; n++)
+          answered.push(...(await db.run(sql("INSERT INTO log VALUES (?) RETURNING n", [n]))));
+      }
+      await Promise.all([writeBatches(), writeLog()]);
+      expect(refused).toBe(2);
+      expect(answered).toHaveLength(8);
+      expect(await batches.run(sql("SELECT n FROM log ORDER BY n"))).toEqual(answered);
+    } finally {
+      batches.close();
+      other.close();
+    }
+  },
+);
+
 it("keeps the newest encrypted generation and cascades exactly one installation on a matching delete", async () => {
   const stores = await memory();
   const { db, installations, settings, reconcileLeases } = stores;

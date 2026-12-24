@@ -98,8 +98,8 @@ const activeUsers = async (clockify: UserLister) =>
  * active people whose role "project manager" names the project. For a project without one, and for a project ID that
  * nobody manages, the owner and the admins stand in and `standIn` is true, so a message always has a receiver.
  *
- * No recording shows the projects of the role: the official API text says that the list has them, and the emulator gives
- * them as `entities: [{ id, name }]`. A role in another form throws, because "nobody manages it" would be a guess.
+ * The list names the projects of each project manager in `entities` (measured). A role in another form throws, because
+ * "nobody manages it" would be a guess.
  */
 export async function projectManagers(
   clockify: UserLister,

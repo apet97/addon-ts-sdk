@@ -5,9 +5,9 @@ import { recoverSubject, repairOpenSlots } from "./repair";
 import { assertNever } from "../shared/assert-never";
 import {
   fencedAtomic,
+  gateOf,
   hasAdvanced,
   jobFence,
-  JobFenceError,
   jobFenceErrorOf,
   markAdvanced,
   type FencedAtomic,
@@ -40,6 +40,7 @@ export interface JobRunnerOptions<
   readonly maxQueuedRows?: number;
   /** Renew the lease every `renewIntervalMs` while the run goes on, so that a run can last longer than its lease. Defaults to true. */
   readonly autoRenew?: boolean;
+  /** Defaults to a quarter of `leaseMs`, and to 30 seconds at most. With `autoRenew` it must be shorter than `leaseMs`. */
   readonly renewIntervalMs?: number;
   readonly shutdownWaitMs?: number;
 }
@@ -190,12 +191,17 @@ export function runnerWithLifecycle<T extends JobStateTableSpec>(
   );
   const queueLimit = bounded(options.maxQueuedRows ?? DEFAULT_MAX_QUEUED_ROWS, "maxQueuedRows", 0);
   const renewMs = bounded(
-    options.renewIntervalMs ?? DEFAULT_JOB_RENEW_INTERVAL_MS,
+    options.renewIntervalMs ??
+      Math.max(1, Math.min(DEFAULT_JOB_RENEW_INTERVAL_MS, Math.floor(leaseMs / 4))),
     "renewIntervalMs",
     1,
     MAX_TIMER_MS,
   );
   const autoRenew = options.autoRenew ?? true;
+  if (autoRenew && options.renewIntervalMs !== undefined && renewMs >= leaseMs)
+    throw new RangeError(
+      `renewIntervalMs (${renewMs}) must be shorter than leaseMs (${leaseMs}), or the lease ends before its renewal.`,
+    );
   async function release(subject: { id: string; generation: string }, owner: string) {
     try {
       await store.leaseRelease(subject, owner).catch(() => undefined);
@@ -209,13 +215,12 @@ export function runnerWithLifecycle<T extends JobStateTableSpec>(
     run: JobRun<T>,
   ): Promise<Invocation<R>> {
     const { owner, receiptId } = run;
-    let stopped: JobFenceError | undefined;
-    const proceed = () => {
-      if (!local.accepting()) throw new JobFenceError("shutting-down");
-      if (job.room?.() === false) throw (stopped = new JobFenceError("query-limit"));
-    };
-    const fence = jobFence(store, run, proceed);
-    const atomic = fencedAtomic(store, run, fence, proceed);
+    const fence = jobFence(store, run, () => {
+      if (!local.accepting()) return "shutting-down";
+      return job.room?.() === false ? "query-limit" : undefined;
+    });
+    const { proceed, stopped } = gateOf(fence);
+    const atomic = fencedAtomic(store, run, fence);
     try {
       await fence();
       // The process can shut down while the fence reads the lease.
@@ -234,7 +239,8 @@ export function runnerWithLifecycle<T extends JobStateTableSpec>(
         ...rowProcessor(store, run, fence, rowLimit, queueLimit, () => markAdvanced(atomic)),
       });
       // The run caught the error, and what it asked for is not done.
-      if (stopped) throw stopped;
+      const caught = stopped();
+      if (caught) throw caught;
       const resultJson = JSON.stringify(result ?? null);
       if (!resultJson) return { status: "failed", error: "The job result must be JSON." };
       return { status: "succeeded", result, resultJson };

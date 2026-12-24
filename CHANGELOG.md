@@ -297,6 +297,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - A page of `defineComponent` has `lang="en"` unless it gives `language`. Before, it took the language of the person, so a
   screen reader spoke English text with German or Japanese sounds. Migration: a page whose own text follows the person
   gives `language: ctx.claims.language`.
+- `createJobRunner` and `jobOptions` refuse a `renewIntervalMs` that is not shorter than `leaseMs`, unless `autoRenew` is
+  false: such a run lost its job at the end of the first lease. Without `renewIntervalMs`, the lease is renewed after a
+  quarter of its time, and after 30 seconds at most, so a lease of 30 seconds or less works too. Migration: leave
+  `renewIntervalMs` out, or give one that is shorter than the lease.
 
 ### Changed
 
@@ -830,6 +834,36 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - The `signal` of `ClockifyAddonClient` and of its `request()` also ends the body that the caller reads. A connection that
   stalled in the middle of an answer held the caller past the deadline. Migration: pass a real `AbortSignal`, as for
   `fetch`. An object that only looks like one is refused.
+- The start of an add-on no longer reads every job that has finished. On D1 a start with 10,000 of them cost 180 queries,
+  and with 63,000 the Worker answered 503 to everything. The queries of a start count towards the 850 of its invocation.
+- On D1, `ctx.storage`, `ctx.secrets`, `ctx.links`, `ctx.db` and the reads of `ctx.jobs` in a job stop the run after 850
+  queries, as `ctx.fence` does. A job with many such calls used up the 1,000 queries of the invocation, so in every check
+  the jobs of all other installations failed too. A stopped run can still send 20 queries, to store how far it came.
+- A run whose handler catches the error of `ctx.processRow`, `ctx.fencedAtomic`, `ctx.fence` or `ctx.sleep` after a
+  shutdown, a lost lease or a disabled installation ends as `interrupted` with that reason. It was stored as `succeeded`,
+  although the rows after the stop were not done.
+- A lifecycle call whose hook throws gives a `lifecycle` event with the status 500 and counts in `metrics().lifecycle`.
+- An action whose `body` declares a `string[]` gets the items of a list with several items as they were sent. An item with
+  a comma, such as "Paris, France", came as two. A list with one item is still cut at its commas, because a text box sends
+  one, so give a multiple choice IDs as its values.
+- `planImport` no longer takes the next event of a series for the new place of a cancelled one when it knows only one event
+  on each side and a person changed or deleted the entry. The next event was never booked. It is in `held` now, until a
+  later run can tell.
+- `dayOff` counts approved leave in hours that starts or ends on the day of a clock change by the hours on the clock. It
+  counted an hour too little or too much on each day of that leave, so somebody on leave could count as at work.
+- `replayWebhooks` answers `failed` and keeps the delivery when the handler refuses it with a 4xx, such as 429. Before, the
+  outcome was `done` and the event was lost. A repeat from Clockify that gets a 4xx keeps it listed too.
+- The reason of `ctx.deliver`, the error of `ctx.outside.<id>.fetch` and `problem` no longer repeat a typed address that is
+  not a URL. A chat webhook that somebody pasted without its `https://` came back with its token.
+- The start of an add-on no longer deletes rows whose `workspace_id` is `NULL`, such as defaults for all workspaces that a
+  migration wrote.
+- An add-on with a full-text (FTS5) table that has a `workspace_id` column installs, and its uninstall deletes the rows of
+  the workspace. Before, `INSTALLED` answered 500 and an uninstall left the rows in every table.
+- An install migration runs once for an installation when several processes or Worker isolates start together. Before,
+  each of them ran it, so a migration that converts a stored value could convert it twice.
+- SQLite: `db.run` no longer runs inside the transaction of another caller. When two loops of one handler wrote side by
+  side and a batch of one failed, a write of the other was rolled back too, although it had been answered. A second
+  connection of the process waits for its turn and does not fail with "database is locked".
 - A page that cannot show says why. Somebody whose token expired, who is no admin, or whose add-on is not active saw raw
   JSON or an empty frame. A page opened in Clockify now shows one sentence, with the same status. A request of the
   page's script still gets JSON.

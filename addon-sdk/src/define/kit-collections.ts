@@ -9,6 +9,8 @@ export const KIT_COLLECTIONS = {
   feedLinks: "kit/feed-links",
   /** The last revocation of the page links of a subject. */
   pageLinks: "kit/page-links",
+  /** Until when one process has the install migrations of an installation. */
+  migrations: "kit/migrations",
   /** How far the hourly correction of a projection came, by the name of the projection. */
   projections: "kit/projections",
   /** The encrypted values of `ctx.secrets`. */

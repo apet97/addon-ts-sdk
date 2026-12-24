@@ -13,6 +13,7 @@ import {
 import { AddonDefinitionError, type JsonOf, type JsonValue } from "./common";
 import { InstallationRemoved } from "./context";
 import { DELIVERIES_TABLE_SQL } from "./deliver";
+import { KIT_COLLECTIONS } from "./kit-collections";
 import { REQUEST_BUDGET_TABLE_SQL } from "./shared-budget";
 
 /** One stored value with the revision that a conditional write compares. */
@@ -85,7 +86,10 @@ export interface InstallMigrationContext {
   readonly fromVersion: number;
 }
 
-/** A per-installation data migration. Each installation runs each version once, in order, at install and at startup. */
+/**
+ * A per-installation data migration. Each installation runs each version once, in order, at install and at startup. When
+ * several processes start together, one runs it and the others wait. A version whose process ends midway runs again.
+ */
 export interface InstallMigration {
   readonly version: number;
   readonly description?: string;
@@ -527,6 +531,8 @@ type Table = {
   readonly name: string;
   readonly columns: readonly string[];
   readonly parents: readonly string[];
+  /** A virtual table of SQLite, such as a full-text index. It refuses `RETURNING`. */
+  readonly virtual: boolean;
 };
 
 const quote = (name: string) => `"${name.replaceAll('"', '""')}"`;
@@ -538,7 +544,7 @@ async function catalogue(db: SqlDatabase): Promise<Table[]> {
   const [listColumns, listKeys] =
     db.dialect === "postgres"
       ? [
-          `SELECT c.relname AS name, a.attname AS col FROM pg_class c
+          `SELECT c.relname AS name, a.attname AS col, 0 AS virtual FROM pg_class c
             JOIN pg_attribute a ON a.attrelid = c.oid
             WHERE c.relkind IN ('r', 'p') AND a.attnum > 0 AND NOT a.attisdropped
               AND c.relnamespace = (SELECT oid FROM pg_namespace WHERE nspname = current_schema())
@@ -549,7 +555,7 @@ async function catalogue(db: SqlDatabase): Promise<Table[]> {
               AND c.relnamespace = (SELECT oid FROM pg_namespace WHERE nspname = current_schema())`,
         ]
       : [
-          `SELECT m.name AS name, p.name AS col
+          `SELECT m.name AS name, p.name AS col, m.sql LIKE 'CREATE VIRTUAL TABLE%' AS virtual
             FROM sqlite_master m JOIN pragma_table_info(m.name) p
             WHERE m.type = 'table' AND substr(m.name, 1, 7) <> 'sqlite_' AND substr(m.name, 1, 4) <> '_cf_'
             ORDER BY m.name, p.cid`,
@@ -559,13 +565,17 @@ async function catalogue(db: SqlDatabase): Promise<Table[]> {
         ];
   const columns = await db.run(sql(listColumns));
   const keys = await db.run(sql(listKeys));
-  const tables = new Map<string, { columns: string[]; parents: string[] }>();
-  const entry = (name: string) => {
+  const tables = new Map<string, { columns: string[]; parents: string[]; virtual: boolean }>();
+  for (const row of columns) {
+    const name = sqlText(row.name, "name");
     let found = tables.get(name);
-    if (!found) tables.set(name, (found = { columns: [], parents: [] }));
-    return found;
-  };
-  for (const row of columns) entry(sqlText(row.name, "name")).columns.push(sqlText(row.col, "col"));
+    if (!found)
+      tables.set(
+        name,
+        (found = { columns: [], parents: [], virtual: sqlInt(row.virtual, "virtual") === 1 }),
+      );
+    found.columns.push(sqlText(row.col, "col"));
+  }
   for (const row of keys)
     tables
       .get(sqlText(row.name, "name"))
@@ -619,6 +629,7 @@ function sqlKit(db: SqlDatabase, now: () => number, refuse: () => InstallationRe
         name,
         columns: ["workspace_id", "addon_id"],
         parents: [],
+        virtual: false,
       }));
     }
     return childrenFirst(
@@ -631,6 +642,14 @@ function sqlKit(db: SqlDatabase, now: () => number, refuse: () => InstallationRe
   const addonScoped = (table: Table) => table.columns.includes("addon_id");
   const scoped = (table: Table) => (addonScoped(table) ? where : "workspace_id = ?");
   const params = (table: Table, w: string, a: string) => (addonScoped(table) ? [w, a] : [w]);
+  /** Delete the rows that meet the condition. Its statements give one row for each deleted one. */
+  function deletion({ name, virtual }: Table, condition: string, values?: readonly string[]) {
+    const removed = (statement: string) => sql(statement, values);
+    const rows = `FROM ${quote(name)} WHERE ${condition}`;
+    return virtual
+      ? [removed(`SELECT 1 AS removed ${rows}`), removed(`DELETE ${rows}`)]
+      : [removed(`DELETE ${rows} RETURNING 1 AS removed`)];
+  }
   function data(w: string, a: string, generation?: Generation, check = checkPart): WorkspaceData {
     const scope = [w, a];
     const own = installed(w, a, generation);
@@ -873,26 +892,25 @@ function sqlKit(db: SqlDatabase, now: () => number, refuse: () => InstallationRe
     async purge(w, a) {
       const found = await installationTables();
       const results = await db.atomic(
-        found.map((table) =>
-          sql(
-            `DELETE FROM ${quote(table.name)} WHERE ${scoped(table)} RETURNING 1 AS removed`,
-            params(table, w, a),
-          ),
-        ),
+        found.flatMap((table) => deletion(table, scoped(table), params(table, w, a))),
       );
       return results.reduce((sum, rows) => sum + rows.length, 0);
     },
     async sweep(w, a) {
       const found = await installationTables();
       const results = await db.atomic(
-        found.map((table) => {
+        found.flatMap((table) => {
           const name = quote(table.name);
           const one = w === undefined ? undefined : params(table, w, a ?? "");
-          return sql(
-            `DELETE FROM ${name} WHERE ${one ? scoped(table) + " AND " : ""}NOT EXISTS (
+          // A row without a workspace belongs to all of them, such as a default that a migration wrote.
+          return deletion(
+            table,
+            `${one ? scoped(table) + " AND " : ""}${name}.workspace_id IS NOT NULL AND NOT EXISTS (
                SELECT 1 FROM clockify_installations i WHERE i.workspace_id = ${name}.workspace_id${
-                 addonScoped(table) ? ` AND i.addon_id = ${name}.addon_id` : ""
-               }) RETURNING 1 AS removed`,
+                 addonScoped(table)
+                   ? ` AND (${name}.addon_id IS NULL OR i.addon_id = ${name}.addon_id)`
+                   : ""
+               })`,
             one,
           );
         }),
@@ -958,6 +976,44 @@ export function checkInstallMigrations(migrations: readonly InstallMigration[] |
   }
 }
 
+/** How long the claim of a process that ended keeps the others from the migrations of an installation. */
+const MIGRATION_CLAIM_MS = 30_000;
+const MAX_CLAIM_POLL_MS = 250;
+
+/** Do `work` while no other process migrates this installation. */
+async function whileClaimed<T>(own: WorkspaceData, work: () => Promise<T>): Promise<T> {
+  const key = "claim";
+  const write = (until: number, expectedRevision: number) =>
+    own.put(KIT_COLLECTIONS.migrations, key, { until }, { expectedRevision });
+  const claim = (from: number) => write(Date.now() + MIGRATION_CLAIM_MS, from);
+  let revision: number | undefined;
+  for (let delay = 5; revision === undefined; delay = Math.min(delay * 2, MAX_CLAIM_POLL_MS)) {
+    const held = await own.get<{ until: number }>(KIT_COLLECTIONS.migrations, key);
+    const taken =
+      held && held.value.until > Date.now() ? undefined : await claim(held?.revision ?? 0);
+    if (taken?.ok) revision = taken.revision;
+    else await new Promise((resolve) => setTimeout(resolve, delay));
+  }
+  let renewal = Promise.resolve();
+  const timer = setInterval(() => {
+    renewal = renewal
+      .then(async () => {
+        const renewed = await claim(revision!);
+        if (renewed.ok) revision = renewed.revision;
+      })
+      // The next renewal tries again. Without one, the claim ends.
+      .catch(() => undefined);
+  }, MIGRATION_CLAIM_MS / 3);
+  try {
+    return await work();
+  } finally {
+    clearInterval(timer);
+    await renewal;
+    // The claim ends by itself when this fails, as it does without the installation.
+    await write(0, revision).catch(() => undefined);
+  }
+}
+
 /** Run the pending install migrations of one installation in order. Returns the versions applied. */
 export async function upgradeInstallation(
   kit: Kit,
@@ -967,8 +1023,22 @@ export async function upgradeInstallation(
   addonId: string,
   report: (version: number, outcome: "applied" | "failed") => void = () => undefined,
 ): Promise<number[]> {
+  const last = migrations?.at(-1)?.version;
+  if (!migrations || !last || (await kit.dataVersion(workspaceId, addonId)) >= last) return [];
+  return whileClaimed(kit.own(workspaceId, addonId), () =>
+    runMigrations(kit, migrations, db, workspaceId, addonId, report),
+  );
+}
+
+async function runMigrations(
+  kit: Kit,
+  migrations: readonly InstallMigration[],
+  db: SqlDatabase | undefined,
+  workspaceId: string,
+  addonId: string,
+  report: (version: number, outcome: "applied" | "failed") => void,
+): Promise<number[]> {
   const applied: number[] = [];
-  if (!migrations?.length) return applied;
   let current = await kit.dataVersion(workspaceId, addonId);
   for (const migration of migrations) {
     if (migration.version <= current) continue;

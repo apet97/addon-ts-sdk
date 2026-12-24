@@ -39,7 +39,8 @@ If that deletion fails, for example because a table without `workspace_id` still
 through a foreign key without `ON DELETE CASCADE`, the error goes to `onError` with source
 `"storage"`, the SDK tries again after `onDeleted`, and `DELETED` answers 500. The rows of a
 removed installation are deleted again at the next start of the add-on and before the next
-`INSTALLED` of that workspace, so a reinstall never sees them. A handler still running across the
+`INSTALLED` of that workspace, so a reinstall never sees them. A row whose `workspace_id` is `NULL` belongs
+to no installation, so it stays: keep defaults for all workspaces that way. A handler still running across the
 uninstall cannot add rows afterwards either: `ctx.storage` is bound to the installation generation
 of its request, so once that installation is removed or reinstalled each of its writes throws
 `InstallationRemoved` and is reported to `onError` with source `"storage"`.
@@ -60,8 +61,9 @@ installMigrations: [
 ```
 
 Each installation runs each version once, in order: at `INSTALLED`, and at startup for
-installations that already exist, so a deploy upgrades stored data for every workspace. A failing
-migration is reported to `onError` and retried at the next startup or install.
+installations that already exist, so a deploy upgrades stored data for every workspace. When several
+processes start together, one runs the migration and the others wait for it. When its process ends
+midway, another one runs it again after 30 seconds. A failing migration is reported to `onError` and retried at the next startup or install.
 `AddonInstance.migrateInstallations()` runs the pending ones on demand.
 
 Saved settings need no migration: when an update does not take a saved value, handlers read the default of that setting,
@@ -454,7 +456,8 @@ cannot return to an earlier state. Deliveries about one record run one after ano
 ([order](webhooks-and-idempotency.md#what-the-sdk-does)). A delivery whose handler throws or answers
 5xx is kept with its verified payload, until an attempt succeeds: Clockify sends it again for up to
 24 hours. `AddonInstance.failedWebhooks(identity)` lists each one with the number of its attempts.
-`replayWebhooks(identity)` runs them again through the same deduplication.
+`replayWebhooks(identity)` runs them again through the same deduplication. A replayed delivery leaves the list only
+when the handler answers 2xx, so one that the handler refuses each time stays.
 
 ## Logs and metrics without secrets
 

@@ -303,13 +303,46 @@ describe("production kit", { timeout: 30_000 }, () => {
       expect((await a.emulator.sendLifecycle("DELETED")).status).toBe(204);
       expect(await a.app.residualData(a.ids)).toEqual({});
       expect(await b.app.residualData(b.ids)).toMatchObject({
-        clockify_addon_data: 2,
+        // The note, the value that the migration wrote, and the kit's claim for the migration.
+        clockify_addon_data: 3,
         app_notes: 1,
       });
       expect((await b.call("read")).body.note).toEqual({ value: "from B" });
       expect(a.app.metrics()).toMatchObject({ lifecycle: { "DELETED 204": 1 } });
     });
   }
+
+  it("counts and reports a lifecycle call whose hook throws", async () => {
+    const broken = () => {
+      throw new Error("Broken hook");
+    };
+    const events: AddonEvent[] = [];
+    const onError = vi.fn();
+    const { emulator, app } = await host(
+      defineAddon({
+        ...base,
+        store: "memory",
+        onStatusChanged: broken,
+        onDeleted: broken,
+      }),
+      workspaces[0],
+      { observe: (event) => events.push(event), onError },
+    );
+    expect((await emulator.sendLifecycle("INSTALLED")).status).toBe(204);
+    expect((await emulator.sendLifecycle("STATUS_CHANGED", { status: "ACTIVE" })).status).toBe(500);
+    expect((await emulator.sendLifecycle("DELETED")).status).toBe(500);
+    expect(app.metrics().lifecycle).toMatchObject({ "STATUS_CHANGED 500": 1, "DELETED 500": 1 });
+    expect(events).toContainEqual({
+      type: "lifecycle",
+      workspaceId: workspaces[0],
+      lifecycle: "STATUS_CHANGED",
+      status: 500,
+    });
+    expect(onError.mock.calls.map(([error]) => (error as Error).message)).toEqual([
+      "Broken hook",
+      "Broken hook",
+    ]);
+  });
 
   it("keeps the memory store isolated, conditional and cleared at uninstall", async () => {
     const addon = defineAddon({
