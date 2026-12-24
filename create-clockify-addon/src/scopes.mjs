@@ -158,6 +158,8 @@ const timerReads = ["timeEntries.listForUser", "timeEntries.listInProgress"];
 const timeReports = ["reports.detailed", "reports.summary", "reports.weekly"];
 /** The events that bring a time entry or a timer to the add-on. */
 const entryEvent = /^(?:NEW_)?TIME(?:R|_ENTRY)_?/;
+/** The operations that read time entries. */
+const entryReads = /^(?:timeEntries\.(?:get|list)|reports\.)/;
 
 /** What a finding adds when the comment that could accept it has no reason. */
 const noReason = (escape) =>
@@ -1526,6 +1528,7 @@ function readHandler(
     services,
     messages,
     external,
+    unkeyed,
     findings,
     escapes,
   },
@@ -1616,6 +1619,12 @@ function readHandler(
       }
     }
     for (const item of found?.timing ?? []) {
+      if (item.unkeyed?.(id, addon))
+        unkeyed.set(`${id} ${item.at}`, {
+          item: id,
+          operation: item.operation,
+          at: item.at,
+        });
       if (item.applies && !item.applies(id, addon)) continue;
       const place = `${item.code} ${item.at} ${item.what ?? ""}`;
       if (reported.has(place)) continue;
@@ -1854,6 +1863,8 @@ export async function checkAddonScopes(options = {}) {
   const messages = new Map();
   /** The npm packages whose code a handler runs. Nothing here looks inside them. */
   const external = new Set();
+  /** The places where a job or a webhook makes a new record and no key says for which one it is. */
+  const unkeyed = new Map();
   /** The first report of time that each handler reads. */
   const reportReads = [];
   let unwritten = false;
@@ -1899,6 +1910,7 @@ export async function checkAddonScopes(options = {}) {
     services,
     messages,
     external,
+    unkeyed,
     unproven,
     findings,
     escapes,
@@ -2013,6 +2025,12 @@ export async function checkAddonScopes(options = {}) {
         : `${id} is still the generated stub in ${file}, so it does nothing. Implement it, or remove it from addon.spec.json.`,
     });
   }
+  /** Whether a handler gets time entries, from an event or from a list. */
+  const getsEntries = (id) =>
+    slots[id].calls.some((operation) => entryReads.test(operation)) ||
+    [spec.webhooks?.[id.replace(/^webhooks\./, "")]?.events ?? []]
+      .flat()
+      .some((event) => entryEvent.test(event));
   const scopes = scopeFindings(plan, {
     catalog,
     used,
@@ -2029,6 +2047,7 @@ export async function checkAddonScopes(options = {}) {
     escapes,
     packages: [...external].sort(),
     messages: [...messages.values()],
+    unkeyed: [...unkeyed.values()].filter(({ item }) => getsEntries(item)),
   };
 }
 

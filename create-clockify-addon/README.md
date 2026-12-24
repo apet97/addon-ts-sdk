@@ -754,6 +754,17 @@ that a tool can read. The checks are:
   shows this for one place in the add-on, not for each. A detailed report is a list
   too.
   An add-on that uses no list with pages skips it.
+- `records.alike`: the add-on keeps two time entries of one person with the same
+  start and end apart, and an event that comes twice adds no record. This check
+  comes only when a job or a webhook that gets time entries makes a record without
+  `ctx.processRow`. The add-on then runs in new workspaces of the emulator: with one
+  entry, with a second one that has the same times but another ID and description,
+  with a second one that starts a minute later, and with the same event twice. It
+  fails when the entry with the same times leads to fewer records than the later
+  one, and when the event that comes twice leads to more records than the first
+  time. One record for each day is no failure, because the later entry adds none
+  either. Two entries that are equal in all but their ID and are taken for one are a
+  warning. `npm run verify` tries the same.
 - `updates.kept`: no update of the add-on changed a field that its body does not
   name. Clockify resets such a field, and its answer does not say so. The check
   compares the record before and after each update, and names the values.
@@ -988,18 +999,18 @@ everything that a later step would refuse and that needs no generated code. It r
 same checks again, because the proposal does not show each change to the invariants or a migration.
 The findings are:
 
-| Finding                     | What is wrong                                                                                                                                                        |
-| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `E_NOT_READY`               | An operation needs a higher plan than `minimalSubscriptionPlan`, also only for other people's records, the store is `memory`, or the key is the placeholder.         |
-| `E_INVARIANTS_TYPES`        | `workflow/invariants.ts` has a type error.                                                                                                                           |
-| `E_INVARIANTS_LINT`         | `npm run lint` of the project refuses `workflow/invariants.ts`.                                                                                                      |
-| `E_TIME_TEXT`               | `workflow/invariants.ts` compares with `+text` or `Number(text)` of a time, so the rule never fails.                                                                 |
-| `E_INVARIANTS_LOAD`         | `workflow/invariants.ts` does not load.                                                                                                                              |
-| `E_INVARIANTS_SETUP`        | `setup()` of the invariants throws before it needs the add-on, whose handlers do not exist yet.                                                                      |
-| `E_INVARIANTS_IMPORT`       | `workflow/invariants.ts` imports code of the project that the approval does not cover.                                                                               |
-| `E_INVARIANTS_OPTION`       | An option, a fault or `upgrade.from` has an unknown name or a value that the harness or the emulator refuses.                                                        |
-| `E_INVARIANTS_UNKNOWN_PART` | A step calls an action, view, page, webhook or setting that the spec does not have or sends the wrong method, or a fault names an operation that no `uses` list has. |
-| `E_MIGRATION_FAILS`         | A migration fails on an empty database. PostgreSQL migrations run only with `CLOCKIFY_TEST_POSTGRES_URL`.                                                            |
+| Finding                     | What is wrong                                                                                                                                                                                                                                                    |
+| --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `E_NOT_READY`               | An operation needs a higher plan than `minimalSubscriptionPlan`, also only for other people's records, the store is `memory`, or the key is the placeholder. In `--check --strict`, also when the add-on takes one time entry for another one (`records.alike`). |
+| `E_INVARIANTS_TYPES`        | `workflow/invariants.ts` has a type error.                                                                                                                                                                                                                       |
+| `E_INVARIANTS_LINT`         | `npm run lint` of the project refuses `workflow/invariants.ts`.                                                                                                                                                                                                  |
+| `E_TIME_TEXT`               | `workflow/invariants.ts` compares with `+text` or `Number(text)` of a time, so the rule never fails.                                                                                                                                                             |
+| `E_INVARIANTS_LOAD`         | `workflow/invariants.ts` does not load.                                                                                                                                                                                                                          |
+| `E_INVARIANTS_SETUP`        | `setup()` of the invariants throws before it needs the add-on, whose handlers do not exist yet.                                                                                                                                                                  |
+| `E_INVARIANTS_IMPORT`       | `workflow/invariants.ts` imports code of the project that the approval does not cover.                                                                                                                                                                           |
+| `E_INVARIANTS_OPTION`       | An option, a fault or `upgrade.from` has an unknown name or a value that the harness or the emulator refuses.                                                                                                                                                    |
+| `E_INVARIANTS_UNKNOWN_PART` | A step calls an action, view, page, webhook or setting that the spec does not have or sends the wrong method, or a fault names an operation that no `uses` list has.                                                                                             |
+| `E_MIGRATION_FAILS`         | A migration fails on an empty database. PostgreSQL migrations run only with `CLOCKIFY_TEST_POSTGRES_URL`.                                                                                                                                                        |
 
 The check of the steps reads a path, an event or a setting ID as the source shows it: a text, a
 template, a sum of texts, a constant, a property of a constant object, a loop over a constant list or
