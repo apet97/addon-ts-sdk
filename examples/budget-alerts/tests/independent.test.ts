@@ -1063,8 +1063,12 @@ test("The tab says when the last recompute was, and that none succeeds", async (
   assert.match(page, /No recompute succeeded in the last two hours/);
   assert.doesNotMatch(page, /Budgets in their current period/);
   down = false;
+  // The repeated requests took about a minute, by a random time. From here the page shows the same time in each run.
+  await o.clock.advance(Date.parse(at(11, "17:05")) - o.clock.now());
   await o.pass(HOUR);
-  assert.doesNotMatch(await o.page(), /No recompute succeeded/);
+  const again = await o.page();
+  assert.match(again, /Last recompute: 2026-11-11T18:05 UTC\./);
+  assert.doesNotMatch(again, /No recompute succeeded/);
   assert.equal(await o.used("Site"), "0.0 h (0 %)");
 });
 
