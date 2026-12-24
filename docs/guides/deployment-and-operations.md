@@ -76,7 +76,7 @@ For PostgreSQL, omit `--external:pg --external:pg-native`, so that the driver is
 
 ## Startup, health and shutdown
 
-The generated Node entry point loads an optional local `.env` when you start it directly. A host can supply the variables in the process environment. `PORT` is a decimal integer in `0..65535`, default `8080`, and startup reports the bound port. `PORT=0` takes a free port. The add-on listens on `127.0.0.1`, for a proxy on the same machine. In a container, or behind a proxy on another machine, set `LISTEN_HOST=0.0.0.0`: a published port does not reach the loopback of the container. The Dockerfile of `--workflow preview` sets it.
+`npm start` reads an optional `.env`. The bundle reads only the environment of its process: to use a file, start it with `node --env-file=.env dist/server.mjs`. `PORT` is a decimal integer in `0..65535`, default `8080`, and startup reports the bound port. `PORT=0` takes a free port. The add-on listens on `127.0.0.1`, for a proxy on the same machine. In a container, or behind a proxy on another machine, set `LISTEN_HOST=0.0.0.0`: a published port does not reach the loopback of the container. The Dockerfile of `--workflow preview` sets it.
 
 Probe the running service before you install it:
 
