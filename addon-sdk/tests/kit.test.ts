@@ -531,6 +531,46 @@ describe("production kit", { timeout: 30_000 }, () => {
     ).rejects.toThrow(/increasing order/);
   });
 
+  it("finishes an INSTALLED that comes while the claim of a crashed process still holds its migrations", async () => {
+    const db = sqlite();
+    const runs = vi.fn();
+    const { app, emulator, ids } = await host(
+      notesAddon([
+        {
+          version: 1,
+          async run(ctx) {
+            runs();
+            if (runs.mock.calls.length === 1) throw new Error("The process ends here");
+            await ctx.storage.put("meta", "schema", { version: 1 });
+          },
+        },
+      ]),
+      workspaces[0],
+      { db, onError: () => undefined },
+    );
+    expect((await emulator.sendLifecycle("INSTALLED")).status).toBe(500);
+    const load = () => app.stores.installations.load(ids.workspaceId, ids.addonId);
+    const refused = (await load())!;
+    // What a process that ended without another word leaves behind, here for less than its 30 seconds.
+    const until = Date.now() + 1_500;
+    await db.run(
+      sql(
+        "UPDATE clockify_addon_data SET value_json = ? WHERE collection = 'kit/migrations' AND item_key = 'claim'",
+        [JSON.stringify({ until })],
+      ),
+    );
+    const answer = emulator.sendLifecycle("INSTALLED");
+    // The add-on has the record and its token before it waits, so nothing is lost when Clockify stops listening.
+    await vi.waitFor(async () =>
+      expect((await load())!.installedAt).toBeGreaterThan(refused.installedAt!),
+    );
+    expect(Date.now()).toBeLessThan(until);
+    expect((await answer).status).toBe(204);
+    expect(Date.now()).toBeGreaterThanOrEqual(until);
+    expect(runs).toHaveBeenCalledTimes(2);
+    expect(await app.migrateInstallations()).toEqual([]);
+  });
+
   it.each([
     [
       "throws",
