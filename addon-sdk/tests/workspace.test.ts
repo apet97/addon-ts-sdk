@@ -118,6 +118,10 @@ it("gives expenses.list a second page, with expenses of three people, with and w
       new Set([true, false]),
     );
   expect(new Set(listed.map(({ category }) => (category as Row).id)).size).toBe(2);
+  // A page about expenses above a limit has rows, with and without a receipt.
+  const large = listed.filter(({ total }) => Number(total) > 100_000);
+  expect(new Set(large.map(({ fileId }) => Boolean(fileId)))).toEqual(new Set([true, false]));
+  expect(large.length).toBeLessThan(25);
   expect((await get(`/expenses/${listed[0]!.id}`)).status).toBe(200);
 });
 

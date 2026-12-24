@@ -783,9 +783,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   recorded answers. It now holds the lines that a browser shows. Migration: recorded answers can change once. Run
   `npm run answers`, and read what changed.
 - The workspace of `npm run ready` and of the generated end-to-end test has 51 expenses for an add-on that lists them:
-  of three people, one of whom left, with and without a receipt, a note and a project, in a category with a price for
-  each unit and in one without. Before, it had none, and ready skipped the forms and the names of an expense page with
-  sentences that were false for it.
+  of three people, one of whom left, small and large, with and without a receipt, a note and a project, in a category
+  with a price for each unit and in one without. Before, it had none, and ready skipped the forms and the names of an
+  expense page with sentences that were false for it.
 - Each invoice of that workspace can be opened. `invoices.get` answered 501 for all 51 of them, so an add-on that
   lists invoices and reads one failed there.
 - The code that the handler stub, `--check` and `E_PARTIAL_UPDATE` show for `customFields.updateForProject` erased the

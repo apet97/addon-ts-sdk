@@ -309,7 +309,8 @@ export function fillWorkspace(clock: FillableWorkspace, uses: readonly string[])
           taskId: null,
           notes: bare ? null : `Expense ${i + 1}`,
           quantity,
-          total: counted ? quantity * PER_UNIT : 1_250 + i,
+          // Some are above any limit that an add-on may have, with and without a receipt.
+          total: counted ? quantity * PER_UNIT : (i % 5 === 1 ? 125_000 : 1_250) + i,
           billable: !bare,
           fileId: bare ? null : id("cc", i),
           locked: false,
