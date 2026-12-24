@@ -47,7 +47,9 @@ const handler: ActionHandler<"actions.reconcile"> = async (ctx) => {
     : {
         status: "refused",
         code: "CHECK_RUNNING",
-        message: `The check did not start: ${started.reason}.`,
+        // The status is saved already, so jobs.resume starts it.
+        message:
+          "The final check is saved. If it does not run yet, the add-on starts it by itself within an hour.",
       };
 };
 export default handler;

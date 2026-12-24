@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { importSubject } from "../src/lib/rows.js";
 import { absent, isEntryCreate } from "./invariants.js";
 import {
   assertEachOnce,
@@ -115,6 +116,39 @@ test("a start is refused when the preview is stale", async () => {
     (await run.post("/actions/start", { digest: again.digest })).status,
     "started",
   );
+});
+
+test("a start whose job is refused says that the import is saved, and the hourly job starts it", async () => {
+  let stopping: Promise<void> | undefined;
+  let stop = false;
+  await using run = await lab({
+    // The add-on shuts down while Start reads Clockify, so it takes no new job.
+    transport: (clock) => (input, init) => {
+      if (stop) stopping ??= run.server.close();
+      return clock.fetch(input, init);
+    },
+  });
+  const { csv, names } = csvRows(2);
+  await run.post("/actions/read", { csv });
+  const { digest } = await run.post("/actions/preview");
+  stop = true;
+  const started = await run.post("/actions/start", { digest });
+  assert.equal(started.status, "refused");
+  assert.equal(started.code, "IMPORT_RUNNING");
+  assert.equal(
+    started.message,
+    "The import is saved. If it does not run yet, the add-on starts it by itself within an hour.",
+  );
+  await stopping;
+  await run.boot();
+  const migration = await run.migration();
+  assert.equal(migration?.status, "importing");
+  await run.server.addon.runSchedules();
+  assert.equal(
+    (await run.settled(importSubject(migration))).status,
+    "imported",
+  );
+  assertEachOnce(run.clock, names);
 });
 
 test("receipts carry across migrations: a second read writes nothing again, and a changed row is held back", async () => {
