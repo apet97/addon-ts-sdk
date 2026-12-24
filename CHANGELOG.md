@@ -1346,9 +1346,8 @@ run local:new`. Before, it named an `npx` command for packages that npm does not
 - `approval-payroll`: the hourly check asks once for the time of a person in weeks that follow one another. Before, it asked
   for each of the last 26 weeks: 52,000 requests in a company of 2,000 people, which is 22 minutes of each hour at the
   kit's 40 requests a second.
-- `client-approval`: its list request no longer asks for a sort order, which no recording of Clockify shows, so
-  `--ready` no longer stops at it. When Clockify's event about a decision comes before the answer to it, or when the
-  answer is lost, the audit trail says that the decision is applied.
+- `client-approval`: when Clockify's event about a decision comes before the answer to it, or when the answer is lost, the
+  audit trail says that the decision is applied.
 - `client-approval`: the link page says when Clockify did not take the decision. Before, the approver always read "You
   approved the timesheet." or "You rejected the timesheet.", for example also when a manager had decided a second
   earlier. Only the managers saw on the tab that the decision was not applied.
