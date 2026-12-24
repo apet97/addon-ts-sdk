@@ -74,6 +74,25 @@ For a message that must arrive, read `send-message.md`. When a person types the 
 
 Two of them accept a comment above the call. When the handler needs the answer and a repeat does no harm, such as a search by POST, write `// raw-send: <reason>`. When a program sends nothing, write `// raw-program: <reason>`. The check does not look inside an npm package, so do not add a package that calls the service: call its HTTP API. `npm run ready` lists the packages that the handlers use.
 
+## Take back what was sent
+
+Some calls must be undone when their reason goes away, such as a reservation for work that is cancelled. When the answer is lost, the service may have the reservation. An add-on that stores it only after a good answer then never cancels it. So store it before the call, and go through the stored ones in each run:
+
+```ts
+// Before the call: from now on the service may have it.
+await ctx.storage.put("reservations", id, "sent");
+const answer = await reserve(id); // undefined when the answer is lost
+if (answer?.ok) await ctx.storage.put("reservations", id, "confirmed");
+
+// In each run, for each stored one whose reason is gone, also when it is only "sent":
+const cancelled = await cancel(id);
+// Any other answer, and none, keeps the record, so the next run tries again.
+if (cancelled?.ok || cancelled?.status === 404)
+  await ctx.storage.delete("reservations", id);
+```
+
+Send one that is only `"sent"` again in the next run when its reason is still there and the service drops a repeat. `ctx.deliver` does not cancel: it brings one message, and after a lost answer it waits at least 5 minutes before it sends again.
+
 ## Who gives each value
 
 A value of the operator is a variable: the same for every installation, kept by the host. A secret of a person is in `ctx.secrets`: one for each installation, kept by the kit.

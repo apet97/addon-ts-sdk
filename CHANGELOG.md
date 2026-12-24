@@ -785,6 +785,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- `E_RAW_SEND` and the page about outside services say how to take back a call whose answer was lost: store a record before
+  the call, and delete it only when the service confirms. Authors stored the call after a good answer only, so an add-on
+  forgot a call that the service had taken.
 - The skill names `outside` and `ctx.outside` in the step that writes the spec, before a handler is written. The page about
   outside services and the messages `E_OUTSIDE_UNDECLARED` and `E_VARIABLE_UNDECLARED` say how to start an add-on before
   the operator has its values: with an example value in `.env`. Authors read a variable from the environment and called

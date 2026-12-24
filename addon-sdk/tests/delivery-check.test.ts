@@ -763,6 +763,10 @@ export const typed: DeliveryMessage = plain;
     const said = (name: string) => findings.find(({ item }) => item === `jobs.${name}`)?.message;
     expect(said("post")).toContain(`Send it with ctx.deliver("<id>", …) from a job.`);
     expect(said("post")).not.toContain("gives no reason");
+    // Authors gave a reason and stored the send after a good answer only, so nothing took back one with a lost answer.
+    expect(said("post")).toContain(
+      "If the add-on must take it back later, store a record before the call",
+    );
     expect(said("empty")).toContain("The raw-send comment above the call gives no reason.");
     expect(escapes).toEqual([
       expect.objectContaining({

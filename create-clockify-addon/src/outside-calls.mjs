@@ -862,7 +862,7 @@ export function outsideFinding(
         ? { ...about, reason, message: `${message} Reason given: ${reason}` }
         : {
             ...about,
-            message: `${message} When the service answers 429, or its answer is lost, the data is lost or sent twice. Send it with ctx.deliver("<id>", …) from a job. A call that only reads must show its method GET. If the handler needs the answer of the service, and a repeat does no harm, write // raw-send: <reason> above the call.${reason === "" ? " The raw-send comment above the call gives no reason. Write one after the colon." : ""}`,
+            message: `${message} When the service answers 429, or its answer is lost, the data is lost or sent twice. Send it with ctx.deliver("<id>", …) from a job. A call that only reads must show its method GET. If the handler needs the answer of the service, and a repeat does no harm, write // raw-send: <reason> above the call. If the add-on must take it back later, store a record before the call, and delete it only when the service confirms that it is gone: after a lost answer the service may have it. The page outside-service.md of the skill shows how.${reason === "" ? " The raw-send comment above the call gives no reason. Write one after the colon." : ""}`,
           };
     }
     case "variable":
