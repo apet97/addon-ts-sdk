@@ -1632,9 +1632,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   parity tests. Use the npm script: `npm run ci:verify` in place of `make ci-verify`.
 - `npm run harness:serve` writes its receipt to `.local/harness/receipt.json` next to the checkout, beside the token store.
   Before, it wrote into a `mission/runs/` folder that no clone has, so the observation ran to its end and the write then
-  failed. Move a receipt that you have to the new place.
+  failed. Move a receipt that you have from `mission/runs/W1-S0-harness.json` to the new place.
 - `scripts/ship.sh` names each scheduled check whose latest run is red, with its date and the command that shows it.
-  Before, a push ended with "every run is green" while the weekly comparison with Clockify's live schemas was red.
+  Before, it looked only at the runs of the pushed commit, so a red weekly comparison with Clockify's live schemas stayed
+  unsaid.
 - `scripts/live-smoke.mjs` knows all 17 example add-ons, and runs one against the twin with `--twin`. CI runs all of them
   that way (`npm run live-smoke:test`). A stopped run deletes its records.
 - `npm run release:preflight` refuses a release when npm has no version of `@apet97/clockify115-sdk` or
