@@ -44,8 +44,10 @@ The command refuses a file that has the Worker name, a database or the address o
 To try the migrations with the rows of your customers, fill the test database before its first deploy. In a spec with `outside`, first set `OUTSIDE_LOCAL_ORIGIN = "http://127.0.0.1:9"` under `[vars]` in `wrangler.test.toml`, so that no message goes out. The export blocks the live database while it runs. If the live database has a jurisdiction, create the test one with the same `--jurisdiction`.
 
 ```bash
-npx wrangler d1 export <live database> --remote --output live.sql
+npx wrangler d1 export <live database> --remote --no-data --output schema.sql
+npx wrangler d1 export <live database> --remote --no-schema --output live.sql
 npx wrangler d1 create <test database>
+npx wrangler d1 execute <test database> --remote --file schema.sql
 npx wrangler d1 execute <test database> --remote --file live.sql
 ADDON_KEY="$(openssl rand -base64 32)" npm run deploy -- --config wrangler.test.toml
 ```

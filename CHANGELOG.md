@@ -768,8 +768,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - The deployment guide says how to make a backup, and how to restore one with SQLite after a crash. A copy of the file of
   a running add-on lacks the newest rows or all of them, and a backup put beside the old `addon.sqlite-wal` got the old
   rows back or was malformed.
-- The commands that the deployment guide gives for the move from SQLite to D1 import an add-on with managed settings, and
-  text with line breaks. D1 refused both with an error and imported nothing.
+- The commands that the deployment guide gives for the move from SQLite to D1, and for a test copy of a D1 database,
+  import an add-on with managed settings. D1 refused the rows with a foreign key error, and those of the move also when a
+  text had a line break.
 - `npm run regenerate` in a project that uses a checkout of this repository stops when the checkout was not built since
   its last update, and names the commands. It wrote files that the older build refused, with type errors that did not
   name the build.
