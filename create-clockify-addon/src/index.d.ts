@@ -718,13 +718,15 @@ export interface ScopeReport {
     readonly again: boolean;
   }[];
   /**
-   * The places where a job or a webhook that gets time entries makes a new record without `ctx.processRow`. The check
-   * `records.alike` tries whether the add-on takes one entry for another one there.
+   * The places where a job or a webhook that gets time entries or expenses makes a new record without `ctx.processRow`.
+   * The check `records.alike` tries whether the add-on takes one for another one there.
    */
   readonly unkeyed: readonly {
     readonly item: string;
     readonly operation: string;
     readonly at: string;
+    /** The records that the handler works on. */
+    readonly records: readonly ("entry" | "expense")[];
   }[];
   /**
    * Each direct time-window call that a `// raw-time-window: <reason>` comment above it accepts, each read of the

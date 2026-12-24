@@ -165,7 +165,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   have two entries at the same times, and then the work for the second one was never written, and every check passed. The
   new check `records.alike` runs the add-on with such a second entry, with one that starts a minute later, and with the
   same event twice. It fails when only the entry with the same times is left out, or when the event that comes twice adds
-  a record. It runs only for a job or a webhook that gets entries and makes a record without `ctx.processRow`.
+  a record. It runs only for a job or a webhook that gets entries and makes a record without `ctx.processRow`. It does the
+  same with two expenses of one day and total for a job or a webhook that gets expenses. An add-on that took one for the
+  other passed, with a note about time entries.
 - The type of the entry that `deliveredEntry` gives has no `tags`, `task`, `project` and `user`. Clockify answers this read
   with their IDs only (49 recorded reads), so a handler that looked for a tag in `entry.tags` compiled, passed every check
   and never did anything. Migration: compare `tagIds`, `taskId`, `projectId` and `userId`, and read `tags.list` to find a
