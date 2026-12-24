@@ -776,6 +776,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - `npm run local:setup` refuses a `clockify-ts-sdk` checkout beside this one that does not contain the pinned commit, and
   names `npm run pair:build` when no record says that the build of that checkout is current. It said "Ready", and the
   build then deleted `addon-sdk/dist` and stopped.
+- The spec in the skill's recipe for hosted settings declares the operations that its handler calls. The copied recipe did
+  not compile, and `--check` refused it. The recipe also says where the file is that the handler imports.
 - `required-fields-audit` remembers a deleted entry for four days. It forgot one after a day, so the last repeat of an old
   change, which Clockify documents 72 hours after the third, put the deleted entry back on the list. The guides name the
   four documented repeats instead of 24 hours.

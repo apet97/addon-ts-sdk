@@ -52,6 +52,7 @@ With `hosted`, the add-on serves its own settings page. The generator adds `src/
 {
   "settings": {
     "kind": "hosted",
+    "uses": ["workspaces.get", "users.list"],
     "actions": {
       "backfill": {
         "start": "backfill"
@@ -66,7 +67,7 @@ With `hosted`, the add-on serves its own settings page. The generator adds `src/
 }
 ```
 
-From the required-fields-audit example, `src/handlers/settings.ts`:
+From the required-fields-audit example, `src/handlers/settings.ts`. What it imports from `../lib/entries.js` is in `examples/required-fields-audit/src/lib/entries.ts` of the SDK repository.
 
 ```ts
 import { userNames } from "@apet97/clockify-addon-sdk/define";

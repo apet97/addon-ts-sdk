@@ -29,7 +29,7 @@ Use a job for work that is too long for one request, or that runs on a schedule.
 }
 ```
 
-From the required-fields-audit example, `src/handlers/jobs.backfill.ts`:
+From the required-fields-audit example, `src/handlers/jobs.backfill.ts`. What it imports from `../lib/entries.js` is in `examples/required-fields-audit/src/lib/entries.ts` of the SDK repository.
 
 ```ts
 import { policy } from "@apet97/clockify115-sdk/behavior";

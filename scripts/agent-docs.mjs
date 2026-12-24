@@ -98,7 +98,11 @@ const specs = {
     jobs: { setup: { uses: ["tags.list", "tags.create"] } },
   },
   hosted: {
-    settings: { kind: "hosted", actions: { backfill: { start: "backfill" } } },
+    settings: {
+      kind: "hosted",
+      uses: ["workspaces.get", "users.list"],
+      actions: { backfill: { start: "backfill" } },
+    },
     jobs: { backfill: { concurrency: "one-per-workspace" } },
   },
   page: {
@@ -729,7 +733,7 @@ function block(language, text) {
 
 function exampleFile(file) {
   if (!exampleFiles.includes(file)) fail(`Type-check ${file} as a snippet.`);
-  return `From the required-fields-audit example, \`${file}\`:\n\n${block("ts", readFileSync(join(repository, example, file), "utf8"))}`;
+  return `From the required-fields-audit example, \`${file}\`. What it imports from \`../lib/entries.js\` is in \`${example}src/lib/entries.ts\` of the SDK repository.\n\n${block("ts", readFileSync(join(repository, example, file), "utf8"))}`;
 }
 
 function recipe(title, lines) {
