@@ -1,6 +1,6 @@
 import { describe, expect, it, onTestFinished } from "vitest";
 import { emulateAddon } from "@apet97/clockify115-testkit/addon";
-import { defineAddon, entryHours, json, timeEntriesIn } from "../src/define";
+import { dayWindow, defineAddon, entryHours, json, timeEntriesIn } from "../src/define";
 import { html } from "../src/ui/blocks";
 import { createSqliteDatabase } from "../src/stores/sqlite";
 import { edgeWorkspace, everyAnswer, openTwin, type AnswerRequest } from "../src/testing";
@@ -115,6 +115,24 @@ describe("edgeWorkspace", () => {
     expect(own.length).toBeLessThanOrEqual(200);
   });
 
+  it("has an entry at the start of each day in a further zone, on both sides of a clock change", () => {
+    const [day, zone] = ["2026-03-29", "Europe/Paris"];
+    const more = edgeWorkspace(day, 18.5, [zone, "UTC"]);
+    const starts = new Set(
+      more.seed.entries.map(({ timeInterval: { start } }) => new Date(start).toISOString()),
+    );
+    for (const edge of ["2026-02-28", "2026-03-28", "2026-03-29", "2026-03-30", "2026-04-05"])
+      expect(starts).toContain(dayWindow(edge, edge, zone).start);
+    // The day of the change has 23 hours.
+    expect(starts).toContain("2026-03-28T23:00:00.000Z");
+    expect(starts).toContain("2026-03-29T22:00:00.000Z");
+    // The entries of the owner stay as they are, and a zone that the workspace has already adds none.
+    const own = ({ seed }: ReturnType<typeof edgeWorkspace>) =>
+      seed.entries.filter(({ userId }) => userId === "000000000000000000000002");
+    expect(own(more)).toEqual(own(edgeWorkspace(day)));
+    expect(edgeWorkspace(day, 18.5, ["UTC"])).toEqual(edgeWorkspace(day));
+  });
+
   it("has two people with entries and one without", () => {
     const people = new Set(seed.entries.map(({ userId }) => userId));
     expect(people.size).toBe(2);
@@ -127,6 +145,16 @@ describe("everyAnswer", () => {
     key: "answers",
     name: "Answers",
     baseUrl: "https://answers.example",
+    outside: {
+      rates: {
+        address: { url: "https://rates.example" },
+        reads: ["the rate of a day"],
+        answers: {
+          "/rates": { day: "2026-01-31", rate: 1.5 },
+          "/week": ["2026-01-30", "2026-01-31"],
+        },
+      },
+    },
     store: "sqlite",
     components: (component) => ({
       page: component.sidebar({
@@ -220,6 +248,12 @@ describe("everyAnswer", () => {
           return json({ started: true });
         },
       }),
+      rate: action({
+        async handler(ctx) {
+          const { path } = ctx.body as { path: string };
+          return json(await (await ctx.outside.rates.fetch(path)).json());
+        },
+      }),
       csv: action({
         accessLevel: "EVERYONE",
         handler: () =>
@@ -268,6 +302,21 @@ describe("everyAnswer", () => {
     expect([owner!.status, member!.status]).toEqual([200, 200]);
     expect(owner!.body.hours).toBeGreaterThan(0);
     expect(member!.body.hours).not.toBe(owner!.body.hours);
+  });
+
+  it("answers a call of an outside service about one day with the example of that day", async () => {
+    const asked = async (path: string) => {
+      const { owner } = await answers({ method: "POST", path: "/actions/rate", body: { path } });
+      return (owner as { body: unknown }).body;
+    };
+    expect(await asked("/rates?day=2026-06-01")).toEqual({ day: "2026-06-01", rate: 1.5 });
+    // Without a day, or with a period, the example stays as it is.
+    expect(await asked("/rates")).toEqual({ day: "2026-01-31", rate: 1.5 });
+    expect(await asked("/rates?from=2026-06-01&to=2026-06-08")).toEqual({
+      day: "2026-01-31",
+      rate: 1.5,
+    });
+    expect(await asked("/week?day=2026-06-01")).toEqual(["2026-01-30", "2026-01-31"]);
   });
 
   it("holds what the add-on sends to Clockify and nothing that differs in the next run", async () => {

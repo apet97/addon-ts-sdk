@@ -5,6 +5,7 @@ import { cronLine } from "./cron.mjs";
 import {
   answersTest,
   answerTests,
+  zonesOf,
   e2e,
   projectionTest,
   recordedAnswers,
@@ -392,6 +393,7 @@ enabled = true
       [answersTest]: answerTests(
         answerRequests(slots, pages),
         plan.kept.length > 0 || slots.some(({ type }) => type === "Job"),
+        zonesOf(spec),
       ),
     }),
     ...(plan.icon && { [plan.icon.file]: plan.icon.body }),

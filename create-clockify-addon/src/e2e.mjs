@@ -502,13 +502,31 @@ export const answersTest = "tests/answers.test.ts";
 /** What npm run answers writes. The file name is that of node:test. */
 export const recordedAnswers = answersTest + ".snapshot";
 
+/** The time zones that settings of the add-on start with, such as that of an office. */
+export function zonesOf({ settings }) {
+  const zones = new Set();
+  const look = (part) => {
+    if (part === null || typeof part !== "object") return;
+    if (typeof part.value === "string" && /^[A-Z]\w*\//.test(part.value))
+      try {
+        new Intl.DateTimeFormat("en", { timeZone: part.value });
+        zones.add(part.value);
+      } catch {
+        // Another text with a slash.
+      }
+    Object.values(part).forEach(look);
+  };
+  look(settings);
+  return [...zones];
+}
+
 /**
  * tests/answers.test.ts: what each page, view and action answered when somebody last read the answers. Without a request
  * it holds what the add-on sends for the events of its webhooks and in its jobs.
  */
-export function answerTests(requests, jobs) {
+export function answerTests(requests, jobs, zones = []) {
   const asks = requests.length > 0;
-  const given = `{...edgeWorkspace(${JSON.stringify(answerDay)}, hour), transport`;
+  const given = `{...edgeWorkspace(${JSON.stringify(answerDay)}, hour${zones.length ? `, ${JSON.stringify(zones)}` : ""}), transport`;
   const options = jobs ? ", {jobs:true}" : "";
   return `import {existsSync} from "node:fs";
     import {test, type TestContext} from "node:test";

@@ -429,7 +429,7 @@ const answerRecords = [
 ];
 
 /**
- * What a text or number field holds when the last word of its name says that it is a time or an amount. With "example"
+ * What a text or number field holds when the last word of its name says that it is a time, an amount or a code. With "example"
  * the add-on shows only how it refuses a wrong month, and no planted bug could change that answer.
  */
 const answerTimes = [
@@ -444,6 +444,8 @@ const answerTimes = [
     /^(?:amount|budget|cost|fee|hours|minutes|percent|price|rate|total)$/,
     "100",
   ],
+  [/^currency$/, "USD"],
+  [/^e?mail$/, "person@example.com"],
 ];
 
 function answerTime(name, type) {

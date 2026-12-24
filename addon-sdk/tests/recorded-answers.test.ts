@@ -6,6 +6,7 @@ import { join, resolve } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { checkPlantedBugs, generateFromSpec, plantedLines } from "create-clockify-addon";
 import { projectNode } from "../../create-clockify-addon/src/node-version.mjs";
+import { answerTests, zonesOf } from "../../create-clockify-addon/src/e2e.mjs";
 import { answerRequests } from "../../create-clockify-addon/src/typescript.mjs";
 import { tooOldFor } from "./node-needs";
 
@@ -128,6 +129,9 @@ it("asks for a period and a time that its workspace knows, by the name of a text
       amount: "string",
       hourlyRate: "string?",
       rateName: "string",
+      currency: "string",
+      reportCurrency: "string",
+      replyEmail: "string",
     }),
   ).toEqual({
     month: "2026-06",
@@ -143,6 +147,9 @@ it("asks for a period and a time that its workspace knows, by the name of a text
     reportMonth: "6",
     amount: "100",
     rateName: "example",
+    currency: "USD",
+    reportCurrency: "USD",
+    replyEmail: "person@example.com",
   });
   // Two equal days are no copy and no move.
   const [{ request }] = answerRequests(
@@ -155,6 +162,26 @@ it("asks for a period and a time that its workspace knows, by the name of a text
     [],
   );
   expect(request.body).toEqual({ from: "2026-06-01", to: "2026-06-08" });
+});
+
+it("gives the workspace of the answers each time zone that a setting starts with", () => {
+  const zones = (settings: object[]) =>
+    zonesOf({ settings: { kind: "managed", tabs: [{ groups: [{ settings }] }] } });
+  expect(
+    zones([
+      { id: "office", type: "TXT", value: "America/New_York" },
+      { id: "again", type: "TXT", value: "America/New_York" },
+      { id: "folder", type: "TXT", value: "Reports/Weekly" },
+      { id: "limit", type: "NUMBER", value: 8 },
+    ]),
+  ).toEqual(["America/New_York"]);
+  expect(zones([])).toEqual([]);
+  expect(zonesOf({})).toEqual([]);
+  const requests = [{ name: "page /", request: { method: "PAGE", path: "/" } }];
+  expect(answerTests(requests, false, ["America/New_York"])).toContain(
+    'edgeWorkspace("2026-06-01", hour, ["America/New_York"])',
+  );
+  expect(answerTests(requests, false, [])).toContain('edgeWorkspace("2026-06-01", hour)');
 });
 
 const tooOld = tooOldFor("A generated project", projectNode);

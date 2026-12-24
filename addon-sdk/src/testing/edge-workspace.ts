@@ -2,6 +2,7 @@
  * A workspace in which a wrong period, zone, person or type of entry changes the answer of an add-on. The generated
  * `tests/answers.test.ts` starts the add-on in it. Plain data, so this module needs no testkit.
  */
+import { startOfDayIn } from "../define/days";
 import { absences, type Absence } from "./absences";
 
 const MINUTE = 60_000;
@@ -97,8 +98,14 @@ export const iso = (at: number) => new Date(at).toISOString().replace(".000Z", "
  * timer, a break, a holiday and time off. It is `hour` o'clock on `day` now, and 18:30 without it, when it is `day` in
  * UTC too. Before 14 o'clock it is still the day before there, so an add-on that takes today from UTC shows another
  * day. From the first Monday on, the owner has time off for two halves of a day, twice for hours of one day, and for hours of three days.
+ * The other person also has an entry at the first instant of each day in each of the `zones`, for an add-on that counts
+ * the days of an office and not those of a person.
  */
-export function edgeWorkspace(day: string, hour = 18.5): EdgeWorkspace {
+export function edgeWorkspace(
+  day: string,
+  hour = 18.5,
+  zones: readonly string[] = [],
+): EdgeWorkspace {
   const midnight = Date.parse(`${day}T00:00:00Z`) - AHEAD;
   const at = (hours: number) => midnight + hours * HOUR;
   const entries: EdgeEntry[] = [];
@@ -154,6 +161,15 @@ export function edgeWorkspace(day: string, hour = 18.5): EdgeWorkspace {
     add(midnight + offset * DAY, offset + BEFORE + 11);
     add(midnight + offset * DAY + AHEAD, offset + BEFORE + 12);
   }
+  const taken = new Set(entries.map(({ timeInterval }) => timeInterval.start));
+  for (const zone of zones)
+    for (let offset = -BEFORE; offset <= AFTER + MARGIN; offset++) {
+      const date = new Date(midnight + AHEAD + offset * DAY).toISOString().slice(0, 10);
+      const start = Date.parse(startOfDayIn(date, zone));
+      if (taken.has(iso(start))) continue;
+      taken.add(iso(start));
+      add(start, offset + BEFORE + 7, { userId: colleague });
+    }
   return {
     now: iso(at(hour)),
     timeZone: TIME_ZONE,

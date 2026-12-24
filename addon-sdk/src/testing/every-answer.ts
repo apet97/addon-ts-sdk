@@ -2,6 +2,7 @@ import type { TwinEmulator } from "./emulator";
 import { cloneOf } from "../shared/clone";
 import { people, records } from "./edge-workspace";
 import { jobSubjects } from "./finished-job";
+import type { OutsideReceiver } from "./outside";
 import { said } from "./shown-ids";
 import type { OpenTwinOptions, Twin } from "./twin";
 
@@ -52,6 +53,24 @@ const withIds = (text: string) =>
   text.replace(/\{(\w+)\}/g, (all, name: string) =>
     Object.hasOwn(records, name) ? records[name as keyof typeof records] : all,
   );
+
+const DATE = /\b\d{4}-\d\d-\d\d\b/g;
+const dates = (text: string) => new Set(text.match(DATE));
+
+/**
+ * Let an outside service answer about the day that the add-on asks for. The example in the spec is about one day, and an
+ * add-on that compares the two days would take it for a wrong answer. An example or a call with several days stays as it is.
+ */
+function answerForDay(outside: OutsideReceiver) {
+  const { answer } = outside;
+  outside.answer = async (call) => {
+    const given = await answer(call);
+    const [day, ...others] = dates(call.path);
+    if (!day || others.length || !(given instanceof Response)) return given;
+    const text = await cloneOf(given).text();
+    return dates(text).size === 1 ? new Response(text.replace(DATE, day), given) : given;
+  };
+}
 
 const TAG_END = String.raw`(?:"[^"]*"|'[^']*'|[^'">])*`;
 const FIELD = new RegExp(`<input\\b(${TAG_END})>`, "gi");
@@ -105,6 +124,7 @@ export async function everyAnswer<E extends TwinEmulator>(
     }
     return next(request);
   });
+  answerForDay(twin.outside);
   if (jobs) await twin.runSchedules();
   const subjects = () => jobSubjects(twin.app, twin.clock);
   const answers: Record<string, unknown> = {};

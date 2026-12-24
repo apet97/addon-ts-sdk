@@ -780,6 +780,11 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- The recorded answers of `tests/answers.test.ts` show more of a right add-on, so fewer planted bugs need a test of the
+  author. A field for a currency gets `USD`, and one for a mail address gets an address, where `example` gave only the
+  refusal. An outside service answers a call about one day with the example of that day. For each time zone that a
+  setting starts with, the workspace has an entry at the first instant of each day there. `edgeWorkspace` takes these
+  zones as its third argument.
 - `requests.limited` of `--ready` gives each webhook a new record. A webhook that works once for each record had done its
   work already, so the check said "No settings event, webhook or action wrote to Clockify in this run" and showed
   nothing. The new check `webhooks.limited` fails when a write that Clockify refused for its rate limit never comes: not
