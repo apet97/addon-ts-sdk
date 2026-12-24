@@ -1118,6 +1118,20 @@ test("The final check covers the rows of a project that was archived and of a pe
   }
 });
 
+test("The final check does not pass when a project was deleted after the import", async () => {
+  await using app = await lab();
+  await app.importAll(file(THREE));
+  const path = `/projects/${PUBLIC_PROJECT.id}`;
+  await owner(app, "PUT", path, { name: PUBLIC_PROJECT.name, archived: true });
+  await owner(app, "DELETE", path);
+  await app.check();
+  // Clockify keeps the time of the entries and takes the project out.
+  assert.match(
+    await page(app),
+    /Final check failed: 3 compared, 0 missing, 0 refused\. Expected 20400 s and 0 cents; found 20400 s/,
+  );
+});
+
 test("Reading the file again keeps the project that the admin chose, and the page names a project that the import creates", async () => {
   await using app = await lab();
   const rows = file([
