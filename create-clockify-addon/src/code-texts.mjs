@@ -25,20 +25,19 @@ export function textReader({ ts, checker, own }) {
     const found = symbol?.valueDeclaration;
     return found && own(found) ? found : undefined;
   };
-  /** The assignments to variables in a file: what gets a value, and the value. */
+  const isAssignment = (node) =>
+    ts.isBinaryExpression(node) &&
+    ts.isIdentifier(node.left) &&
+    node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+    node.operatorToken.kind <= ts.SyntaxKind.LastAssignment;
+  /** The assignments to variables in a file, each with the declaration of its variable. */
   const assignments = new Map();
-  function assignedTo(declaration) {
+  function stepsOf(declaration) {
     const file = declaration.getSourceFile();
     if (!assignments.has(file)) {
       const found = [];
       const collect = (node) => {
-        if (
-          ts.isBinaryExpression(node) &&
-          ts.isIdentifier(node.left) &&
-          node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
-          node.operatorToken.kind <= ts.SyntaxKind.LastAssignment
-        )
-          found.push([declarationOf(node.left), node.right]);
+        if (isAssignment(node)) found.push([declarationOf(node.left), node]);
         ts.forEachChild(node, collect);
       };
       collect(file);
@@ -46,20 +45,73 @@ export function textReader({ ts, checker, own }) {
     }
     return assignments
       .get(file)
-      .flatMap(([target, value]) => (target === declaration ? [value] : []));
+      .flatMap(([target, step]) => (target === declaration ? [step] : []));
   }
-  function textsOf(node, seen = new Set()) {
+  const join = (parts) =>
+    parts.reduce(
+      (all, next) =>
+        all.length * next.length > maxTexts
+          ? [unknown]
+          : all.flatMap((start) => next.map((end) => start + end)),
+      [""],
+    );
+  const leaves = (node) => {
+    const last = ts.isBlock(node) ? node.statements.at(-1) : node;
+    return Boolean(
+      last &&
+      (ts.isReturnStatement(last) ||
+        ts.isThrowStatement(last) ||
+        ts.isContinueStatement(last) ||
+        ts.isBreakStatement(last)),
+    );
+  };
+  /**
+   * The texts that a variable can have at `use`, after the steps before it: `text += " WHERE …"`. A step in an `if`
+   * runs or not, and one in a loop counts as run once.
+   */
+  function textsAt(use, declaration, steps, seen) {
+    const file = declaration.getSourceFile();
+    const sameFile = use.getSourceFile() === file;
+    let texts = declaration.initializer
+      ? textsOf(declaration.initializer, seen)
+      : [""];
+    const holds = (node, inner) =>
+      node && node.pos <= inner.pos && inner.end <= node.end;
+    const holdsUse = (node) => sameFile && holds(node, use);
+    const run = (node) => {
+      if (sameFile && node.pos >= use.pos) return;
+      if (!steps.some((step) => holds(node, step))) return;
+      if (steps.includes(node) && !holdsUse(node)) {
+        const { kind } = node.operatorToken;
+        const now = new Map(seen).set(declaration, texts);
+        const value = textsOf(node.right, now);
+        if (kind === ts.SyntaxKind.EqualsToken) texts = value;
+        else if (kind === ts.SyntaxKind.PlusEqualsToken)
+          texts = join([texts, value]);
+        else texts = [unknown];
+      } else if (ts.isIfStatement(node)) {
+        const { thenStatement, elseStatement } = node;
+        if (holdsUse(thenStatement)) return run(thenStatement);
+        if (holdsUse(elseStatement)) return run(elseStatement);
+        const before = texts;
+        run(thenStatement);
+        const then = leaves(thenStatement) ? [] : texts;
+        texts = before;
+        if (elseStatement) run(elseStatement);
+        if (elseStatement && leaves(elseStatement)) texts = [];
+        const all = [...new Set([...then, ...texts])];
+        // With too many ways, the check goes on without a step that can stay out.
+        if (all.length <= maxTexts) texts = all;
+      } else ts.forEachChild(node, run);
+    };
+    run(file);
+    return texts;
+  }
+  /** `seen` holds what led here, and for a variable in the middle of its steps the texts that it has there. */
+  function textsOf(node, seen = new Map()) {
     node = bare(node);
     if (!node || seen.has(node)) return [unknown];
-    seen = new Set(seen).add(node);
-    const join = (parts) =>
-      parts.reduce(
-        (all, next) =>
-          all.length * next.length > maxTexts
-            ? [unknown]
-            : all.flatMap((start) => next.map((end) => start + end)),
-        [""],
-      );
+    seen = new Map(seen).set(node);
     if (ts.isStringLiteralLike(node)) return [node.text];
     if (ts.isTemplateExpression(node))
       return join([
@@ -84,16 +136,11 @@ export function textReader({ ts, checker, own }) {
       return literals.map(({ value }) => value);
     const declaration = ts.isIdentifier(node) && declarationOf(node);
     if (declaration && ts.isVariableDeclaration(declaration)) {
-      const later = assignedTo(declaration);
-      if (!later.length) return textsOf(declaration.initializer, seen);
-      // The code builds the text in steps, and not each step always runs. One text with all the parts stands for it.
-      if (seen.has(declaration)) return [""];
-      seen.add(declaration);
-      return join(
-        [declaration.initializer ?? [], ...later]
-          .flat()
-          .map((part) => textsOf(part, seen)),
-      );
+      if (seen.has(declaration)) return seen.get(declaration);
+      const steps = stepsOf(declaration);
+      return steps.length
+        ? textsAt(node, declaration, steps, seen)
+        : textsOf(declaration.initializer, seen);
     }
     // `["a", "b"].map((id) => …)`: the parameter has each value of the list.
     if (
@@ -116,7 +163,7 @@ export function textReader({ ts, checker, own }) {
     node = bare(node);
     const declaration = node && ts.isIdentifier(node) && declarationOf(node);
     if (declaration && ts.isVariableDeclaration(declaration))
-      return assignedTo(declaration).length
+      return stepsOf(declaration).length
         ? undefined
         : listOf(declaration.initializer);
     return node &&
@@ -125,5 +172,5 @@ export function textReader({ ts, checker, own }) {
       ? node.elements
       : undefined;
   }
-  return { bare, declarationOf, listOf, textsOf };
+  return { bare, declarationOf, listOf, stepsOf, textsOf };
 }

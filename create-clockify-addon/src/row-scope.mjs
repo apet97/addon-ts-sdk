@@ -32,7 +32,11 @@ export function rowFindings({ ts, program, checker, own, where, tables }) {
     [...tables].flatMap(([name, has]) => (has ? [plain(name)] : [])),
   );
   if (!scoped.size) return [];
-  const { bare, declarationOf, textsOf } = textReader({ ts, checker, own });
+  const { bare, declarationOf, stepsOf, textsOf } = textReader({
+    ts,
+    checker,
+    own,
+  });
   const findings = [];
   const isParameter = (node) =>
     ts.isIdentifier(node) &&
@@ -79,8 +83,13 @@ export function rowFindings({ ts, program, checker, own, where, tables }) {
       )
         return true;
     }
-    return (
-      ts.isVariableDeclaration(declaration) && from(declaration.initializer)
+    if (!ts.isVariableDeclaration(declaration)) return false;
+    // A step in an `if` can stand behind a test of the value.
+    const steps = stepsOf(declaration).filter(
+      (step) => !ts.findAncestor(step, ts.isIfStatement),
+    );
+    return [declaration.initializer, ...steps.map(({ right }) => right)].some(
+      from,
     );
   };
   const judge = (node) => {
