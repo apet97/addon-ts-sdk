@@ -1408,7 +1408,7 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   `project.memberships.map(({ userId }) => ({ userId }))`: it keeps each member and clears the hourly and cost rate of all.
   It also follows the bodies that `list.push(…)` adds to the list of a bulk update.
 - The planted bugs also find a helper that the code imports in single quotes, read a test script with a second command or
-  with an option such as `--test-reporter spec`, and run the tests in a folder of `tests/` that the script names. When
+  with an option such as `--test-reporter spec` or `--import ./tests/setup.ts`, and run the tests in a folder of `tests/` that the script names. When
   the only test of a place fails now and then, the report says so. Before, it counted such a bug as one that nobody can see.
 - `npm run workflow -- propose` accepts a helper or a loop of `workflow/invariants.ts` that picks the call for each path, as
   in `method === "POST" ? world.action(path) : world.clock.sendFromComponent(path)`. A path that fits nothing in the spec

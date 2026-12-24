@@ -750,6 +750,12 @@ test("one of two callers", () => {
         "--env-file=.env",
         false,
       ],
+      [
+        "node -r ./tests/env.cjs --import ./tests/setup.ts --test",
+        "-r ./tests/env.cjs --import ./tests/setup.ts",
+        true,
+      ],
+      ["node --import tsx --test tests/*.test.ts 2>&1 | tee out.log", usual, false],
       ["node --import tsx --test 'tests/**/*.test.ts'", usual, true],
       ['node --import tsx --test tests/*.test.ts "./tests/unit/**/*.test.ts"', usual, true],
       ["tsx --test tests/unit/deep/*.test.ts", usual, true],

@@ -56,7 +56,10 @@ async function filesIn(directory, folder) {
 
 /** The options of the test runner that take no value. The value of another one can be the next word. */
 const switches = /^--test(?:-only|-force-exit|-update-snapshots|-randomize)?$/;
-const isTestPath = (word) => /^(?:\.\/)?tests\//.test(word);
+/** The options of node whose value is a file to load first, as in `--import ./tests/setup.ts`. */
+const loads = /^(?:-r|--(?:require|import|loader|experimental-loader))$/;
+const isTestPath = (word, at, words) =>
+  /^(?:\.\/)?tests\//.test(word) && !loads.test(words[at - 1]);
 const nested = /^tests\/.+\/[^/]+\.test\.ts$/;
 
 /**
@@ -66,13 +69,12 @@ const nested = /^tests\/.+\/[^/]+\.test\.ts$/;
 export function testScript(script = "") {
   const commands = [[]];
   for (const [word] of script.matchAll(
-    /&&|\|\||[;|&]|(?:[^\s"';|&]|"[^"]*"|'[^']*')+/g,
+    /&&|\|\||[;|&]|\d?[<>]|(?:[^\s"';|&<>]|"[^"]*"|'[^']*')+/g,
   ))
-    if (/^[;|&]/.test(word)) commands.push([]);
+    if (/^\d?[;|&<>]/.test(word)) commands.push([]);
     else commands.at(-1).push(word.replace(/["']/g, ""));
   const paths = commands
-    .flat()
-    .filter(isTestPath)
+    .flatMap((words) => words.filter(isTestPath))
     .map((path) => {
       const glob = path
         .replace(/^\.\//, "")
@@ -92,7 +94,7 @@ export function testScript(script = "") {
   for (let at = 0; at < words.length; at++) {
     const word = words[at];
     if (!/^--test(?:-|$)/.test(word)) {
-      if (!isTestPath(word)) flags.push(word);
+      if (!isTestPath(word, at, words)) flags.push(word);
     } else if (!word.includes("=") && !switches.test(word)) at++;
   }
   return {
