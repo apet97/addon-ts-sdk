@@ -134,7 +134,7 @@ function wellFormed(all: readonly Line[]) {
     if (line.status === "known")
       assert.equal(typeof line.value, "number", JSON.stringify(line));
     else assert.equal(line.value, null, JSON.stringify(line));
-    if (line.unit === "money" && line.status === "known")
+    if (line.unit === "hundredths" && line.status === "known")
       assert.match(String(line.currency), /^[A-Z]{3}$/, JSON.stringify(line));
     const id = JSON.stringify(
       Object.entries(line).filter(
@@ -310,7 +310,7 @@ const COLUMNS = (by: readonly string[]) => [
 /**
  * Everything around the lines: the feed's ID and name, the layout version, the query, each metric's catalog entry
  * from the SDK and the columns, in the JSON and as the CSV header; and in every line, exactly those fields, the
- * catalog's unit and reasons only on a value that is not known.
+ * catalog's unit (hundredths for money) and reasons only on a value that is not known.
  */
 function envelope(
   body: Record<string, unknown>,
@@ -325,7 +325,7 @@ function envelope(
     "the feed's JSON fields",
   );
   assert.deepEqual(body.feed, { id: feed, name: CREATE_DEFAULTS.name }, "feed");
-  assert.equal(body.layout, 2, "layout");
+  assert.equal(body.layout, 3, "layout");
   assert.deepEqual(body.columns, columns, "columns");
   assert.equal(csvHeader, columns.join(","), "the CSV header");
   const served = body.query as DataQuery;
@@ -359,7 +359,7 @@ function envelope(
     );
     assert.equal(
       line.unit,
-      SEMANTIC_CATALOG.metrics[line.metric].unit,
+      SEMANTIC_CATALOG.metrics[line.metric].unit.replace("money", "hundredths"),
       `${line.metric} unit`,
     );
     assert.equal(
@@ -393,7 +393,9 @@ async function same(
   const served = new Map<string, number | null>();
   for (const line of totalLines(json))
     served.set(
-      line.unit === "money" ? `${line.metric}/${line.currency}` : line.metric,
+      line.unit === "hundredths"
+        ? `${line.metric}/${line.currency}`
+        : line.metric,
       line.value,
     );
   assert.deepEqual(

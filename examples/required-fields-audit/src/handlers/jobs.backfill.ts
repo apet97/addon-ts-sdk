@@ -100,6 +100,8 @@ const handler: JobHandler<"jobs.backfill"> = async (ctx) => {
       }
     }
   }
+  await ctx.fence();
+  await ctx.storage.put("backfill", "finished", { at: ctx.now() });
   return { users, entries };
 };
 export default handler;

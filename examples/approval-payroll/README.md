@@ -173,5 +173,5 @@ fail.
 ```sh
 npm run verify   # types, spec, lint, format and all tests, including PostgreSQL
 npm run ready    # the Marketplace readiness audit
-npx create-clockify-addon --host --offline --screenshots shots   # install, screenshot and uninstall offline
+npx create-clockify-addon --host --screenshots shots   # install, screenshot and uninstall; add --offline on macOS
 ```

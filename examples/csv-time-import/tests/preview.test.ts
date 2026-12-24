@@ -390,3 +390,23 @@ test("refuses a file that it cannot read, and stores nothing", async () => {
     [],
   );
 });
+
+test("a row that Clockify answers with an error for a required custom field shows that error", async () => {
+  await using run = await lab({
+    store: "sqlite",
+    emulator: { scenarios: ["required-custom-fields"] },
+  });
+  const start = "2026-12-01T09:00:00Z,,1:00,";
+  const preview = await previewed(
+    run,
+    csv([`${OWNER.email},,,,Work,${start}`]),
+  );
+  assert.equal((await run.action("/actions/start")).status, "started");
+  assert.equal(await run.settled(preview.importId), "failed");
+  const page = await run.page();
+  assert.match(page, /1 unknown/);
+  assert.match(
+    page,
+    /Clockify answered with an error \(HTTP 400\)\. A required custom field can be the reason/,
+  );
+});

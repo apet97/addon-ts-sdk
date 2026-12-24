@@ -13,6 +13,8 @@ import type { Blocker, Mapping, MemberRates } from "./store.js";
 
 export const SKIP = "skip";
 export const CREATE = "create";
+/** The most rows that a blocker names. */
+const ROWS_NAMED = 5;
 
 /** A source row the import writes. */
 export interface PlannedRow {
@@ -169,9 +171,13 @@ export function buildPlan(input: {
   readonly users: readonly DestUser[];
   readonly destProjects: readonly DestProject[];
   readonly receipts: ReadonlyMap<string, Receipt>;
+  /** The outcomes of the projects that the imports of this source account created, by source ID. */
+  readonly projectReceipts: ReadonlyMap<string, Receipt>;
   readonly migrationId: string;
   /** When the source was read. */
   readonly readAt: number;
+  /** Plan for the final check: a project that was archived or a person who left after the import still counts. */
+  readonly finalCheck?: boolean;
 }): Plan {
   const { mapping, users, destProjects, receipts } = input;
   const blockers = new Map<string, Blocker>();
@@ -241,7 +247,7 @@ export function buildPlan(input: {
       block("PERSON_UNMAPPED", `Choose a member for ${person} or skip them.`);
       continue;
     }
-    if (!userIds.has(target)) {
+    if (!input.finalCheck && !userIds.has(target)) {
       block(
         "MEMBER_UNKNOWN",
         `The member chosen for ${person} is not in the workspace. Choose again.`,
@@ -262,7 +268,13 @@ export function buildPlan(input: {
     }
     let project: PlannedRow["project"];
     if (entry.projectId) {
-      const choice = mapping.projects[entry.projectId];
+      const own = input.projectReceipts.get(entry.projectId);
+      const mapped = mapping.projects[entry.projectId];
+      // An import that stopped goes on in the project that it created.
+      const choice =
+        mapped === CREATE && own?.targetId && byId.has(own.targetId)
+          ? own.targetId
+          : mapped;
       const name = projectName.get(entry.projectId) ?? entry.projectId;
       if (!choice) {
         block("PROJECT_UNMAPPED", `Choose a project for ${name}.`);
@@ -270,7 +282,10 @@ export function buildPlan(input: {
       }
       if (choice === CREATE) {
         const taken = destProjects.some((p) => fold(p.name) === fold(name));
-        if (taken && !createProjects.has(entry.projectId))
+        // A create without an answer can have made the project of this name. The import looks for it first.
+        const unanswered =
+          own?.state === "pending" || own?.state === "possibly-committed";
+        if (taken && !unanswered)
           block(
             "PROJECT_NAME_TAKEN",
             `Clockify has a project named ${name}. Map ${name} to it.`,
@@ -279,7 +294,7 @@ export function buildPlan(input: {
         project = { create: entry.projectId, name };
       } else {
         const found = byId.get(choice);
-        if (!found || found.archived) {
+        if (!found || (found.archived && !input.finalCheck)) {
           block(
             "PROJECT_UNKNOWN",
             `The project chosen for ${name} is not an active Clockify project.`,
@@ -296,6 +311,17 @@ export function buildPlan(input: {
     }
     seen.add(key);
     planned.push({ entry, hash, userId: target, ...(project && { project }) });
+  }
+  const unplaced = planned.filter(
+    ({ entry, project }) => entry.billable && !project,
+  );
+  if (unplaced.length) {
+    const more = unplaced.length - ROWS_NAMED;
+    const named = unplaced.slice(0, ROWS_NAMED).map(({ entry }) => entry.id);
+    block(
+      "RATE_PROJECT",
+      `These rows are billable at a rate and have no project: ${named.join(", ")}${more > 0 ? ` and ${more} more` : ""}. Clockify keeps a rate only for a member of a project. Give the rows a project or make them not billable, then read the source again.`,
+    );
   }
   const costRates = planned.some((row) => (row.entry.costRateCents ?? 0) > 0);
   const plain = planned.filter((row) => !row.project);

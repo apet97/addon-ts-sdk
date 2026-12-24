@@ -42,6 +42,7 @@ async function checkOutputs(addon: NonNullable<LabOptions["addon"]>) {
   const migrationId = String(read.migrationId);
   assert.deepEqual(read, {
     status: "read",
+    message: `${ROWS} rows are read. No row is left out.`,
     migrationId,
     source: "csv",
     entries: ROWS,

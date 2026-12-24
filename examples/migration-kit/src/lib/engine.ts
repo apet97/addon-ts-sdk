@@ -135,6 +135,7 @@ export async function currentPlan(
   migration: Migration,
   users: readonly DestUser[],
   destProjects: readonly DestProject[],
+  finalCheck = false,
 ): Promise<Plan> {
   const meta = await snapshotMeta(ctx.storage, migration.id);
   const entries = await snapshotEntries(
@@ -150,8 +151,10 @@ export async function currentPlan(
     users,
     destProjects,
     receipts: await receiptsOf(ctx.jobs, migration, "entry"),
+    projectReceipts: await receiptsOf(ctx.jobs, migration, "project"),
     migrationId: migration.id,
     readAt: migration.createdAt,
+    finalCheck,
   });
 }
 

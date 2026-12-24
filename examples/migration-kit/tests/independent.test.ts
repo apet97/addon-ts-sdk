@@ -1023,3 +1023,231 @@ test("The preview names a skipped person's row and a changed row, not an unchang
     Array.from({ length: 200 }, (_, index) => String(index + 1001)),
   );
 });
+
+const NEW_SITE = [1, 2, 3, 4, 5, 6].map(
+  (day) =>
+    `n${day},${THEIRS},New Site,Site ${day},2026-12-0${day} 09:00,2026-12-0${day} 10:00,,no,,`,
+);
+
+test("An import goes on in the project that it created itself, also when the answer to that create was lost", async () => {
+  for (const lost of [false, true]) {
+    const refused = new Set(["Site "]);
+    let cut = lost;
+    const transport: Transport = (clock) => async (input, init) => {
+      const request = new Request(input, init);
+      const creates =
+        request.method === "POST" && request.url.endsWith("/projects");
+      const response = await refusing(refused)(clock)(request);
+      if (!creates || !cut) return response;
+      // Clockify has the project, and nobody can read it back for as long as the import looks.
+      cut = false;
+      unreadable = true;
+      throw new TypeError("fetch failed");
+    };
+    let unreadable = false;
+    await using app = await lab({
+      transport: (clock) => {
+        const inner = transport(clock);
+        return (input, init) =>
+          unreadable && /\/projects\?/.test(new Request(input, init).url)
+            ? Promise.resolve(
+                Response.json({ message: "Access Denied" }, { status: 403 }),
+              )
+            : inner(input, init);
+      },
+    });
+    const stopped = await app.importAll(file(NEW_SITE));
+    assert.equal(
+      stopped.stop?.code,
+      lost ? "PROJECT_UNCONFIRMED" : "ROW_REJECTED",
+    );
+    unreadable = false;
+    refused.clear();
+    assert.equal((await again(app)).status, "imported");
+    for (let day = 1; day <= 6; day++)
+      assert.equal(written(app, `Site ${day}`)[1], "New Site");
+    assert.equal(
+      app.clock.state.projects.filter(({ name }) => name === "New Site").length,
+      1,
+    );
+    await app.check();
+    assert.match(await page(app), /Final check passed: 6 compared/);
+  }
+});
+
+test("The final check covers the rows of a project that was archived and of a person who left after the import", async () => {
+  for (const [what, change] of [
+    [
+      "archived",
+      (app: Lab) => {
+        const project = app.clock.state.projects.find(
+          ({ id }) => id === PUBLIC_PROJECT.id,
+        );
+        Object.assign(project!, { archived: true });
+      },
+    ],
+    [
+      "left",
+      (app: Lab) => {
+        const { users } = app.clock.state;
+        users.splice(
+          users.findIndex(({ id }) => id === MEMBER.id),
+          1,
+        );
+      },
+    ],
+  ] as const) {
+    await using app = await lab();
+    await app.importAll(file(THREE));
+    change(app);
+    await app.check();
+    assert.match(
+      await page(app),
+      /Final check passed: 3 compared, 0 missing, 0 refused\. Expected 20400 s/,
+      what,
+    );
+    const { entries } = app.clock.state;
+    entries.splice(entries.indexOf(entriesNamed(app.clock, "Later")[0]!), 1);
+    await app.check();
+    // Later has 4,800 s.
+    assert.match(
+      await page(app),
+      /Final check failed: 2 compared, 1 missing, 0 refused\. Expected 20400 s and 0 cents; found 15600 s/,
+      what,
+    );
+  }
+});
+
+test("Reading the file again keeps the project that the admin chose, and the page names a project that the import creates", async () => {
+  await using app = await lab();
+  const rows = file([
+    `1,${THEIRS},Website,Design,2026-12-01 09:00,,1:30,no,,`,
+    `2,${THEIRS},Shop,Build,2026-12-02 09:00,,1:30,no,,`,
+  ]);
+  const read = await app.post("/actions/read", rows);
+  const mapping = read.mapping as { projects: Record<string, string> };
+  await app.press("/actions/mapping", undefined, {
+    mapping: JSON.stringify({
+      ...mapping,
+      projects: { ...mapping.projects, website: PUBLIC_PROJECT.id },
+    }),
+  });
+  await app.importAll(rows);
+  assert.equal(written(app, "Design")[1], PUBLIC_PROJECT.name);
+  assert.match(await page(app), /The import creates these projects: Shop\./);
+});
+
+test("Reading the file again drops the choice of a project that was archived since", async () => {
+  await using app = await lab();
+  const rows = file([`1,${THEIRS},Website,Design,2026-12-01 09:00,,1:30,no,,`]);
+  const { mapping } = await app.post("/actions/read", rows);
+  await app.press("/actions/mapping", undefined, {
+    mapping: JSON.stringify({
+      ...(mapping as object),
+      projects: { website: PUBLIC_PROJECT.id },
+    }),
+  });
+  const project = app.clock.state.projects.find(
+    ({ id }) => id === PUBLIC_PROJECT.id,
+  );
+  Object.assign(project!, { archived: true });
+  const read = await app.post("/actions/read", rows);
+  assert.deepEqual((read.mapping as { projects: object }).projects, {
+    website: "create",
+  });
+});
+
+test("A billable row with rate 0 is written as not billable, and a rate without a project blocks the import", async () => {
+  await using app = await lab();
+  await app.importAll(
+    file([
+      `1,${THEIRS},Joined Project,Paid,2026-12-01 09:00,,1,yes,80,`,
+      `2,${THEIRS},Joined Project,Free,2026-12-01 10:00,,1,yes,0,`,
+    ]),
+  );
+  assert.equal(entriesNamed(app.clock, "Free")[0]?.billable, false);
+  await app.check();
+  // One hour at 80.00.
+  assert.match(
+    await page(app),
+    /Final check passed: 2 compared, .* 7200 s and 8000 cents; found 7200 s and 8000 cents/,
+  );
+  await app.press("/actions/close");
+
+  await app.post(
+    "/actions/read",
+    file([
+      `3,${THEIRS},,Loose,2026-12-02 09:00,,1,yes,80,`,
+      `4,${THEIRS},,Unpaid,2026-12-02 11:00,,1,no,80,`,
+    ]),
+  );
+  const { blockers } = await app.post("/actions/preview");
+  assert.deepEqual(
+    (blockers as { code: string }[]).map(({ code }) => code),
+    ["RATE_PROJECT"],
+  );
+  assert.match(await page(app), /These rows are billable .* no project: 3\./);
+});
+
+test("The page names the rows that the read left out and why", async () => {
+  await using app = await lab();
+  const read = await app.post(
+    "/actions/read",
+    file([THREE[0]!, `bad,${MINE},,Bad,02.02.2026 10:00,,1,no,,`]),
+  );
+  assert.equal(
+    read.message,
+    "1 rows are read. 1 rows are left out; the page names them.",
+  );
+  const named =
+    /Rows that the read left out: 1.* bad Row 3: the start or the end is not a time\./;
+  assert.match(await page(app), named);
+  await app.post("/actions/preview");
+  const shown = await page(app);
+  assert.match(shown, named);
+  assert.doesNotMatch(shown, /No row is left out/);
+});
+
+test("The admin can read a part of a Harvest account by its dates", async () => {
+  const harvest: FakeHarvest = {
+    users: [
+      { id: 2, first_name: "Other", last_name: "User", email: MEMBER.email },
+    ],
+    projects: [{ id: 20, name: PUBLIC_PROJECT.name }],
+    time_entries: [
+      {
+        id: 1,
+        spent_date: "2026-02-02",
+        hours: 1,
+        is_running: true,
+        billable: false,
+        user: { id: 2 },
+        project: { id: 20 },
+      },
+    ],
+    requests: [],
+  };
+  await using app = await lab({ harvest });
+  const response = await app.clock.sendComponent("/components/migrate");
+  const fields = [
+    ...(await response.text()).matchAll(/<input[^>]* name="(from|to)"/g),
+  ].map(([, name]) => name);
+  assert.deepEqual(fields, ["from", "to"]);
+  const connection = { token: ["harvest-token"], accountId: ["42"] };
+  const wrong = await app.post("/actions/read", {
+    ...connection,
+    from: ["2026-02-31"],
+  });
+  assert.equal(wrong.code, "HARVEST_RANGE");
+  assert.equal(harvest.requests?.length, 0);
+  await app.post("/actions/read", {
+    ...connection,
+    from: ["2026-02-01"],
+    to: ["2026-02-28"],
+  });
+  assert.match(
+    harvest.requests!.find(({ path }) => path.includes("time_entries"))!.path,
+    /from=2026-02-01&to=2026-02-28/,
+  );
+  assert.match(await page(app), / 1 The timer still runs\./);
+});

@@ -41,6 +41,13 @@ export const addon = defineAddon({
         "CREATE INDEX time_entries_by_project ON time_entries (workspace_id, project_id, started_at)",
       ],
     },
+    {
+      version: 4,
+      statements: [
+        "ALTER TABLE reconciliations ADD COLUMN first_day TEXT NOT NULL DEFAULT ''",
+        "ALTER TABLE reconciliations ADD COLUMN end_day TEXT NOT NULL DEFAULT ''",
+      ],
+    },
   ],
   projections: [
     projections.time_entries.with({

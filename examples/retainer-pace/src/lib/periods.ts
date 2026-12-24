@@ -93,6 +93,8 @@ const dayMs = (day: string) => Date.parse(day + "T00:00:00Z");
 const dayAt = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 const addDays = (day: string, days: number) =>
   dayAt(dayMs(day) + days * DAY_MS);
+/** The last day of a period that ends before `day`. */
+export const dayBefore = (day: string) => addDays(day, -1);
 const weekday = (day: string) => new Date(dayMs(day)).getUTCDay();
 const later = (a: string, b: string) => (a > b ? a : b);
 

@@ -45,6 +45,10 @@ const REFUSALS: Readonly<Record<string, string>> = {
 const NOT_SENT = "not-sent";
 /** Clockify refused every send for its own rate limit, which it answers before applying a write: nothing was applied. */
 const RATE_LIMITED = "rate-limited";
+/** The causes of a create that got no answer, or a 5xx: Clockify can be down. */
+const NO_ANSWER = new Set(["timeout", "io", "server-error"]);
+/** The cause of a create that Clockify answered with another error, before its HTTP status. */
+const REPLIED = "replied:";
 
 type Ctx = Context["jobs.import"];
 
@@ -71,6 +75,14 @@ async function create(ctx: Ctx, { entry }: WriteRow) {
       ...(tagIds && { tagIds: [...tagIds] }),
     }),
   );
+  if (outcome.status === "possibly-committed")
+    return {
+      status: outcome.status,
+      cause:
+        outcome.cause === "error-reply"
+          ? `${REPLIED}${outcome.statusCode}`
+          : outcome.cause,
+    };
   if (outcome.status !== "refused") return outcome;
   const fenced = jobFenceErrorOf(outcome.error);
   if (fenced) throw fenced;
@@ -124,6 +136,13 @@ async function markExisting(ctx: Ctx, ref: ImportRef): Promise<void> {
   );
 }
 
+/** What an error answer says about a row that stays unknown. The answer does not prove that nothing was stored. */
+function replyProblem(reason: string): string | undefined {
+  if (!reason.startsWith(REPLIED)) return undefined;
+  const status = reason.slice(REPLIED.length);
+  return `Clockify answered with an error (HTTP ${status}).${status === "400" ? " A required custom field can be the reason: the import does not fill custom fields." : ""}`;
+}
+
 type Attempt =
   | { readonly kind: "done" }
   | { readonly kind: "stop"; readonly message: string }
@@ -131,6 +150,7 @@ type Attempt =
       readonly kind: "uncertain";
       readonly due: number;
       readonly since: number;
+      readonly noAnswer: boolean;
     };
 
 async function attempt(
@@ -145,21 +165,15 @@ async function attempt(
     marker: key,
     send: () => create(ctx, row),
     settlementMs: policy.lag.uncertainCreate,
-    readBack: async () => {
+    readBack: async (_marker, prior) => {
       const found = sameEntry(
         await findEntries(ctx.clockify.timeEntries, row.entry),
         row.entry,
       );
-      switch (found.kind) {
-        case "one":
-          return { status: "found", value: found.entry };
-        case "none":
-          // An entry can appear later, so an empty list never proves that Clockify did not store it.
-          return { status: "absent", confirmed: false };
-        case "many":
-        case "different":
-          return { status: "unreadable", reason: found.kind };
-      }
+      if (found.kind === "one") return { status: "found", value: found.entry };
+      // An entry can appear later, so an empty list never proves that Clockify did not store it. The row keeps the cause
+      // of its send.
+      return { status: "possibly-committed", cause: prior.reason };
     },
   });
   switch (result.status) {
@@ -167,7 +181,9 @@ async function attempt(
       await recordRow(db, ref, row, "created", { entryId: result.targetId });
       return { kind: "done" };
     case "possibly-committed":
-      await recordRow(db, ref, row, "uncertain");
+      await recordRow(db, ref, row, "uncertain", {
+        problem: replyProblem(result.reason),
+      });
       return {
         kind: "uncertain",
         since: result.updatedAt,
@@ -175,6 +191,7 @@ async function attempt(
           result.updatedAt + policy.lag.uncertainCreate,
           ctx.store.now() + policy.lag.uncertainCreate,
         ),
+        noAnswer: NO_ANSWER.has(result.reason),
       };
     case "refused":
       if (result.reason === RATE_LIMITED) {
@@ -207,7 +224,7 @@ async function attempt(
 function unresolvedText(rows: readonly number[]) {
   const named =
     rows.length === 1 ? `row ${rows[0]}` : `rows ${rows.join(", ")}`;
-  return `Clockify may have added ${named}, but the add-on did not find exactly one matching entry. It does not send ${rows.length === 1 ? "this row" : "these rows"} again. Check the entries in Clockify, then press Start to look for them again.`;
+  return `Clockify may have added ${named}, but the add-on did not find exactly one matching entry. It does not send ${rows.length === 1 ? "this row" : "these rows"} again. Check the entries in Clockify, then press Start to look for them again. To import the rows that Clockify does not have, preview the same file again and press Start.`;
 }
 
 async function importRows(ctx: Ctx) {
@@ -228,12 +245,15 @@ async function importRows(ctx: Ctx) {
     return { status: "skipped" };
   const due = new Map<number, number>();
   const unresolved = new Set<number>();
+  let down = false;
   try {
     await markExisting(ctx, ref);
     for (let step = 0; step < MAX_PAGES + MAX_SETTLE_TICKS; step++) {
       if ((await importStatus(db, ref)) !== "importing")
         return { status: "stopped" };
       const pending = await rowsWith(db, ref, "pending", PAGE_SIZE);
+      // The rows that were not sent yet keep waiting, and Start sends them.
+      if (down && pending.length) throw new ImportFailure(FAILURES.unavailable);
       const uncertain = pending.length
         ? []
         : (await rowsWith(db, ref, "uncertain", MAX_ROWS)).filter(
@@ -280,6 +300,9 @@ async function importRows(ctx: Ctx) {
         else due.set(rowNumber, result.due);
       });
       if (stop !== undefined) throw new ImportFailure(stop);
+      down = results.every(
+        ({ result }) => result.kind === "uncertain" && result.noAnswer,
+      );
       if (!pending.length) await delay(SETTLE_TICK_MS);
       else
         while (ctx.store.now() < now + PAGE_INTERVAL_MS)

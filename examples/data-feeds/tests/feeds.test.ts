@@ -52,6 +52,28 @@ test("a definition is checked field by field", () => {
   );
 });
 
+test("days that the chosen period would not use are an error of the period", () => {
+  for (const days of [{ from: "2026-11-01" }, { through: "2026-11-30" }])
+    assert.throws(
+      () => parseDefinition({ ...input, ...days }),
+      (error: unknown) =>
+        error instanceof FeedInputError &&
+        /"From one day to another"/.test(error.errors.range ?? ""),
+    );
+});
+
+test("the page says in which unit the feed has money", async () => {
+  const l = await lab(addon, { entries: [] });
+  try {
+    const response = await l.clock.sendComponent("/components/feeds");
+    const page = await response.text();
+    assert.match(page, /Money is in hundredths: 20000 with the currency USD/);
+    assert.match(page, />From one day to another</);
+  } finally {
+    await l.close();
+  }
+});
+
 test("a rolling feed ends today in its own time zone", () => {
   const feed = { ...parseDefinition(input) } as FeedDefinition;
   const now = Date.parse("2026-12-19T20:00:00Z");
@@ -101,8 +123,8 @@ test("CSV quotes text, neutralises formulas and leaves unknown values empty", ()
   assert.equal(
     value.body,
     "level,project,project_name,metric,unit,currency,value,status,reasons\n" +
-      `row,00000000000000000000a001,"'=HYPERLINK(""x""), ""y""",earned,money,,,unknown,hidden\n` +
-      "total,,,earned,money,EUR,-1250,known,\n",
+      `row,00000000000000000000a001,"'=HYPERLINK(""x""), ""y""",earned,hundredths,,,unknown,hidden\n` +
+      "total,,,earned,hundredths,EUR,-1250,known,\n",
   );
 });
 

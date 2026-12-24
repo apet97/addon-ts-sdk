@@ -35,10 +35,11 @@ minutes after the last such event: the job keeps the client that a webhook read 
 can lag behind a change.
 
 **Amounts.** The job then reads the amount of each retainer's current period from the totals of the detailed report,
-which knows the rates.
+which knows the rates, and stores it with the days of that period. In a new period the page shows only the budget until
+the next run, not the amount of the period before.
 
 **Upgrade.** Migration 3 moves the entries that the earlier releases stored into the copy, so the totals are right
-before the first reconciliation.
+before the first reconciliation. After migration 4, the page shows no used amount until the next reconciliation.
 
 **Plan.** BASIC is the lowest plan of the add-on, because a retainer period can last 92 days. Measured: a FREE workspace
 refuses a report over 40 days. The exact limit, 31 days, is from Clockify's documentation.

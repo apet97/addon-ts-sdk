@@ -13,6 +13,7 @@ import { projections } from "../generated/projections.js";
 import { PERIOD_LABELS, ROLLOVER_LABELS } from "./forms.js";
 import {
   counted,
+  dayBefore,
   pace,
   standing,
   type Calendar,
@@ -40,7 +41,10 @@ export type ReportedAmount =
   | { readonly kind: "hidden" }
   | { readonly kind: "mixed" };
 
-/** The last reconciliation: when it ran, how many entries it corrected in the workspace, and the retainer's amount. */
+/**
+ * The last reconciliation: when it ran, how many entries it corrected in the workspace, and the retainer's amount in the
+ * period from `firstDay` to before `endDay`.
+ */
 export type Reconciliation =
   | { readonly kind: "never" }
   | {
@@ -48,6 +52,8 @@ export type Reconciliation =
       readonly at: number;
       readonly corrected: number;
       readonly amount: ReportedAmount;
+      readonly firstDay: string;
+      readonly endDay: string;
     };
 
 /** A saved retainer and its last reconciliation. */
@@ -138,6 +144,8 @@ function reconciliation(row: SqlRow): Reconciliation {
             currency: sqlText(row.reported_currency, "reported_currency"),
           }
         : { kind: amounts },
+    firstDay: sqlText(row.first_day, "first_day"),
+    endDay: sqlText(row.end_day, "end_day"),
   };
 }
 
@@ -148,7 +156,7 @@ export async function retainers(
 ): Promise<Saved[]> {
   const rows = await db.run(
     sql(
-      "SELECT r.target_kind, r.target_id, r.target_name, r.budget_seconds, r.amount_minor, r.currency, r.period_kind, r.period_days, r.start_day, r.time_zone, r.rollover, c.reconciled_at, c.corrected, c.amounts, c.amount_minor AS reported_minor, c.currency AS reported_currency, COUNT(*) OVER (PARTITION BY r.target_kind, r.target_name) AS same_name FROM retainers r LEFT JOIN reconciliations c ON c.workspace_id = r.workspace_id AND c.target_kind = r.target_kind AND c.target_id = r.target_id WHERE r.workspace_id = ? ORDER BY r.target_name, r.target_id",
+      "SELECT r.target_kind, r.target_id, r.target_name, r.budget_seconds, r.amount_minor, r.currency, r.period_kind, r.period_days, r.start_day, r.time_zone, r.rollover, c.reconciled_at, c.corrected, c.amounts, c.amount_minor AS reported_minor, c.currency AS reported_currency, c.first_day, c.end_day, COUNT(*) OVER (PARTITION BY r.target_kind, r.target_name) AS same_name FROM retainers r LEFT JOIN reconciliations c ON c.workspace_id = r.workspace_id AND c.target_kind = r.target_kind AND c.target_id = r.target_id WHERE r.workspace_id = ? ORDER BY r.target_name, r.target_id",
       [workspaceId],
     ),
   );
@@ -231,12 +239,22 @@ const money = ({ minor, currency }: Money) =>
     minorToMajor(minorUnits(minor)),
   );
 
-/** The used amount of a retainer against its amount, or why the add-on cannot show it. Empty without an amount. */
-export function amountText(retainer: Saved): string {
-  const { amount, reconciliation } = retainer;
+/**
+ * The amount used in the current period against the retainer's amount, or why the add-on cannot show it. Empty without an
+ * amount.
+ */
+export function amountText(summary: Summary): string {
+  const { amount, reconciliation } = summary.retainer;
   if (!amount) return "";
+  if (summary.kind === "upcoming") return `${money(amount)} budget.`;
   if (reconciliation.kind === "never")
     return `${money(amount)} budget. Used amount after the first reconciliation.`;
+  const { period } = summary;
+  if (
+    reconciliation.firstDay !== period.firstDay ||
+    reconciliation.endDay !== period.endDay
+  )
+    return `${money(amount)} budget. Used amount after the next reconciliation.`;
   const reported = reconciliation.amount;
   if (reported.kind === "hidden")
     return `${money(amount)} budget. Clockify hides rates from this add-on.`;
@@ -290,14 +308,14 @@ export function summaryColumns(detailed: boolean): Column<Summary>[] {
       label: "Period",
       value: active(
         ({ period }) =>
-          `${period.firstDay} to ${period.endDay} (${period.timeZone})`,
+          `${period.firstDay} to ${dayBefore(period.endDay)} (${period.timeZone})`,
       ),
     },
     {
       label: "Carried over",
       value: active(({ carried }) => (carried ? hours(carried) : "")),
     },
-    { label: "Amount", value: ({ retainer }) => amountText(retainer) },
+    { label: "Amount", value: amountText },
     {
       label: "Reconciled",
       value: ({ retainer: { reconciliation } }) =>

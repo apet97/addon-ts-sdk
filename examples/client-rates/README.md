@@ -120,6 +120,6 @@ project becomes private later, the person stays a member.
   code of the add-on.
 - [`tests/invariants.test.ts`](tests/invariants.test.ts) runs the rules of the workflow against the Clockify twin.
 - [`tests/planted.json`](tests/planted.json) lists mistakes. `npm run planted` makes each in a copy of the add-on and
-  warns when no test notices it.
+  fails when no test notices it.
 
 These tests use the offline Clockify. The add-on has not run in a real workspace.

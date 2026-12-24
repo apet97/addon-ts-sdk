@@ -944,6 +944,29 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - The recipe `import-job.md` and `examples/migration-kit` no longer make a second entry when the answer to a create is lost
   and a person edits the entry before the next run. The recipe leaves the event out and counts it as `unresolved` in each
   run. The migration imports the other rows, then stops with `ENTRY_EDITED` and names the row.
+- The example retainer-pace no longer shows the used amount of the last month beside the hours of a new month. Until the
+  next reconciliation, a new period shows only its budget. The column Period names the last day of the period, not the
+  day after it. Migration 4 stores the period of each amount.
+- The example migration-kit goes on with an import in the project that it created itself. After a stop, it refused its own
+  project with `PROJECT_NAME_TAKEN`, and the import could not end.
+- The final check of the example migration-kit also compares the rows of a project that was archived and of a person who
+  left since the import. It passed without them.
+- The example migration-kit keeps the project choices of the admin when the source is read again, imports a row with rate
+  0 as not billable, names billable rows without a project as the blocker `RATE_PROJECT`, and names on its page the rows
+  that the read left out. Its Harvest form takes a first and a last day, for an account with more than 20,000 entries.
+- The example csv-time-import and the shape `import` stop when no row of a page of 20 gets an answer or each gets a 5xx.
+  Before, the job sent the rest of the file into the outage, and Start never sent those rows. Now they wait, and Start
+  sends them. The page says how to import the unknown rows that Clockify does not have: preview the same file again.
+- The example csv-time-import and the shape `import` show the HTTP status of Clockify's answer as the problem of an unknown
+  row. For a 400 they name a required custom field as a possible reason. The README says that the import does not fill
+  custom fields.
+- The example data-feeds names the unit of a money line `hundredths`, not `money`, and its form says that 20000 USD is
+  200.00 USD. The values stay the same. The layout number is 3: a report that filters on the unit `money` needs the new word.
+- The example data-feeds refuses a feed over the last days when From or Through has a day. It dropped the two days without
+  a word.
+- The examples required-fields-audit and required-fields-audit-pg say when the last backfill finished, or that none has
+  finished yet: a failed one looked like one that found nothing. The page tells the admin to run it again after a project,
+  task or tag is deleted. The sidebar says "No checked entry of yours", because it knows only the entries that it checked.
 - The example retainer-pace says on its page and in its README that its amounts are for unrounded time when the workspace
   rounds the time in reports. The hours beside them are rounded.
 - `approval-nudges` takes a week with expenses and no time for no timesheet. Clockify makes a request of the type

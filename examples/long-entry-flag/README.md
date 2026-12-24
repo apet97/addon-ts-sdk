@@ -35,6 +35,8 @@ lists this week's flagged entries on an admin sidebar page. The request workflow
 - When Clockify refuses to save the entry, the entry keeps the tags that it has and is not listed. So a long entry can
   stay without the tag, for example when the workspace requires a project and the entry has none. An entry that is now
   short can keep the tag, for example when the workspace requires a tag and the entry has no other one.
+- It does not follow a new name of the tag. Do not rename `long-entry` in Clockify: the add-on finds the tag by its name
+  and makes a new one after a rename. Entries that were flagged before keep the renamed tag, also when they become short.
 - The page lists at most 1000 entries, the longest ones, and says how many there are.
 - The page shows the name that the last webhook about an entry of the person had. After a person changes their name, the
   old one stays until they save an entry again. When no webhook had a name, the page shows the user ID.

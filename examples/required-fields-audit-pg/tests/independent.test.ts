@@ -156,7 +156,7 @@ async function open(
       if (from < 0) {
         assert.equal(
           text.at(-1),
-          "None of your entries miss a required field.",
+          "No checked entry of yours misses a required field. An admin can check the last 30 days on the settings page.",
         );
         return [];
       }
@@ -250,7 +250,7 @@ test("Backfill lists for each person the entries of the last 30 days that miss a
   assert.deepEqual(await twin.listed({ user: OTHER }), [
     "No description: project, description",
   ]);
-  assert.deepEqual((await twin.settingsPage()).slice(1), [
+  assert.deepEqual((await twin.settingsPage()).slice(2), [
     "4 entries miss a required field.",
     "Mock User: 3",
     "Other User: 1",
@@ -598,7 +598,7 @@ test("After the workspace changes its required fields, a backfill checks every e
   twin.require({ forceProjects: false });
   assert.deepEqual(await twin.listed(), []);
   assert.equal(
-    (await twin.settingsPage())[1],
+    (await twin.settingsPage())[2],
     "0 entries miss a required field.",
   );
 });

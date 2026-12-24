@@ -13,7 +13,10 @@ import {
 export type Format = "json" | "csv";
 
 /** Bumped when the columns or their meaning change, so a scheduled import can notice. */
-const LAYOUT_VERSION = 2;
+const LAYOUT_VERSION = 3;
+
+/** Clockify gives money in hundredths of the currency: 20000 USD is 200.00 USD. The line says so. */
+const MONEY_UNIT = "hundredths";
 
 /**
  * One value per line, in both formats. The columns depend only on the feed's grouping, never on the data, so a
@@ -51,7 +54,7 @@ function lines(table: DataTable): Line[] {
       ]),
     ),
     metric: cell.metric,
-    unit: cell.unit,
+    unit: cell.unit === "money" ? MONEY_UNIT : cell.unit,
     currency: cell.currency,
     value: cell.status === "known" ? cell.value : null,
     status: cell.status,

@@ -316,7 +316,7 @@ for (const store of stores) {
     });
     const summary = active((await it.totals())[0]);
     assert.equal(summary.used, 3 * 3600);
-    assert.equal(amountText(summary.retainer), "$250.00 of $1,000.00");
+    assert.equal(amountText(summary), "$250.00 of $1,000.00");
     const page = await it.clock.sendComponent("/components/overview", {
       role: "member",
     });
@@ -339,7 +339,7 @@ for (const store of stores) {
       "Time totals stay when amounts are hidden.",
     );
     assert.equal(
-      amountText(withoutRates.retainer),
+      amountText(withoutRates),
       "$1,000.00 budget. Clockify hides rates from this add-on.",
     );
   });

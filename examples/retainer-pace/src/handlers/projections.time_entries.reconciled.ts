@@ -9,7 +9,12 @@ import {
   runTimeReport,
 } from "@apet97/clockify115-sdk/reports";
 import type { ProjectionReconciledHandler } from "../generated/handlers.js";
-import { calendarOf, standing, type Window } from "../lib/periods.js";
+import {
+  calendarOf,
+  dayBefore,
+  standing,
+  type Window,
+} from "../lib/periods.js";
 import {
   database,
   linkClient,
@@ -18,7 +23,6 @@ import {
   type Saved,
 } from "../lib/retainers.js";
 
-const DAY_MS = 86_400_000;
 /** A list can lag behind a change. So the client of a project in the list counts as a read of 15 minutes ago. */
 const WEBHOOK_PRECEDENCE_MS = policy.addon.eventPrecedence;
 
@@ -33,13 +37,10 @@ async function reported(
   { target }: Saved,
   period: Window,
 ): Promise<ReportedAmount> {
-  const lastDay = new Date(Date.parse(period.endDay) - DAY_MS)
-    .toISOString()
-    .slice(0, 10);
   const filter = { ids: [target.id], contains: "CONTAINS" as const };
   const sent: Detailed = {
     dateRangeStart: `${period.firstDay}T00:00:00.000Z`,
-    dateRangeEnd: `${lastDay}T23:59:59.999Z`,
+    dateRangeEnd: `${dayBefore(period.endDay)}T23:59:59.999Z`,
     timeZone: period.timeZone,
     rounding: false,
     ...(target.kind === "project" ? { projects: filter } : { clients: filter }),
@@ -93,7 +94,7 @@ const handler: Handler = async (ctx, { corrected }) => {
     const amount = await reported(ctx, retainer, where.current);
     await ctx.fencedAtomic([
       sql(
-        "INSERT INTO reconciliations (workspace_id, target_kind, target_id, reconciled_at, corrected, amounts, amount_minor, currency) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (workspace_id, target_kind, target_id) DO UPDATE SET reconciled_at = excluded.reconciled_at, corrected = excluded.corrected, amounts = excluded.amounts, amount_minor = excluded.amount_minor, currency = excluded.currency",
+        "INSERT INTO reconciliations (workspace_id, target_kind, target_id, reconciled_at, corrected, amounts, amount_minor, currency, first_day, end_day) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (workspace_id, target_kind, target_id) DO UPDATE SET reconciled_at = excluded.reconciled_at, corrected = excluded.corrected, amounts = excluded.amounts, amount_minor = excluded.amount_minor, currency = excluded.currency, first_day = excluded.first_day, end_day = excluded.end_day",
         [
           workspaceId,
           retainer.target.kind,
@@ -103,6 +104,8 @@ const handler: Handler = async (ctx, { corrected }) => {
           amount.kind,
           amount.kind === "known" ? amount.minor : null,
           amount.kind === "known" ? amount.currency : null,
+          where.current.firstDay,
+          where.current.endDay,
         ],
       ),
     ]);

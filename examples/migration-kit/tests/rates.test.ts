@@ -171,6 +171,7 @@ async function run(project: DestProject, lent?: LentRates) {
     ],
     destProjects: [project],
     receipts: new Map(),
+    projectReceipts: new Map(),
     migrationId: "m1",
     readAt: NOW,
   });
@@ -320,6 +321,7 @@ function rateBlockers(
     ],
     destProjects: [{ ...PROJECT, members }],
     receipts: new Map(),
+    projectReceipts: new Map(),
     migrationId: "m1",
     readAt: NOW,
   }).blockers.map((b) => b.code);
@@ -352,6 +354,7 @@ test("rates on a project without the member block the preview", () => {
     ],
     destProjects: [{ ...PROJECT, members: [] }],
     receipts: new Map(),
+    projectReceipts: new Map(),
     migrationId: "m1",
     readAt: NOW,
   });
