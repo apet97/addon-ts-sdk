@@ -94,7 +94,11 @@ const handler: ComponentHandler<"components.rates"> = async (ctx) => {
           rowHeader: true,
         },
         { label: "Client", value: (row) => clientName(row.clientId) },
-        { label: "Person", value: (row) => person(row.userId) },
+        {
+          label: "Person",
+          value: (row) => person(row.userId),
+          rowHeader: true,
+        },
         {
           label: "Rate on the project",
           value: (row) => money(row.amount, currency(row.clientId)),
@@ -251,7 +255,11 @@ const handler: ComponentHandler<"components.rates"> = async (ctx) => {
             value: (rate) => clientName(rate.clientId),
             rowHeader: true,
           },
-          { label: "Person", value: (rate) => person(rate.userId) },
+          {
+            label: "Person",
+            value: (rate) => person(rate.userId),
+            rowHeader: true,
+          },
           {
             label: "Hourly rate",
             value: (rate) => money(rate.amount, currency(rate.clientId)),
