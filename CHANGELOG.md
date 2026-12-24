@@ -768,6 +768,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- When Clockify refuses a change because the time is approved or before the lock date, the person reads that, and who can
+  help. The answer was "Clockify does not give you access to this. Ask a workspace admin.", which is false for approved
+  time: no admin can change it either. `classifyClockifyFailure` gives `forbidden` with the new reasons `approved` and
+  `locked`. Code that lists all reasons, such as a `switch`, needs the two.
 - A page, view, action, link or feed answers after 25 seconds when Clockify accepts a read and never answers it. The
   frame stayed blank for three minutes, the client's own limit, before the page said that Clockify did not answer. This
   holds for the reports and other reads that are a POST too. A single read that takes longer than 25 seconds now fails

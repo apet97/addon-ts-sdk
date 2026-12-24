@@ -9,7 +9,11 @@ const loadErrors = /* @__PURE__ */ once(() => import("@apet97/clockify115-sdk/er
 
 export type ClockifyFailure =
   | { readonly kind: "expired" }
-  | { readonly kind: "forbidden"; readonly reason?: "plan" | "permission" }
+  /** `approved`: the time is in an approved week. `locked`: the date is before the lock date. Both are about the record, and not about the access of the person. */
+  | {
+      readonly kind: "forbidden";
+      readonly reason?: "plan" | "permission" | "approved" | "locked";
+    }
   | { readonly kind: "restricted"; readonly error: AddonTokenRestrictionError }
   | { readonly kind: "rate-limited"; readonly retryAfterMs?: number }
   | { readonly kind: "incomplete" }
@@ -100,6 +104,8 @@ async function providerFailure(
   // a setting turned off has the same code in the SDK, but only the text about a plan names the plan.
   const plan = code === "feature_unavailable" && messages.some((value) => /\bplan\b/i.test(value));
   if (status === 400 && plan) return { kind: "forbidden", reason: "plan" };
+  if (code === "entry_approved") return { kind: "forbidden", reason: "approved" };
+  if (code === "entry_locked") return { kind: "forbidden", reason: "locked" };
   if (status === 401 || status === 403) {
     if (plan || messages.some((value) => matchesError(errors.match, "addon.plan", value.trim())))
       return { kind: "forbidden", reason: "plan" };
