@@ -141,6 +141,9 @@ export const send = (to: string) => Promise.resolve(to + String(process.env.BOAR
 `,
       );
       const { findings } = await checkAddonScopes({ directory });
+      const called = await project(
+        handler('  await fetch("https://example.com/" + String(process.env.MAIL_KEY));'),
+      );
       const about = (name: string) =>
         findings.find(
           ({ code, message }) => code === "E_VARIABLE_UNDECLARED" && message.includes(name),
@@ -149,6 +152,12 @@ export const send = (to: string) => Promise.resolve(to + String(process.env.BOAR
       expect(about("STATE_FOLDER")).toContain("ctx.db");
       expect(about("STATE_FOLDER")).toContain("`variables`");
       expect(about("MAIL_KEY")).not.toContain("ctx.storage");
+      // Authors kept their own read, because a declared variable without a value stops the start.
+      for (const code of ["E_VARIABLE_UNDECLARED", "E_OUTSIDE_UNDECLARED"])
+        for (const { message } of (await checkAddonScopes({ directory: called })).findings.filter(
+          (finding) => finding.code === code && !finding.message.includes("node:fs"),
+        ))
+          expect(message).toContain("put an example value in .env");
       // The key of a service in the same file.
       expect(about("BOARD_API_KEY")).not.toContain("ctx.storage");
       expect(about("BOARD_API_KEY")).toContain("`outside.<id>.variables`");

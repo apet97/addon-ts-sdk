@@ -49,6 +49,10 @@ const slackWebApi =
 /** The handlers whose answer a person waits for, by their ID. That person sees that a call failed. */
 const attended = /^(?:actions|components|links|settings|views)\b/;
 
+/** A declared variable without a value stops the start, and the manifest is of use before the operator has the values. */
+const withoutValue =
+  "To start the add-on before the operator has the values, put an example value in .env (.dev.vars for a Worker).";
+
 /** What a handler uses in place of a variable that the runtime reads itself. */
 const insteadOf = {
   ADDON_KEY:
@@ -795,7 +799,7 @@ export function outsideFinding(
         code: "E_OUTSIDE_UNDECLARED",
         item,
         at,
-        message: `${item} calls a host by itself with ${how} at ${at}, so nobody who approves the add-on sees where data goes. Declare the service in \`outside\` in addon.spec.json: whose address it is, what the add-on sends or reads, and its operator variables. Then call it with ctx.outside.<id>.fetch(…), or send it a message from a job with ctx.deliver("<id>", …). Both also work with a plain http address of the same computer, such as http://127.0.0.1:4000, when the operator gives it in address.variable. Clockify itself is on ctx.clockify.`,
+        message: `${item} calls a host by itself with ${how} at ${at}, so nobody who approves the add-on sees where data goes. Declare the service in \`outside\` in addon.spec.json: whose address it is, what the add-on sends or reads, and its operator variables. Then call it with ctx.outside.<id>.fetch(…), or send it a message from a job with ctx.deliver("<id>", …). Both also work with a plain http address of the same computer, such as http://127.0.0.1:4000, when the operator gives it in address.variable. ${withoutValue} Clockify itself is on ctx.clockify.`,
       };
     case "program": {
       const message = `${item} starts another program with ${how} at ${at}. It can send data to any host, such as curl does, and nobody who approves the add-on sees where.`;
@@ -871,7 +875,7 @@ export function outsideFinding(
             ? `The runtime reads this variable itself. ${insteadOf[name]}`
             : files
               ? `This file also uses node:fs. Keep the data of the add-on with ctx.storage.put, or with ctx.db in a table of \`migrations\`: both lie in the add-on's own database and need no variable. When the variable is for something else, declare it in \`variables\` in addon.spec.json and read ctx.variables.${name ?? "NAME"}.`
-              : `The deploy command, the generated documents and the start-up check do not know it. Declare it in \`variables\` in addon.spec.json and read ctx.variables.${name ?? "NAME"}. When it belongs to an outside service, declare it in \`outside.<id>.variables\` and read ctx.outside.<id>.variables.${name ?? "NAME"}. A value that one workspace chooses belongs in \`settings\`, and a secret that a person types in ctx.secrets.`
+              : `The deploy command, the generated documents and the start-up check do not know it. Declare it in \`variables\` in addon.spec.json and read ctx.variables.${name ?? "NAME"}. When it belongs to an outside service, declare it in \`outside.<id>.variables\` and read ctx.outside.<id>.variables.${name ?? "NAME"}. A value that one workspace chooses belongs in \`settings\`, and a secret that a person types in ctx.secrets. ${withoutValue}`
         }`,
       };
   }

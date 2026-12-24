@@ -780,6 +780,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- The skill names `outside` and `ctx.outside` in the step that writes the spec, before a handler is written. The page about
+  outside services and the messages `E_OUTSIDE_UNDECLARED` and `E_VARIABLE_UNDECLARED` say how to start an add-on before
+  the operator has its values: with an example value in `.env`. Authors read a variable from the environment and called
+  the service with `fetch`, because a declared variable without a value stops the start.
 - A red `npm run verify` ends with a line that says so: the add-on is not done, which check failed, that no check after it
   ran, and to repair its first error. The first lines of the generated `AGENTS.md` say when the add-on is done. Agents
   stopped with a red `verify`, because the first error stood far above the end and nothing said that checks were left out.

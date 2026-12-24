@@ -37,7 +37,7 @@ A value of the operator is a variable: the same for every installation, kept by 
 | A person in the add-on, or the add-on itself, and nobody else may see it: a signing secret, a token, an address that holds a token | `ctx.secrets`; a person types it in a `secret` form field | `await ctx.secrets.get(name)`                                                   |
 | A person in the add-on, any other value                                                                                            | `settings`, `ctx.storage` or a table                      | As for each other setting.                                                      |
 
-While a variable is missing or malformed, the add-on refuses to start and names it. `.env.example` lists the variables with their meaning. The kit encrypts each value in `ctx.secrets` with the key that protects the installation token, and uninstall deletes it. `npm run ready` types a value into each `secret` form field and fails when a table holds it in plain text. Never log a value of either kind.
+While a variable is missing or malformed, the add-on refuses to start and names it. To start it before the operator has the values, such as to read `/manifest`, put an example value in `.env` (`.dev.vars` for a Worker). A value in the environment of the host replaces it. `.env.example` lists the variables with their meaning. The kit encrypts each value in `ctx.secrets` with the key that protects the installation token, and uninstall deletes it. `npm run ready` types a value into each `secret` form field and fails when a table holds it in plain text. Never log a value of either kind.
 
 ## Test it
 

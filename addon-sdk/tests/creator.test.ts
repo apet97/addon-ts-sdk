@@ -640,6 +640,10 @@ describe("spec project ownership", () => {
         /^The add-on is done only when npm run verify passes, .*\. After each change, run npm run format, then npm run verify\./,
       );
       expect(skill).toContain("The add-on is done only when `npm run verify` passes");
+      // Whoever writes a handler has read by then how it calls another service.
+      const [plan] = skill.split("4. Write each new handler file.");
+      expect(plan).toContain("ctx.outside");
+      expect(plan).toContain("outside-service.md");
       expect(skill).toContain("6. Finish: run `npm run format`, then `npm run verify`.");
       await writeFile(at(copies[1]), "edited");
       const stale = await runCreator(["--check", "--spec", file]);
