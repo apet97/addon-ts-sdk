@@ -114,7 +114,7 @@
   },
   "dependencies": {
     "@apet97/clockify-addon-sdk": "^2.0.0",
-    "@noble/hashes": "^2.0.1"
+    "@noble/hashes": "^2.5.1"
   },
   "devDependencies": {
     "create-clockify-addon": "^2.0.0",
