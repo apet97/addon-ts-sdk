@@ -282,6 +282,31 @@ export const invariants = defineInvariants({
           return `No cell of the page says "${name}": ${cells.map(([, cell]) => cell).join(" | ")}`;
       },
     },
+    {
+      name: "an admin picks an export by its name",
+      description:
+        "The forms for a new address and for a removal offer each export by name. Whoever copies one of two similar IDs by hand can stop the export of another tool, and that address does not come back.",
+      async check(world) {
+        const { feed } = done(world);
+        const response = await world.clock.sendComponent("/components/exports");
+        const page = await response.text();
+        for (const action of ["rotate", "revoke"]) {
+          const form = new RegExp(
+            `<form[^>]* action="/actions/${action}".*?</form>`,
+            "s",
+          ).exec(page)?.[0];
+          world.compared(1, "a form for one export");
+          const offered = [
+            ...(form ?? "").matchAll(
+              / value="([^"]+)"[^>]*><label[^>]*>(.*?)<\/label>/gs,
+            ),
+          ].map(([, id, name]) => `${name} is ${id}`);
+          const wanted = feed ? [`Payroll is ${feed}`] : [];
+          if (offered.join() !== wanted.join() || Boolean(form) !== !!feed)
+            return `The form ${action} offers [${offered.join()}], and the exports are [${wanted.join()}].`;
+        }
+      },
+    },
   ],
   steps: [
     {

@@ -46,5 +46,11 @@
     "file": "src/handlers/actions.rotate.ts",
     "from": "(await ownerHasAccess(ctx.clockify, saved.value.owner))",
     "to": "saved"
+  },
+  {
+    "bug": "an add-on that offers the exports by their IDs",
+    "file": "src/handlers/components.exports.ts",
+    "from": "              id: \"rotate\",\n              action: \"/actions/rotate\",\n              fields: [feedChoice(saved)],",
+    "to": "              id: \"rotate\",\n              action: \"/actions/rotate\",\n              fields: [{ ...feedChoice(saved), labels: {} }],"
   }
 ]

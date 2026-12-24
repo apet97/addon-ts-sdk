@@ -761,6 +761,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- A person picks an export by its name in the shape `scheduled-export` to renew its address or to remove it, as in
+  data-feeds. They copied a 36-character ID from the table into a field, and the ID of the wrong row stops the nightly
+  export of another tool. The forms are there only when an export is, and the answers say export and not feed.
 - The example csv-time-import and the shape `import` say that there is nothing to import when no row of a file waits,
   and show no Start button. They asked the admin to press Start, and then said that the import is complete.
 - The example csv-time-import and the shape `import` do not import a row whose length was corrected in the file after
