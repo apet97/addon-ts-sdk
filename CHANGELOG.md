@@ -793,10 +793,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   add-on sent no update.
 - `npm run deploy` reads `[vars]` in `wrangler.toml` as a person writes it: with single quotes, indented lines and
   comments. Before, such values counted as missing, so a production add-on went out in developer mode with another
-  address. It refuses before its first change when it cannot read a value, and says when it deploys for a developer
-  workspace.
-- A project that starts from a request alone names a command for the shapes that works in a checkout of the kit: `npm
-  run local:new`. Before, it named an `npx` command for packages that npm does not have.
+  address. It refuses before its first change when it cannot read the address or the parent origin, and says when it
+  deploys for a developer workspace.
+- A project that starts from a request alone names a command for the shapes that works in a checkout of the kit:
+  `npm run local:new`. Before, it named an `npx` command for packages that npm does not have.
 - `npm run spec:check -- --strict`, and so `npm run verify`, fails when an operation needs a higher plan than
   `minimalSubscriptionPlan`. Before, only `npm run ready` said so.
 - `source.logging` finds a log call that goes over more than one line, and `source.hosts` accepts the addresses of the
