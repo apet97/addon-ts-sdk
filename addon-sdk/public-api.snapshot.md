@@ -8694,9 +8694,8 @@ export interface CheckInvariantsOptions {
     readonly addon: CompiledAddon;
     /**
      * Rules checked after installation and after every step, once Clockify has made every webhook redelivery the twin
-     * has scheduled (by default the measured gaps of 60 s, 11 min and 31 min after a refused attempt, then every 31 min
-     * as the twin's own choice until the owner-stated 24-hour window after the first attempt closes). A rule with
-     * `immediate` is also checked
+     * has scheduled. Clockify makes four: after the measured gaps of 60 s, 11 min and 31 min, and the last one after a
+     * gap of 72 hours, which its help page documents and no recording shows. A rule with `immediate` is also checked
      * before those redeliveries.
      */
     readonly invariants: readonly AddonInvariant[];
@@ -9426,6 +9425,11 @@ export interface TwinRefusal {
 /** The distinct refusals of a test: one entry for each operation and parameter that decided it. */
 export interface RefusalLog {
     readonly refusals: readonly TwinRefusal[];
+    /**
+     * The operations, such as `projects.setMembers`, that the twin answered from its behaviour model or by inference. No
+     * recording shows such an answer, so try the operation in a real workspace. Nothing is written about them.
+     */
+    readonly inferred: readonly string[];
     /**
      * Give the add-on the result in place of the twin's `fetch`. It answers the same. Each refusal that is new to the
      * log is added and written as a warning. A request without an add-on token is a person's and is not logged, and

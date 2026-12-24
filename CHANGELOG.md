@@ -744,6 +744,11 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- `--ready` said that the emulator had "a measured answer for each request" also when an answer came from the behaviour
+  model of the Clockify SDK, which is no recording. `twin.refusals` now says that the emulator refused no request, and
+  names the operations that it answered from the model or by inference in the runtime checks, such as
+  `projects.setMembers`. Try those in a real workspace. The check still passes. `refusalLog().inferred` gives a test of
+  your own the same list.
 - The step in the `workflow/invariants.ts` that `create-clockify-addon` writes returns when nobody is free. It acted
   as the installing user then.
 - The guide says that a job of the installation runs after `startTwin` has returned, and that `twin.addPerson` sends

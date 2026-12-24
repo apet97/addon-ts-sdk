@@ -664,6 +664,7 @@ export async function main(load, output, again) {
     JSON.stringify({
       checks,
       refusals: refusals.refusals.map(formatRefusal),
+      inferred: refusals.inferred,
       messages,
     }),
   );

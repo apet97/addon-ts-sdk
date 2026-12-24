@@ -6,6 +6,10 @@ export const TWIN_HEADER = "X-Clockify-Emulator";
 /** The twin refused the request, because it has no measured answer. */
 export const isRefusal = (response: Response) =>
   response.status === 501 && response.headers.get(TWIN_HEADER) === "unknown";
+/** Whether the twin answered from its behaviour model or by inference. Its header says so. */
+const isInferred = ({ headers }: Response) =>
+  headers.get(`${TWIN_HEADER}-Decision`) === "model" ||
+  headers.get(`${TWIN_HEADER}-Evidence`) === "inferred";
 /** The header that an add-on's requests carry, and a person's do not. */
 export const TOKEN = "X-Addon-Token";
 /** An ID in a path: 24 hexadecimal digits, as Clockify writes them. */
@@ -29,6 +33,11 @@ export interface TwinRefusal {
 export interface RefusalLog {
   readonly refusals: readonly TwinRefusal[];
   /**
+   * The operations, such as `projects.setMembers`, that the twin answered from its behaviour model or by inference. No
+   * recording shows such an answer, so try the operation in a real workspace. Nothing is written about them.
+   */
+  readonly inferred: readonly string[];
+  /**
    * Give the add-on the result in place of the twin's `fetch`. It answers the same. Each refusal that is new to the
    * log is added and written as a warning. A request without an add-on token is a person's and is not logged, and
    * neither is one that comes while `quiet` says so.
@@ -50,12 +59,16 @@ type Transport<T extends readonly unknown[]> = (
 /** Collect the requests of an add-on that the twin refuses. */
 export function refusalLog(): RefusalLog {
   const refusals = new Map<string, TwinRefusal>();
+  const inferred = new Set<string>();
   const replaced = new Set<string>();
   /** How often each request came to the twin through its watched `fetch`. */
   const arrived = new Map<string, number>();
   return {
     get refusals() {
       return [...refusals.values()];
+    },
+    get inferred() {
+      return [...inferred];
     },
     watch: (fetch, quiet) => async (input, init) => {
       const request = new Request(input, init);
@@ -67,7 +80,10 @@ export function refusalLog(): RefusalLog {
       arrived.set(place, (arrived.get(place) ?? 0) + 1);
       const isQuiet = quiet?.();
       const response = await fetch(request);
-      if (isQuiet || !isRefusal(response)) return response;
+      if (isQuiet) return response;
+      if (isInferred(response))
+        inferred.add((await operationAt(method, pathname))?.name ?? `${method} ${path}`);
+      if (!isRefusal(response)) return response;
       const body = (await cloneOf(response).json()) as {
         operation: string | null;
         parameter: string | null;
