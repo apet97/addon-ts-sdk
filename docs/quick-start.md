@@ -10,7 +10,9 @@ and a public HTTPS URL (a tunnel is fine) for the last step only. Everything bef
 > Until version 2 is on npm, the commands need a source checkout: set it up as the
 > [README](../README.md#build-your-first-add-on) shows. From npm, `npm run local:new -- <directory>` becomes
 > `npx -p create-clockify-addon@2 -p @apet97/clockify-addon-sdk -p @apet97/clockify115-sdk create-clockify-addon <directory>`,
-> and `npm install` follows each generation.
+> and `npm install` follows each generation. `propose` and `approve` need more packages before
+> there is a project. Install them in the folder that holds `my-addon`, not in `my-addon`:
+> `npm install create-clockify-addon@2 @apet97/clockify-addon-sdk @apet97/clockify115-sdk @apet97/clockify115-testkit typescript tsx eslint typescript-eslint`.
 
 ## 1. Turn the request into a spec
 

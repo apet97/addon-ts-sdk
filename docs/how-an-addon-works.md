@@ -73,8 +73,9 @@ These are the statuses that the SDK itself answers. A guide adds only the detail
   Also a signed webhook whose body does not fit its event.
 - `401 Unauthorized`: the credential of a component, lifecycle or webhook request is missing, duplicate,
   invalid or of another context. Missing expected webhook tokens give this answer before the handler runs.
-- `403 Forbidden`: a `defineAddon` webhook, page or action of an installation that is not active, or a
-  route for admins that a member calls.
+- `403 Forbidden`: a `defineAddon` webhook, page or action of an installation that is not active, a
+  route for admins that a member calls, or a
+  [view or action request that does not come from the add-on's own page](guides/components-and-ui.md#failure-responses).
 - `404 Not Found`: no route has the path.
 - `405 Method Not Allowed`: the path has no route for the method. The answer has an `Allow` header.
 - `413 Payload Too Large`: the body is above the limit of the Node or Fetch adapter.
