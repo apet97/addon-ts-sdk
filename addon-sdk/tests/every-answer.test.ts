@@ -1,6 +1,13 @@
 import { describe, expect, it, onTestFinished } from "vitest";
 import { emulateAddon } from "@apet97/clockify115-testkit/addon";
-import { dayWindow, defineAddon, entryHours, json, timeEntriesIn } from "../src/define";
+import {
+  dayWindow,
+  defineAddon,
+  entryHours,
+  json,
+  timeEntriesIn,
+  type OutsideService,
+} from "../src/define";
 import { html } from "../src/ui/blocks";
 import { createSqliteDatabase } from "../src/stores/sqlite";
 import { edgeWorkspace, everyAnswer, openTwin, type AnswerRequest } from "../src/testing";
@@ -140,6 +147,9 @@ describe("edgeWorkspace", () => {
   });
 });
 
+/** The generator types the services of a project. */
+type Services = Readonly<Record<string, OutsideService>>;
+
 describe("everyAnswer", () => {
   const addon = defineAddon({
     key: "answers",
@@ -251,7 +261,7 @@ describe("everyAnswer", () => {
       rate: action({
         async handler(ctx) {
           const { path } = ctx.body as { path: string };
-          return json(await (await ctx.outside.rates.fetch(path)).json());
+          return json(await (await (ctx.outside as Services).rates!.fetch(path)).json());
         },
       }),
       csv: action({

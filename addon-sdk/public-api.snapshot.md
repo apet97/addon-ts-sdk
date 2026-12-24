@@ -9521,10 +9521,13 @@ export interface LimitedSettings {
      * Send the add-on one request with `send`, and refuse each of its writes until it answers. Without `send`, an admin
      * saves the managed settings with other values. Returns the first refused write, and how long after it the answer came on
      * the emulator's clock, on which an add-on of `openTwin` pauses. The emulator ends a request that gets no answer.
+     * `missing` lists the refused writes that the add-on has not sent again since then. Ask after the event came again, and
+     * after the jobs that may repair it.
      */
     whileLimited(send?: () => Promise<unknown>): Promise<{
         readonly write?: string;
         ms: number;
+        missing(): readonly string[];
     }>;
 }
 /** Stand between the add-on and the emulator. Call it before the add-on starts. */
@@ -9796,10 +9799,6 @@ export {};
 ### testing/edge-workspace.d.ts
 
 ```ts
-/**
- * A workspace in which a wrong period, zone, person or type of entry changes the answer of an add-on. The generated
- * `tests/answers.test.ts` starts the add-on in it. Plain data, so this module needs no testkit.
- */
 import { type Absence } from "./absences.js";
 /** The records that the emulator starts every workspace with, and an entry of this one. All have time on them. */
 export declare const records: {
@@ -9859,8 +9858,10 @@ export declare const iso: (at: number) => string;
  * timer, a break, a holiday and time off. It is `hour` o'clock on `day` now, and 18:30 without it, when it is `day` in
  * UTC too. Before 14 o'clock it is still the day before there, so an add-on that takes today from UTC shows another
  * day. From the first Monday on, the owner has time off for two halves of a day, twice for hours of one day, and for hours of three days.
+ * The other person also has an entry at the first instant of each day in each of the `zones`, for an add-on that counts
+ * the days of an office and not those of a person.
  */
-export declare function edgeWorkspace(day: string, hour?: number): EdgeWorkspace;
+export declare function edgeWorkspace(day: string, hour?: number, zones?: readonly string[]): EdgeWorkspace;
 export {};
 ```
 
@@ -14214,15 +14215,19 @@ import { type SqlDatabase } from "../stores/sql.js";
 import type { Machine } from "./job-machines.js";
 import { type ScheduledJobs, type StartedJob } from "./jobs.js";
 /**
- * How often a scheduled job starts for each active installation, counted from the check that started its last run. A
- * period in minutes is a multiple of the 5 minutes between two checks, on Node and in the generated cron trigger of a
- * Worker.
+ * How often a scheduled job starts for each active installation, counted from the check that started its last run. Two
+ * checks are 5 minutes apart, or one minute when a job has the period `minute`: on Node, and in the generated cron
+ * trigger of a Worker, where a minute is the shortest time between two triggers.
  */
-export type JobPeriod = "5 minutes" | "10 minutes" | "15 minutes" | "20 minutes" | "30 minutes" | "hour" | "day";
+export type JobPeriod = "minute" | "5 minutes" | "10 minutes" | "15 minutes" | "20 minutes" | "30 minutes" | "hour" | "day";
 /** The length of each job period. */
 export declare const JOB_PERIOD_MS: Readonly<Record<JobPeriod, number>>;
-/** How often the Node runtime checks for due scheduled jobs. A Worker uses its cron trigger. */
+/** How often the Node runtime checks for due scheduled jobs, unless a job has a shorter period. A Worker uses its cron trigger. */
 export declare const SCHEDULE_TICK_MS = 300000;
+/** The time between two checks that keeps the period of each of these jobs. */
+export declare const scheduleTickMs: (schedules: readonly {
+    readonly every: JobPeriod;
+}[]) => number;
 /**
  * How long before the end of its period a job may start when the check gives the time for which it was planned, as both
  * runtimes do. Two such checks are a period apart, except that a machine sets its clock right in small steps.
@@ -14231,7 +14236,7 @@ export declare const SCHEDULE_CLOCK_STEP_MS = 1000;
 /**
  * How long before the end of its period a job may start when the check gives no time. The application's own scheduler
  * makes such a check, and it comes late by a different time each time. Without this margin a check that is less late than
- * the last one comes too soon, and the job waits for the next one.
+ * the last one comes too soon, and the job waits for the next one. It is at most half of the period.
  */
 export declare const SCHEDULE_MARGIN_MS = 60000;
 type Identity = {

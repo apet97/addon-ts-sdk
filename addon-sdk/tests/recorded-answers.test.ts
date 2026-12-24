@@ -176,7 +176,7 @@ it("gives the workspace of the answers each time zone that a setting starts with
     ]),
   ).toEqual(["America/New_York"]);
   expect(zones([])).toEqual([]);
-  expect(zonesOf({})).toEqual([]);
+  expect(zonesOf({ settings: undefined })).toEqual([]);
   const requests = [{ name: "page /", request: { method: "PAGE", path: "/" } }];
   expect(answerTests(requests, false, ["America/New_York"])).toContain(
     'edgeWorkspace("2026-06-01", hour, ["America/New_York"])',
