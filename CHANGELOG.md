@@ -1026,7 +1026,9 @@ answers`.
   `invariants`, or one that gives the add-on a receiver of its own, is not asked.
 - `checkInvariants` fails a job that stops at a refused message also when another run beside it sends the other messages.
 - `E_MESSAGE_ID` reports an ID with the time or a random part that the code stores only after the send. A run that stops
-  between the two sends the message again under another ID.
+  between the two sends the message again under another ID. It finds such an ID also when the time has a name of its own
+  (`const at = ctx.now(); const id = `report-${at}`;`), and when a function of the handler sends or stores it: the place of
+  its calls counts, not its place in the text.
 - `pages.outage` also fails a page that hides a failure of Clockify and shows the time, a number or an ID that changes on
   each request.
 - `E_OUTSIDE_UNDECLARED` reports a program or a connection that comes from a `require` of the add-on's own, such as

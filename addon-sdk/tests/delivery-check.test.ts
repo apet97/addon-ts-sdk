@@ -394,6 +394,96 @@ export const helper = <M>(message: M) => ({ ...message, headers: { authorization
   return send();`,
         null,
       ],
+      // A name for the time or the random part of the ID hides neither.
+      chainNoPut: [
+        `const at = ctx.now();\n  const id = \`report-\${at}\`;\n  ${to("id")}`,
+        "E_MESSAGE_ID",
+      ],
+      chainDate: [
+        `const now = new Date(ctx.now());
+  const id = \`report-\${now.toISOString()}\`;
+  const result = await ctx.deliver("chat", { id, to: "", body: {} });
+  await ctx.storage.put("messages", id, result);`,
+        "E_MESSAGE_ID",
+      ],
+      chainRandom: [
+        `const part = crypto.randomUUID();
+  const id = \`report-\${part}\`;
+  const result = await ctx.deliver("chat", { id, to: "", body: {} });
+  await ctx.storage.put("sent", part, result);`,
+        "E_MESSAGE_ID",
+      ],
+      chainBefore: [
+        `const at = ctx.now();
+  const id = \`report-\${at}\`;
+  await ctx.storage.put("messages", "open", { at });
+  const result = await ctx.deliver("chat", { id, to: "", body: {} });
+  await ctx.storage.put("messages", id, result);`,
+        null,
+      ],
+      chainStoring: [
+        `const claim = async (id: string) => {
+    await ctx.storage.put("messages", id, {});
+    return id;
+  };
+  const part = crypto.randomUUID();
+  const id = await claim(part);
+  ${to("id")}`,
+        null,
+      ],
+      inArrow: [
+        `const id = crypto.randomUUID();
+  const send = async () => ctx.deliver("chat", { id, to: "", body: {} });
+  const result = await send();
+  await ctx.storage.put("messages", id, result);`,
+        "E_MESSAGE_ID",
+      ],
+      // A function stands behind the send and runs before it.
+      hoisted: [
+        `const id = crypto.randomUUID();
+  await save("open");
+  const result = await ctx.deliver("chat", { id, to: "", body: {} });
+  await save(result.status);
+  async function save(status: string) {
+    await ctx.storage.put("messages", id, { status });
+  }`,
+        null,
+      ],
+      hoistedLate: [
+        `const id = crypto.randomUUID();
+  const result = await ctx.deliver("chat", { id, to: "", body: {} });
+  await save(result.status);
+  async function save(status: string) {
+    await ctx.storage.put("messages", id, { status });
+  }`,
+        "E_MESSAGE_ID",
+      ],
+      arrowLate: [
+        `const id = crypto.randomUUID();
+  const save = (status: string) => ctx.storage.put("messages", id, { status });
+  const result = await ctx.deliver("chat", { id, to: "", body: {} });
+  await save(result.status);`,
+        "E_MESSAGE_ID",
+      ],
+      secondRound: [
+        `const id = crypto.randomUUID();
+  for (const stored of [false, true]) {
+    if (stored) {
+      const result = await ctx.deliver("chat", { id, to: "", body: {} });
+      return result;
+    }
+    await ctx.storage.put("messages", id, {});
+  }`,
+        null,
+      ],
+      eachRound: [
+        `const id = crypto.randomUUID();
+  for (const to of ["a", "b"]) {
+    const result = await ctx.deliver("chat", { id, to, body: {} });
+    await ctx.storage.put("messages", id, result);
+  }`,
+        "E_MESSAGE_ID",
+      ],
     };
     const { findings } = await checked(
       {
