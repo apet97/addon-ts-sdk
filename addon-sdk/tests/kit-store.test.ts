@@ -1,5 +1,6 @@
 import { globSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import ts from "typescript";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { InstallationRemoved } from "../src/define/context";
@@ -374,29 +375,53 @@ it("checks install migrations when the add-on is defined", () => {
   expect(() => checkInstallMigrations([{ version: 0, run: () => undefined }])).toThrow();
 });
 
-it("keeps rows that belong to every workspace, and cleans a full-text table", async () => {
+it("keeps rows that belong to every workspace", async () => {
   const { kit, db, remove } = await fixture("sqlite");
   await db!.atomic([
     sql("CREATE TABLE templates (id INTEGER PRIMARY KEY, workspace_id TEXT, addon_id TEXT)"),
-    sql("CREATE VIRTUAL TABLE notes USING fts5(workspace_id UNINDEXED, body)"),
     sql(
       "INSERT INTO templates VALUES (1, NULL, NULL), (2, ?, NULL), (3, ?, ?), (4, 'gone', NULL)",
       [W, W, A],
     ),
-    sql("INSERT INTO notes VALUES (?, 'one'), (?, 'two'), ('gone', 'three')", [W, W]),
   ]);
   const templates = async () =>
     (await db!.run(sql("SELECT id FROM templates ORDER BY id"))).map(({ id }) => id);
-  expect(await kit.sweep()).toBe(2);
+  expect(await kit.sweep()).toBe(1);
   expect(await templates()).toEqual([1, 2, 3]);
+  expect(await kit.purge(W, A)).toBe(1);
+  await remove();
+  expect(await kit.sweep()).toBe(1);
+  expect(await templates()).toEqual([1]);
+  expect(await kit.residual(W, A)).toEqual({});
+});
+
+/** The SQLite of the oldest supported Node has no full-text search, so no add-on can have such a table there. */
+const fullText = (() => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    db.exec("CREATE VIRTUAL TABLE probe USING fts5(body)");
+    return true;
+  } catch (error) {
+    if (String(error).includes("no such module: fts5")) return false;
+    throw error;
+  } finally {
+    db.close();
+  }
+})();
+
+it.runIf(fullText)("cleans a full-text table", async () => {
+  const { kit, db, remove } = await fixture("sqlite");
+  await db!.atomic([
+    sql("CREATE VIRTUAL TABLE notes USING fts5(workspace_id UNINDEXED, body)"),
+    sql("INSERT INTO notes VALUES (?, 'one'), (?, 'two'), ('gone', 'three')", [W, W]),
+  ]);
+  expect(await kit.sweep()).toBe(1);
   expect(await db!.run(sql("SELECT body FROM notes ORDER BY body"))).toEqual([
     { body: "one" },
     { body: "two" },
   ]);
-  expect(await kit.purge(W, A)).toBe(3);
+  expect(await kit.purge(W, A)).toBe(2);
   await remove();
-  expect(await kit.sweep()).toBe(1);
-  expect(await templates()).toEqual([1]);
   expect(await kit.residual(W, A)).toEqual({});
 });
 

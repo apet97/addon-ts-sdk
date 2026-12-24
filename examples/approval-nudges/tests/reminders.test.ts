@@ -1,6 +1,7 @@
 /** One test for each way in which an earlier version of this add-on kept silent, wrote twice or wrote to the wrong person. */
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { sql } from "@apet97/clockify-addon-sdk/stores/sql";
 import {
   id,
   managerByGroup,
@@ -275,6 +276,33 @@ test("the managers get the reminder on Wednesday, and an admin when they are awa
     (await tab()).reasons["Wednesday 2026-12-23 Person 2"],
     "Time off",
   );
+});
+
+test("where Clockify's list names the managers, a new manager counts at the next run, and the add-on keeps no team", async (t) => {
+  const users = [manager(1, OTHER, id(3)), person(2), person(3)];
+  const { runs, slack, clock, db } = await startOffice(t, {
+    seed: {
+      users,
+      approvals: [timesheet(3, id(3), "2026-12-14", "2026-12-20")],
+    },
+  });
+  const got = () => slack.messages.map(({ to }) => to).sort();
+  await runs(WEDNESDAY);
+  assert.deepEqual(got(), ids(1));
+  Object.assign(
+    clock.state.users.find((user) => user.id === id(2))!,
+    {
+      roles: [managerOf(id(3))],
+    },
+  );
+  await runs("2026-12-23T09:05:00Z");
+  assert.deepEqual(got(), ids(1, 2));
+  const kept = await db!.run(
+    sql(
+      "SELECT item_key FROM clockify_addon_data WHERE collection = 'job' AND item_key = 'managers'",
+    ),
+  );
+  assert.deepEqual(kept, []);
 });
 
 test("when Clockify refuses the managers of one person, those of the others get the reminder", async (t) => {

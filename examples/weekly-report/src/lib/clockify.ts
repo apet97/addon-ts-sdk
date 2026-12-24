@@ -71,7 +71,13 @@ export async function readFailure(
   }
   switch (failure.kind) {
     case "forbidden":
-      return { kind: "refused", refusal: failure.reason ?? "unknown" };
+      return {
+        kind: "refused",
+        refusal:
+          failure.reason === "plan" || failure.reason === "permission"
+            ? failure.reason
+            : "unknown",
+      };
     case "restricted":
       return { kind: "refused", refusal: "permission" };
     case "rate-limited":

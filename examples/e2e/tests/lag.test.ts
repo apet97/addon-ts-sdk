@@ -111,10 +111,11 @@ for (const store of stores) {
         (other) => other.projectId,
       )!;
       onRead = () => {
-        // The answer takes 40 seconds, and the entry gets its project meanwhile, without a webhook.
+        // The answer takes 10 seconds, and the entry gets its project meanwhile, without a webhook. After 15 seconds the
+        // kit gives the delivery to Clockify's next attempt.
         onRead = undefined;
         entry.projectId = projectId;
-        later += 40_000;
+        later += 10_000;
       };
       const { timeInterval, userId, description } = entry;
       const sent = await clock.sendWebhook("NEW_TIME_ENTRY", {
@@ -131,7 +132,8 @@ for (const store of stores) {
         (await missing(db, clock.workspaceId)).get(FIXTURE_ENTRY_ID),
         "project",
       );
-      later += 30_000;
+      // 65 seconds after the request and 55 after the answer. A backfill leaves a webhook of the last 60 seconds alone.
+      later += 55_000;
       await run.backfill();
       assert.ok(!(await missing(db, clock.workspaceId)).has(FIXTURE_ENTRY_ID));
     });

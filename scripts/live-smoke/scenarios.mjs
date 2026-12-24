@@ -367,11 +367,13 @@ export const scenarios = {
         "The signature of the alert is wrong.",
       );
       const { text } = await shows("the alert as delivered", (shown) =>
-        /Alert \d+: zz-live-smoke \w+, 10 % of the time budget/.test(shown),
+        /Alert \d+: 10 % of the time budget of zz-live-smoke \w+/.test(shown),
       );
       await press("/actions/acknowledge", {
         alerts: [
-          /Alert \d+: zz-live-smoke \w+, 10 % of the time budget/.exec(text)[0],
+          /Alert \d+: 10 % of the time budget of zz-live-smoke \w+/.exec(
+            text,
+          )[0],
         ],
       });
     },

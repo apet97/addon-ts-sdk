@@ -12,6 +12,9 @@ import {
   type Lab,
 } from "./lab.js";
 
+/** The job waits this long before it looks for a lost entry, and again after each look. policy.lag.uncertainCreate says so. */
+const LOOK_EVERY_MS = 5_000;
+
 /** What Clockify does with the first create of row 1, and what the add-on hears. */
 type Fault =
   | "429 before store"
@@ -37,6 +40,8 @@ const ANSWERS: Record<Fault, () => Response> = {
 interface Probe {
   sends: number;
   lookups: number;
+  /** When each lookup came, in virtual time. */
+  lookedAt?: number[];
   /** Lookups that still see no entry for row 1. */
   hide: number;
   /** Extra creates that the test itself makes, as a second client would. */
@@ -78,6 +83,7 @@ function transport(fault: Fault, probe: Probe) {
         /\/time-entries$/.test(new URL(request.url).pathname)
       ) {
         probe.lookups++;
+        probe.lookedAt?.push(clock.now());
         if (probe.hide > 0) {
           probe.hide--;
           const list = (await answer.json()) as { description?: string }[];
@@ -167,7 +173,14 @@ onEachStore("a create without a clear answer", (store) => {
 
   for (const fault of ["proxy 429 before store"] as const)
     test(`${store}: a create with a ${fault} is sent once and stays unresolved until its entry appears`, async () => {
-      const probe: Probe = { sends: 0, lookups: 0, hide: 0, extra: "none" };
+      const lookedAt: number[] = [];
+      const probe: Probe = {
+        sends: 0,
+        lookups: 0,
+        lookedAt,
+        hide: 0,
+        extra: "none",
+      };
       await using run = await lab({
         store,
         transport: transport(fault, probe),
@@ -177,7 +190,12 @@ onEachStore("a create without a clear answer", (store) => {
       assert.equal((await run.action("/actions/start")).status, "started");
       assert.equal(await run.settled(preview.importId), "failed");
       assert.equal(probe.sends, 1);
-      assert.ok(probe.lookups > 0, "The job looked for the entry.");
+      assert.ok(probe.lookups > 1, "The job looked for the entry again.");
+      const waits = lookedAt.slice(1).map((at, i) => at - lookedAt[i]!);
+      assert.ok(
+        waits.every((wait) => wait >= LOOK_EVERY_MS),
+        `The job asked Clockify again after ${waits.join(", ")} ms.`,
+      );
       assert.equal(entriesNamed(run.clock, "Row 1").length, 0);
       assert.equal((await row(run, preview.importId)).outcome, "uncertain");
       assert.match(

@@ -41,7 +41,8 @@ const quickStartDocs = [
 ];
 const quickStartEnv = {
   PUBLIC_BASE_URL: "https://quick-start.example",
-  CLOCKIFY_PARENT_ORIGIN: "https://app.clockify.me",
+  CLOCKIFY_PARENT_ORIGIN: "https://developer.clockify.me",
+  DEVELOPER_MODE: "true",
   ALLOW_EPHEMERAL_STORAGE: "true",
   ADDON_KEY: randomBytes(32).toString("base64"),
 };
