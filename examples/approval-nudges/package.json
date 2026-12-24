@@ -120,7 +120,7 @@
   },
   "devDependencies": {
     "create-clockify-addon": "^2.0.0",
-    "@types/node": "^24.0.0",
+    "@types/node": "^22.20.8",
     "eslint": "^10.17.0",
     "prettier": "3.10.3",
     "tsx": "^4.23.16",
