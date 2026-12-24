@@ -134,7 +134,10 @@ export class AddonInstance extends ClockifyAddon<AddonPlan["manifest"]> {
     return this.runtime.kit.residual(identity.workspaceId, identity.addonId);
   }
 
-  /** Webhook deliveries of one installation whose handler threw or answered 5xx, each until an attempt succeeds, for 30 days at most. */
+  /**
+   * Webhook deliveries of one installation whose handler threw or answered 5xx, each until an attempt succeeds. A start
+   * of the add-on and each new failure delete those older than 30 days.
+   */
   failedWebhooks(identity: Identity): Promise<WebhookFailure[]> {
     return this.runtime.kit.failures(identity.workspaceId, identity.addonId);
   }

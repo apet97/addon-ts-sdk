@@ -305,8 +305,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 ### Changed
 
 - A failed webhook is kept for 30 days. Its row holds the whole content of the webhook, and it stayed until the handler
-  accepted it or the add-on was uninstalled. The first start after this update deletes the older rows of all
-  installations. If you still need them, run `replayWebhooks` before you update.
+  accepted it or the add-on was uninstalled. Each start of the add-on and each new failure now delete the older rows of
+  all installations. If you still need them, copy the table `clockify_addon_webhook_failures` before you update.
 - `create-clockify-addon` formats with Prettier 3.10.3 (before: 3.10.1), and a new project pins the same version. Both
   versions format the files of the examples the same way.
 - The SDK needs `jose` 6.3.1 or later (before: 6.2.12). It copies the header and the payload that it gives to a key
@@ -750,7 +750,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   "expired or could not be checked", because it said "expired" for both.
 - A button, a form or a page turn says that the add-on is not active in the workspace. The page script said "You do not
   have access to this action.", so people asked for a right that they had. A member who presses a button for admins reads
-  "Only an owner or admin of the workspace can use this.", and a page for admins has the same sentence.
+  "Only an owner or admin of the workspace can use this.", and a page for admins has the same sentence. Migration: run
+  `npm run answers` and read what changed.
 - An `onError` that rejects no longer stops a Node add-on. An alert to a service that was down was an unhandled
   rejection, which ends the process. Now one redacted line has the error and the reason why `onError` failed. The same
   line comes when `onError` throws, where nothing was logged before. An `observe` that rejects stopped the process too;
