@@ -47,8 +47,14 @@ steps below are the same checks run by hand.
 ## 2. Generate the project
 
 ```sh
-npx create-clockify-addon . --workflow generate                      # an approved request
-npm run local:new -- ../my-addon --spec ../addon.spec.json   # or, in the checkout, a spec that you have
+npx create-clockify-addon . --workflow generate   # an approved request
+```
+
+Or start here, in the checkout, with a spec that you have:
+
+```sh
+npm run local:new -- ../my-addon --spec ../addon.spec.json
+cd ../my-addon
 ```
 
 The generator writes the manifest, the exact scopes from each `uses` list, typed handler
