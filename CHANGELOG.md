@@ -1628,6 +1628,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Maintainer tools
 
+- The root `Makefile` is gone. Each target was a second name for an npm script, and `addon-sdk-parity` did not run the
+  parity tests. Use the npm script: `npm run ci:verify` in place of `make ci-verify`.
 - `npm run harness:serve` writes its receipt to `.local/harness/receipt.json` next to the checkout, beside the token store.
   Before, it wrote into a `mission/runs/` folder that no clone has, so the observation ran to its end and the write then
   failed. Move a receipt that you have to the new place.

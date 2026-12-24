@@ -154,9 +154,9 @@ Green local gates and `release:preflight` show only that a workspace version is 
 
 `.github/dependabot.yml` checks npm and GitHub Actions weekly. Root npm updates are grouped into SDK-tooling and SDK-runtime pull requests, and root tooling groups accept only minor and patch updates. The `workers-compat` lockfile has its own group. Keep `@types/node` on the Node 22 runtime floor (`^22`) unless the support policy changes. Keep TypeScript on major 6 until its next major has its own review. Dependabot ignores both majors.
 
-## Makefile shortcuts
+## Java parity tests
 
-`make verify-fast`, `make ci-verify`, `make release-verify`, `make schema-live`, `make package-lint` and `make package-consumer` are aliases of the root npm scripts. The legacy targets `addon-sdk-package` and `addon-sdk-parity` point at `ci-verify` and `verify-fast`. Run the Java parity tests with `npm test -w @apet97/clockify-addon-sdk -- tests/parity`.
+Run the Java parity tests with `npm test -w @apet97/clockify-addon-sdk -- tests/parity`.
 
 ## The CI jobs
 
