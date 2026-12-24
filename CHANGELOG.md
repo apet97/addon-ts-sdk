@@ -2120,8 +2120,8 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   reports `ctx.deliver` without the decision (`E_DELIVERY_UNDECIDED`), or when neither a job with `every` nor
   `reconciled` of a projection sends or starts the job that does (`E_DELIVERY_UNSCHEDULED`), a result of `ctx.deliver`
   that the code drops (`E_RESULT_UNREAD`), and a message ID with the time or a random part, which is another one in each
-  call (`E_MESSAGE_ID`). An add-on that calls another host must declare it. `npm run ready` warns with the npm packages
-  that the handlers use.
+  call (`E_MESSAGE_ID`). `npm run ready` warns with the npm packages that the handlers use. Migration: an add-on that
+  calls another host declares it in `outside`, and an environment variable in `variables`.
 - `create-clockify-addon --check` reports a send with `ctx.outside` in a job, a webhook or a lifecycle hook, where nobody
   waits for the answer (`E_RAW_SEND`). `ctx.deliver` is the way there. A `// raw-send: <reason>` comment above the call
   accepts one whose answer the handler needs. The check, `npm run ready` and the verify step of the workflow list each
