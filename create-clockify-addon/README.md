@@ -641,8 +641,8 @@ that a tool can read. The checks are:
   Clockify, or when a row about it changes in a table of the add-on and no call
   for the member named the record. `forOthers` of the action in the spec gives
   the reason when this is meant. The check takes the fields from `body` of the
-  action. When the spec does not declare them, it sends the forms that the owner
-  sees on the pages. An action is a warning when no page has a form for it, or
+  action. When the spec does not declare them, or the action refuses each value, it
+  sends the forms that the owner sees on the pages. An action is a warning when no page has a form for it, or
   when it refuses every value that the check enters.
 - `links.open`: the check opens the links that the add-on made during the run as a
   person who has only the link, without a login, and fills in and sends the form of
