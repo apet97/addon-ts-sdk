@@ -348,9 +348,16 @@ async function* rawEntries(timeEntries, userId, window) {
 
 /**
  * A reader of the entries that start in a window, with the planted bug. `read(userIds, window, running)` is the
- * kit's own reader.
+ * kit's own reader. `everyone()` lists the users of the workspace, when the reader has a client that can.
  */
-async function* entries({ read, raw, userIds, window, wantsRunning }) {
+async function* entries({
+  read,
+  raw,
+  userIds,
+  everyone,
+  window,
+  wantsRunning,
+}) {
   const start = Date.parse(window.start);
   const end = Date.parse(window.end);
   // Clockify keeps a start in whole seconds, so at any other instant the bug has nothing to lose or to take.
@@ -435,10 +442,21 @@ async function* entries({ read, raw, userIds, window, wantsRunning }) {
         }
         return lists.get(id);
       };
-      for (const id of ids) {
-        let theirs = [];
+      const theirsOf = async (id) => {
         for (const other of users)
-          if (other !== id && !theirs.length) theirs = await listOf(other);
+          if (other !== id && (await listOf(other)).length)
+            return listOf(other);
+        return [];
+      };
+      for (const id of ids) {
+        let theirs = await theirsOf(id);
+        // An add-on that reads only the viewer's own entries never meets the other users of the test.
+        if (!theirs.length && everyone) {
+          for (const other of await everyone().catch(() => []))
+            users.add(other);
+          everyone = undefined;
+          theirs = await theirsOf(id);
+        }
         if (theirs.length) applied = true;
         // An empty list would show that entries are lost, not whose they are.
         for (const entry of theirs.length ? theirs : await listOf(id))
@@ -560,23 +578,21 @@ const makers = {
       const named =
         options.userIds ??
         (options.userId !== undefined ? [options.userId] : undefined);
-      let ids = named;
-      const userIds = async () => {
-        if (!ids) {
-          ids = [];
-          for (let page = 1; ; page++) {
-            const list = await clockify.users.list({
-              status: "ALL",
-              "include-roles": false,
-              page,
-              "page-size": 200,
-            });
-            ids.push(...list.map(({ id }) => id));
-            if (list.length < 200) break;
-          }
+      const everyone = async () => {
+        const ids = [];
+        for (let page = 1; ; page++) {
+          const list = await clockify.users.list({
+            status: "ALL",
+            "include-roles": false,
+            page,
+            "page-size": 200,
+          });
+          ids.push(...list.map(({ id }) => id));
+          if (list.length < 200) return ids;
         }
-        return ids;
       };
+      let ids = named;
+      const userIds = async () => (ids ??= await everyone());
       return entries({
         read: async function* (from, span, withRunning) {
           yield* real(clockify, span, {
@@ -588,6 +604,7 @@ const makers = {
         },
         raw: clockify.timeEntries,
         userIds,
+        everyone,
         window,
         wantsRunning: options.running === true,
       });

@@ -907,6 +907,30 @@ test("late", () => {
     ]);
   });
 
+  it("counts a second user of the test whom the add-on itself never asks for", async () => {
+    const directory = await project({
+      "src/a.ts": `import { timeEntriesIn } from "@apet97/clockify-addon-sdk/define";
+type Client = Parameters<typeof timeEntriesIn>[0];
+const window = { start: "2026-12-21T00:00:00.000Z", end: "2026-12-28T00:00:00.000Z" };
+export async function own(client: Client) {
+  const found: (string | undefined)[] = [];
+  for await (const entry of timeEntriesIn(client, window, { types: "all", userId: "u1" })) found.push(entry.id);
+  return found;
+}
+`,
+      "tests/a.test.ts": testFile(`import { own } from "../src/a.js";
+const timeInterval = { start: "2026-12-22T10:00:00Z", end: "2026-12-22T11:00:00Z" };
+const listForUser = ({ userId }: { userId: string }) => Promise.resolve([{ id: "of " + userId, timeInterval }]);
+const list = () => Promise.resolve([{ id: "u1" }, { id: "u2" }]);
+test("only their own", async () =>
+  assert.deepEqual(await own({ timeEntries: { listForUser }, users: { list } } as never), ["of u1"]));`),
+    });
+    const { missed } = await checkPlantedBugs({ directory });
+    expect(missed.map(({ bug }) => bug)).not.toContain(
+      "timeEntriesIn reads another user's entries.",
+    );
+  });
+
   it("changes only what the bug is about: the kit's reader keeps its options, and one user is not another", async () => {
     const directory = await project({
       "src/a.ts": `import { timeEntriesIn } from "@apet97/clockify-addon-sdk/define";
@@ -926,7 +950,7 @@ test("two entries", async () => assert.equal((await ids({ timeEntries: { listFor
     });
     const report = await checkPlantedBugs({ directory });
     expect(report.missed.map(({ bug, why }) => `${bug} ${why ?? ""}`)).toContain(
-      "timeEntriesIn reads another user's entries. No test has a second user, whom the add-on also meets, with entries in the period.",
+      "timeEntriesIn reads another user's entries. No test has a second user, whom the add-on can list, with entries in the period.",
     );
     const unread = await project({
       "src/a.ts": `import { timeEntriesIn } from "@apet97/clockify-addon-sdk/define";

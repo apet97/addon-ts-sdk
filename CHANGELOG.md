@@ -782,6 +782,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   `http://127.0.0.1:4400/api`, when the operator gives the address in `address.variable`. The add-on refused to start with
   such a value, so authors called the service with `fetch`, and `npm run verify` then rejected that. An address that a
   person types, that the spec fixes or that belongs to another computer is still https only, and a deployment to Workers refuses it.
+- `verify` counts a second user of a test also when the add-on reads only the viewer's own entries. It said that no test
+  had one, whatever the test did.
+- `tests/answers.test.ts` asks with an amount in a text field that is named like one, and an action with two days gets two
+  different days. The add-on answered both with a refusal, so no planted bug could change the answer.
 - An add-on with only webhooks or jobs gets a `tests/answers.test.ts` too. It had none, so an add-on that did the right
   thing got `E_PLANTED_BUG` until its author wrote a test for each edge of a period. The test plays the events and the
   jobs and holds what the add-on sends, also after a write that failed.

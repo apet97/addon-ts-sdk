@@ -373,6 +373,8 @@ const sampleDay = "2026-12-16";
  * day of a month, so an add-on that takes only the start of a week or of a month accepts it.
  */
 export const answerDay = "2026-06-01";
+/** The second day of an action, such as the week to which it copies. For two equal days it often does nothing. */
+const laterDay = "2026-06-08";
 const sampleValues = {
   string: "example",
   date: sampleDay,
@@ -427,8 +429,8 @@ const answerRecords = [
 ];
 
 /**
- * What a text or number field holds when the last word of its name says that it is a time. With "example" the add-on
- * shows only how it refuses a wrong month, and no planted bug could change that answer.
+ * What a text or number field holds when the last word of its name says that it is a time or an amount. With "example"
+ * the add-on shows only how it refuses a wrong month, and no planted bug could change that answer.
  */
 const answerTimes = [
   [/^month$/, answerDay.slice(0, 7), Number(answerDay.slice(5, 7))],
@@ -437,6 +439,11 @@ const answerTimes = [
   // The day after the asked one, for a request about something that is still to come.
   [/^(?:at|instant)$/, "2026-06-02T12:00:00Z"],
   [/^(?:zone|timezone)$/, "Pacific/Kiritimati"],
+  // An amount in a text field, which a form or an address sends.
+  [
+    /^(?:amount|budget|cost|fee|hours|minutes|percent|price|rate|total)$/,
+    "100",
+  ],
 ];
 
 function answerTime(name, type) {
@@ -466,6 +473,15 @@ export function answerRequests(slots, pages) {
   };
   const filled = (fields) =>
     fields.map(([name, type]) => [name, value(name, type)]);
+  const filledBody = (fields) => {
+    let days = 0;
+    return Object.fromEntries(
+      filled(fields).map(([name, of]) => [
+        name,
+        of === answerDay && ++days === 2 ? laterDay : of,
+      ]),
+    );
+  };
   const asked = slots
     .filter(({ route }) => route)
     .flatMap(({ route: { method, path }, descriptor: { query, body } }) => {
@@ -480,7 +496,7 @@ export function answerRequests(slots, pages) {
         return {
           method,
           path: at + (search && "?" + search),
-          ...(body && { body: Object.fromEntries(filled(pick(body))) }),
+          ...(body && { body: filledBody(pick(body)) }),
         };
       };
       const fields = [query, body].flatMap((each) => Object.values(each ?? {}));

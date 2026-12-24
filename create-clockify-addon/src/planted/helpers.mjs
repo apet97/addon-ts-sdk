@@ -204,7 +204,7 @@ export const helperBugTexts = {
     check:
       "Save entries for two users, with different lengths, and check whose entries the result holds. For a sum over all people, save entries for only one of the two.",
     needs:
-      "a second user, whom the add-on also meets, with entries in the period",
+      "a second user, whom the add-on can list, with entries in the period",
   },
   zero: {
     bug: "gives 0 for every entry",

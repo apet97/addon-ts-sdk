@@ -125,6 +125,9 @@ it("asks for a period and a time that its workspace knows, by the name of a text
       year: "integer",
       monthNumber: "integer",
       reportMonth: "number",
+      amount: "string",
+      hourlyRate: "string?",
+      rateName: "string",
     }),
   ).toEqual({
     month: "2026-06",
@@ -138,7 +141,20 @@ it("asks for a period and a time that its workspace knows, by the name of a text
     year: "2026",
     monthNumber: "1",
     reportMonth: "6",
+    amount: "100",
+    rateName: "example",
   });
+  // Two equal days are no copy and no move.
+  const [{ request }] = answerRequests(
+    [
+      {
+        route: { method: "POST", path: "/api/copy" },
+        descriptor: { body: { from: "date", to: "date" } },
+      },
+    ],
+    [],
+  );
+  expect(request.body).toEqual({ from: "2026-06-01", to: "2026-06-08" });
 });
 
 const tooOld = tooOldFor("A generated project", projectNode);
