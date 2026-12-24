@@ -264,7 +264,11 @@ test("the rules hold", ${options}async () => {
     });
 
     const held = await outcome(suite("", true));
-    expect(held("invariants")).toMatchObject({ status: "pass" });
+    // The rule holds, but the twin refused each read that it compares.
+    expect(held("invariants")).toMatchObject({
+      status: "fail",
+      message: expect.stringContaining("The twin refused every projects.list of the add-on"),
+    });
     expect(held("twin.refusals")).toMatchObject({
       status: "fail",
       message: expect.stringContaining("E_TWIN_REFUSAL projects.list "),
