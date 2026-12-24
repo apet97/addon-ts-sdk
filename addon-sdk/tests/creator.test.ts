@@ -1263,6 +1263,29 @@ describe("spec project ownership", () => {
     );
   });
 
+  it("moves the test of the rules to another store with the rest of the project, and names a changed one", async () => {
+    const { directory, at } = await fixture();
+    const test = at("tests/invariants.test.ts");
+    await mkdir(at("workflow"));
+    await writeFile(at("workflow/invariants.ts"), "export const invariants = {};\n");
+    await generateFromSpec({ directory, spec: project });
+    const sqlite = await readFile(test, "utf8");
+    const other = { ...project, store: "postgres" } as const;
+    await writeFile(test, `${sqlite}\n// Mine.\n`);
+    await expect(generateFromSpec({ directory, spec: other })).rejects.toMatchObject({
+      code: "E_SPEC_TARGET",
+      item: "tests/invariants.test.ts",
+    });
+    await writeFile(test, sqlite);
+    await generateFromSpec({ directory, spec: other });
+    const postgres = await readFile(test, "utf8");
+    expect(postgres).toContain("stores/postgres");
+    // Without a change of the store, a changed test stays.
+    await writeFile(test, `${postgres}\n// Mine.\n`);
+    await generateFromSpec({ directory, spec: other });
+    expect(await readFile(test, "utf8")).toContain("// Mine.");
+  });
+
   it("writes the test that runs the rules of workflow/invariants.ts, and keeps a changed one", async () => {
     const { directory, at } = await fixture();
     const test = at("tests/invariants.test.ts");

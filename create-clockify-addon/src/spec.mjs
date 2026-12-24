@@ -684,19 +684,22 @@ export async function generateFromSpec(options = {}) {
       continue;
     pending.push({ name, content, present });
   }
-  // Without this test, nothing runs the rules of the project. A person may change it, so an existing one stays.
-  if (
-    (await exists(at(workflowFiles.invariants))) &&
-    !(await exists(at(invariantsTest)))
-  )
-    pending.push({
-      name: invariantsTest,
-      content: await formatted(
-        invariantsTest,
-        invariantsTestSource(plan.spec.store),
+  // Without this test, nothing runs the rules of the project. A person may change it, so an existing one stays. It names
+  // the store, so the one of another store would test the old one.
+  if (await exists(at(workflowFiles.invariants))) {
+    const present = await exists(at(invariantsTest));
+    const [content, old] = await Promise.all(
+      [plan.spec.store, switched && before.store].map(
+        (store) =>
+          store && formatted(invariantsTest, invariantsTestSource(store)),
       ),
-      present: false,
-    });
+    );
+    const text = present && (await readFile(at(invariantsTest), "utf8"));
+    const moved = present && old && old !== content && text !== content;
+    if (!present || (moved && (await sameText(invariantsTest, text, old))))
+      pending.push({ name: invariantsTest, content, present });
+    else if (moved) blocked.push({ name: invariantsTest, by: "person" });
+  }
   for (const { name, base, by } of await leftovers(directory, output, record)) {
     // Only a person knows whether an unused handler can go: --check names it.
     const handler = name.startsWith(handlers);

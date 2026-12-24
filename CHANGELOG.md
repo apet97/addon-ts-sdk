@@ -1419,6 +1419,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   whose type says only its shape, the check reports `E_CALL_UNFOLLOWED`.
 - `--check` reads each comment above a call, so two comments such as `// raw-time-window:` and `// first-page:` can stand above
   one call in any order, and a reason can go on in the next line.
+- `npm run regenerate` after a change of `store` also moves `tests/invariants.test.ts` to the new store, or names it when
+  you changed it. Before, it kept the test of the old store, and `npm test` failed.
 
 ### Maintainer tools
 
