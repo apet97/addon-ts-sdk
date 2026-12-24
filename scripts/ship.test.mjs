@@ -17,11 +17,11 @@ const script = join(dirname(fileURLToPath(import.meta.url)), "ship.sh");
 
 // The stand-in applies the caller's --jq filter with the real jq, so the script's own filters are what is tested.
 const fakeGh = `#!/bin/sh
-kind="$1 $2"; jq=""; log=0
+kind="$1 $2"; jq=""; log=0; list=list
 [ -f "$GH_FIXTURE/newer" ] && [ "$kind" = "run view" ] && git -C "$(cat "$GH_FIXTURE/newer")" push --quiet origin HEAD:main 2>/dev/null
-while [ $# -gt 0 ]; do case "$1" in --jq) jq="$2"; shift;; --log-failed) log=1;; esac; shift; done
+while [ $# -gt 0 ]; do case "$1" in --jq) jq="$2"; shift;; --log-failed) log=1;; schedule) list=scheduled;; esac; shift; done
 case "$kind" in
-  "run list") jq -r "$jq" "$GH_FIXTURE/list.json";;
+  "run list") jq -r "$jq" "$GH_FIXTURE/$list.json";;
   "run view") if [ "$log" = 1 ]; then cat "$GH_FIXTURE/log.txt"; else jq -r "$jq" "$GH_FIXTURE/view.json"; fi;;
   *) exit 1;;
 esac
@@ -51,6 +51,9 @@ function world(t) {
     git(cwd, "commit", "--quiet", "-m", name);
     return git(cwd, "rev-parse", "HEAD");
   };
+  mkdirSync(join(work, ".github/workflows"), { recursive: true });
+  writeFileSync(join(work, ".github/workflows/drift.yml"), 'name: "Drift"\n');
+  git(work, "add", ".github");
   commit(work, "first");
   git(work, "push", "--quiet", "origin", "HEAD:main");
   git(work, "checkout", "--quiet", "-b", "work-branch");
@@ -63,7 +66,10 @@ function world(t) {
     );
     writeFileSync(join(fixture, "view.json"), JSON.stringify(view));
     writeFileSync(join(fixture, "log.txt"), log);
+    scheduled([]);
   };
+  const scheduled = (runs) =>
+    writeFileSync(join(fixture, "scheduled.json"), JSON.stringify(runs));
   const ship = () =>
     spawnSync("sh", [script], {
       cwd: work,
@@ -75,7 +81,7 @@ function world(t) {
         SHIP_POLL_SECONDS: "0",
       },
     });
-  return { git, remote, work, root, commit, fixtures, ship };
+  return { git, remote, work, root, commit, fixtures, scheduled, ship };
 }
 
 const green = [
@@ -96,6 +102,56 @@ test("a green commit lands on main and on the branch", (t) => {
   assert.match(run.stdout, /every run of .* is green/);
   assert.equal(w.git(w.remote, "rev-parse", "main"), sha);
   assert.equal(w.git(w.remote, "rev-parse", "work-branch"), sha);
+});
+
+const weekly = (databaseId, day, conclusion, workflowName = "Drift") => ({
+  databaseId,
+  status: conclusion ? "completed" : "in_progress",
+  conclusion,
+  workflowName,
+  createdAt: `2026-12-${day}T06:00:00Z`,
+});
+
+test("a scheduled check whose latest run is red is named, and the result of the commit stays", (t) => {
+  const w = world(t);
+  w.commit(w.work, "second");
+  w.fixtures(green);
+  w.scheduled([
+    weekly(23, "21", ""),
+    weekly(21, "07", "success"),
+    weekly(22, "14", "failure"),
+    // No file of the commit has this workflow, so nobody can repair it.
+    weekly(24, "14", "failure", "Deleted"),
+  ]);
+  const run = w.ship();
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(
+    run.stdout,
+    /ship: the scheduled check Drift ended with failure on 2026-12-14, .*gh run view 22\n/,
+  );
+  assert.doesNotMatch(run.stdout, /Deleted|run view 2[134]/);
+  assert.match(run.stdout, /every run of .* is green/);
+});
+
+test("a scheduled check that is green again is not named", (t) => {
+  const w = world(t);
+  w.commit(w.work, "second");
+  w.fixtures(green);
+  w.scheduled([weekly(22, "14", "success"), weekly(21, "07", "failure")]);
+  const run = w.ship();
+  assert.equal(run.status, 0, run.stderr);
+  assert.doesNotMatch(run.stdout, /scheduled/);
+});
+
+test("a failed request for the scheduled runs is said and changes no result", (t) => {
+  const w = world(t);
+  w.commit(w.work, "second");
+  w.fixtures(green);
+  rmSync(join(w.root, "fixture/scheduled.json"));
+  const run = w.ship();
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stdout, /did not list the scheduled runs/);
+  assert.match(run.stdout, /every run of .* is green/);
 });
 
 test("a green run of the same commit on another branch does not count", (t) => {

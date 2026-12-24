@@ -1628,6 +1628,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Maintainer tools
 
+- `scripts/ship.sh` names each scheduled check whose latest run is red, with its date and the command that shows it.
+  Before, a push ended with "every run is green" while the weekly comparison with Clockify's live schemas was red.
 - `scripts/live-smoke.mjs` knows all 17 example add-ons, and runs one against the twin with `--twin`. CI runs all of them
   that way (`npm run live-smoke:test`). A stopped run deletes its records.
 - `npm run release:preflight` refuses a release when npm has no version of `@apet97/clockify115-sdk` or
