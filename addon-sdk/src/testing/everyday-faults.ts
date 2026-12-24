@@ -10,8 +10,11 @@ const MINUTE = 60_000;
 const HANG_MS = 5 * MINUTE;
 /** More requests than one step makes. */
 const EVERY_REQUEST = 10_000;
-/** The measured pauses of Clockify before it sends a refused delivery again. */
-const REDELIVERY_MS = [1, 11, 31, 31, 31].map((minutes) => minutes * MINUTE);
+/**
+ * The pauses of Clockify before it sends a refused delivery again. The first three are measured. The fourth is documented,
+ * not measured: https://clockify.me/help/administration/api-webhook-settings says four repeats, the last after 72 hours.
+ */
+const REDELIVERY_MS = [1, 11, 31, 72 * 60].map((minutes) => minutes * MINUTE);
 const ID = /[0-9a-f]{24}/g;
 
 export const INVARIANT_PERSON_EDIT = "the add-on keeps what a person changed meanwhile";
@@ -122,11 +125,18 @@ const answer = (status: number, message: string) =>
   Response.json({ code: status === 500 ? 500 : 501, message }, { status });
 const accepted = () => new Response(null, { status: 200 });
 
+/** The same delivery once more. As in the recorded redeliveries, each attempt has an idempotency key of its own. */
+function sentAgain(request: Request): Request {
+  const again = new Request(cloneOf(request));
+  again.headers.set("idempotency-key", crypto.randomUUID());
+  return again;
+}
+
 /** Deliver a request that was held back, and send it again as Clockify does while the add-on refuses it. */
 async function post(request: Request, next: Send, time: VirtualTime) {
   for (const pause of [0, ...REDELIVERY_MS]) {
     if (pause) await time.advance(pause);
-    const { status } = await next(cloneOf(request));
+    const { status } = await next(pause ? sentAgain(request) : cloneOf(request));
     if (status < 300) return;
   }
 }
@@ -321,7 +331,7 @@ export const EVERYDAY_FAULTS: readonly EverydayFault[] = [
       async deliver(request, next) {
         hit();
         await next(cloneOf(request));
-        return next(request);
+        return next(sentAgain(request));
       },
     }),
   },

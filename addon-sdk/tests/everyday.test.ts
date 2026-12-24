@@ -13,6 +13,7 @@ import {
   type CompiledAddon,
 } from "../src/define";
 import { timeEntryUpdate } from "@apet97/clockify115-sdk/updates";
+import { EVERYDAY_FAULTS } from "../src/testing/everyday-faults";
 import {
   checkInvariants,
   defineInvariants,
@@ -587,6 +588,49 @@ describe("the steps, records and faults of every suite", { timeout: 120_000 }, (
     await expect(choose({ "a week passes": { weight: 0 } })).rejects.toThrow(/whole weight from 1/);
     await expect(choose({ "a week passes": {} })).rejects.toThrow(/a weight or a leaveOut reason/);
     await expect(choose({ "one big workspace": { weight: 2 } })).rejects.toThrow(/has no weight/);
+  });
+});
+
+describe("a delivery that the harness repeats", () => {
+  /** Deliver one webhook during a fault, and give the answers of the add-on, the pauses in minutes and the keys. */
+  async function delivered(fault: string, status: number) {
+    const waits: number[] = [];
+    const keys: (string | null)[] = [];
+    const time = { advance: async (ms: number) => void waits.push(ms / 60_000) };
+    const trouble = EVERYDAY_FAULTS.find(({ name }) => name === fault)!.start({
+      hit() {},
+      time,
+    } as never);
+    const request = new Request("https://addon.example/webhooks/entries", {
+      method: "POST",
+      headers: { "idempotency-key": "first" },
+      body: "{}",
+    });
+    await trouble.deliver!(request, async (sent) => {
+      expect(await sent.text()).toBe("{}");
+      keys.push(sent.headers.get("idempotency-key"));
+      return new Response(null, { status });
+    });
+    await trouble.end?.();
+    return { waits, keys };
+  }
+
+  it("comes again as Clockify documents it while the add-on refuses it, the last time after 72 hours", async () => {
+    const { waits, keys } = await delivered("a delivery comes late", 503);
+    // Ten minutes late, and then the repeats.
+    expect(waits).toEqual([10, 1, 11, 31, 72 * 60]);
+    expect(keys).toHaveLength(5);
+  });
+
+  // In the recorded redeliveries no key came twice, so a handler that skips a key it has seen does the work twice.
+  it.each([
+    ["a delivery comes late", 503, 5],
+    ["a delivery comes twice", 204, 2],
+  ])("has an idempotency key of its own each time: %s", async (fault, status, attempts) => {
+    const { keys } = await delivered(fault, status);
+    expect(keys).toHaveLength(attempts);
+    expect(keys).not.toContain(null);
+    expect(new Set(keys).size).toBe(attempts);
   });
 });
 

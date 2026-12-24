@@ -16,7 +16,7 @@ import { lastVerify } from "./last-verify.mjs";
 import { watchTests } from "./own-tests.mjs";
 import { plantedCheck } from "./planted/report.mjs";
 import { checkPlantedBugs } from "./planted/run.mjs";
-import { removeFolder, run } from "./project-tools.mjs";
+import { load, removeFolder, run } from "./project-tools.mjs";
 import { AddonSpecError } from "./schema.mjs";
 import { checkAddonScopes } from "./scopes.mjs";
 import { checkGeneratedAddon } from "./spec.mjs";
@@ -135,6 +135,8 @@ export const readinessGuidance = {
   "jobs.requests":
     "local check: a job that starts every few minutes leaves requests for the pages with 300 people",
   webhooks: checklist + "#webhooks",
+  "webhooks.bodies":
+    "local check: a recording shows the body of each webhook event",
   "jobs.schedules": "local check: scheduled jobs start and succeed",
   "jobs.work": "local check: each job runs and calls Clockify",
   "jobs.messages":
@@ -164,7 +166,7 @@ export const readinessGuidance = {
   invariants:
     "local check: the add-on's own rules hold in seeded random workspaces",
   "twin.refusals":
-    "local check: the Clockify emulator has a measured answer for each request the add-on sends",
+    "local check: the Clockify emulator refuses no request of the add-on, and the report names the answers that no recording shows",
   planted: "local check: the tests and invariants notice a broken add-on",
   dependencies: publishing + "#application-security",
 };
@@ -173,6 +175,26 @@ const result = (id, failures, passed, failed, status = "fail") =>
   failures.length
     ? { id, status, message: `${failed} ${failures.join(", ")}.` }
     : { id, status: "pass", message: passed };
+
+/**
+ * The webhook events of the manifest whose body no recording shows. Every offline test of such an event uses a body that
+ * the emulator made up, so a test that passes says nothing about the fields that Clockify sends.
+ */
+function madeUpBodies(directory, manifest) {
+  const sdk = load("@apet97/clockify115-sdk/webhook-codecs", directory);
+  const events = [
+    ...new Set((manifest.webhooks ?? []).map(({ event }) => event)),
+  ].filter((event) => sdk?.WEBHOOK_PAYLOAD_EVIDENCE[event] === "unverified");
+  return events.length
+    ? [
+        {
+          id: "webhooks.bodies",
+          status: "warn",
+          message: `No recording holds a body that Clockify sent for ${events.join(", ")}, so every offline test uses one that the emulator made up. Read the record again from Clockify in the handler, and do not rely on the fields of the body. Try the event in a real workspace.`,
+        },
+      ]
+    : [];
+}
 
 async function sources(directory, prefix = "src/") {
   const entries = await readdir(join(directory, prefix), {
@@ -303,28 +325,28 @@ async function runtime(directory, store, signal, again) {
 
 /**
  * What the output of tests says about the requests that the Clockify twin did not answer. The SDK writes a line for each
- * operation that the twin refused, and for each write that a transport of the project answered in its place.
+ * operation that the twin refused, and for each write that a transport of the project answered in its place. `inferred`
+ * names the operations that the twin answered without a recording in the checks of `--ready`.
  */
-export function twinAnswers(output) {
+export function twinAnswers(output, inferred = []) {
   const linesOf = (code) =>
     [...new Set(output.match(new RegExp(`\\b${code} .*`, "g")) ?? [])].join(
       " ",
     );
   const refused = linesOf("E_TWIN_REFUSAL");
   const replaced = linesOf("E_TWIN_STAND_IN");
-  if (!refused && !replaced)
-    return {
-      status: "pass",
-      message:
-        "The Clockify emulator had a measured answer for each request of the add-on.",
-    };
   return {
-    status: refused ? "fail" : "warn",
+    status: refused ? "fail" : replaced ? "warn" : "pass",
     message: [
+      !refused &&
+        !replaced &&
+        "The Clockify emulator refused no request of the add-on.",
       refused &&
         `The Clockify emulator has no measured answer for some requests of the add-on. Compare each with a real workspace, or have its answer recorded (CLOCKIFY_TWIN_PROBE_QUEUE=<file> collects them). ${refused}`,
       replaced &&
         `The project's tests answer some writes of the add-on in place of the emulator, so they pass whatever Clockify does with such a write. Send each on with next(request), or compare it with a real workspace. ${replaced}`,
+      inferred.length &&
+        `In the runtime checks, the emulator answered these operations from its behaviour model or by inference, not from a recording: ${inferred.join(", ")}. Try them in a real workspace.`,
     ]
       .filter(Boolean)
       .join(" "),
@@ -641,6 +663,7 @@ export async function checkAddonReadiness(options = {}) {
     ...deployment(target, { wrangler, ignore }, parsed),
     keyRule(compiled.key, ", then run npm run regenerate"),
     listingRule(compiled),
+    ...madeUpBodies(directory, compiled),
     decisionsRule(parsed, decisions),
     ...(await testedRule(directory, parsed)),
     ...outsideCheck(parsed, directory, wrangler),
@@ -683,7 +706,10 @@ export async function checkAddonReadiness(options = {}) {
       );
       checks.push({
         id: "twin.refusals",
-        ...twinAnswers([...probe.refusals, rules?.output].join("\n")),
+        ...twinAnswers(
+          [...probe.refusals, rules?.output].join("\n"),
+          probe.inferred,
+        ),
       });
       // An add-on that does not start has no tests to try a bug on.
       if (options.planted !== false)

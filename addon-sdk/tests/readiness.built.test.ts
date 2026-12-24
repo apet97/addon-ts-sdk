@@ -80,6 +80,9 @@ it(
       "jobs.messages": "skip",
       "twin.refusals": "pass",
     });
+    expect(node.found("twin.refusals")?.message).toBe(
+      "The Clockify emulator refused no request of the add-on.",
+    );
     expect(node.report.ready).toBe(true);
   },
   readinessTimeoutMs,

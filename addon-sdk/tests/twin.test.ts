@@ -25,6 +25,7 @@ import {
   type InvariantSetting,
   type OpenTwinOptions,
 } from "../src/testing";
+import { refusalLog } from "../src/testing/refusals";
 import {
   EMULATOR_OPTIONS,
   ENV_OPTIONS,
@@ -708,4 +709,47 @@ describe("the generated tests/twin.ts", { timeout: 300_000 }, () => {
       }
     },
   );
+});
+
+describe("the log of the emulator's answers", () => {
+  it("names each operation of the add-on that no recording answers, once and without a line", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    onTestFinished(() => warn.mockRestore());
+    const id = "0000000000000000000000c1";
+    const marks: Record<string, Record<string, string>> = {
+      memberships: { "X-Clockify-Emulator-Decision": "model" },
+      groups: { "X-Clockify-Emulator-Evidence": "inferred" },
+    };
+    const log = refusalLog();
+    let quiet = false;
+    const send = log.watch(
+      async (input) => {
+        const last = new URL(new Request(input).url).pathname.split("/").at(-1)!;
+        return Response.json([], {
+          headers: { "X-Clockify-Emulator": "synthetic", ...marks[last] },
+        });
+      },
+      () => quiet,
+    );
+    const ask = (path: string, method = "GET", header = "X-Addon-Token") =>
+      send(`https://api.clockify.me/api/v1/workspaces/${id}/${path}`, {
+        method,
+        headers: { [header]: "token" },
+      });
+    await ask("tags");
+    await ask("user-groups/groups", "PUT", "X-Api-Key");
+    quiet = true;
+    await ask(`user-groups/groups`, "PUT");
+    quiet = false;
+    expect(log.inferred).toEqual([]);
+    await ask(`projects/${id}/memberships`, "POST");
+    await ask(`projects/${id}/memberships`, "POST");
+    await ask("unknown/groups");
+    expect(log.inferred).toEqual([
+      "projects.setMembers",
+      "GET /api/v1/workspaces/{id}/unknown/groups",
+    ]);
+    expect(log.refusals).toEqual([]);
+    expect(warn).not.toHaveBeenCalled();
+  });
 });

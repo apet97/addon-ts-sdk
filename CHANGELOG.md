@@ -320,6 +320,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   `npm run deploy -- --config wrangler.test.toml`. Before, it uploaded a version of the deployed Worker, which applied
   the new migrations to the database of its customers and told the author to replace its `ADDON_KEY`. `dist/preview` has
   no `wrangler.toml` now. A missing `wrangler.test.toml` is a blocker that says how to make the file.
+- `checkInvariants` repeats a delivery that it held back as Clockify documents it: after 1, 11 and 31 minutes, and the
+  last time after 72 hours. Before, it repeated it five times, the last time after 105 minutes. After a longer outage the
+  event stays missing for about three days, unless a job reads the records again. The first three gaps are measured. The
+  72 hours come from Clockify's help page, and no recording shows them.
 - `create-clockify-addon` formats with Prettier 3.10.3 (before: 3.10.1), and a new project pins the same version. Both
   versions format the files of the examples the same way.
 - The SDK needs `jose` 6.3.1 or later (before: 6.2.12). It copies the header and the payload that it gives to a key
@@ -793,6 +797,19 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - `npm run deploy` finds a D1 database that exists while `wrangler.toml` still has the placeholder ID. `wrangler d1 info`
   took the placeholder for the ID, so the command tried to create the database again and stopped. When it creates one,
   it now says that the database has no jurisdiction, such as the EU, and that Cloudflare cannot add one later.
+- `--ready` warns with `webhooks.bodies` when the add-on subscribes to a webhook event whose body no recording shows, such
+  as `USER_UPDATED` or `TIME_OFF_REQUEST_UPDATED`. Every offline test of such an event uses a body that the emulator made
+  up, and nothing said so. Read the record again from Clockify in the handler, and try the event in a real workspace.
+- The faults "a delivery comes twice" and "a delivery comes late" of `checkInvariants` give each attempt a new idempotency
+  key, as Clockify does. They kept the old key, so a handler that skips a key it has seen looked right in the tests, and
+  did the work twice in Clockify.
+- The trace of a rule that `checkInvariants` found broken says when the emulator sent no event for a change, or one that
+  no recording shows, and why. Before, the rule failed without a reason when it waited for such an event.
+- `--ready` said that the emulator had "a measured answer for each request" also when an answer came from the behaviour
+  model of the Clockify SDK, which is no recording. `twin.refusals` now says that the emulator refused no request, and
+  names the operations that it answered from the model or by inference in the runtime checks, such as
+  `projects.setMembers`. Try those in a real workspace. The check still passes. `refusalLog().inferred` gives a test of
+  your own the same list.
 - The step in the `workflow/invariants.ts` that `create-clockify-addon` writes returns when nobody is free. It acted
   as the installing user then.
 - The guide says that a job of the installation runs after `startTwin` has returned, and that `twin.addPerson` sends
