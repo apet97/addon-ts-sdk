@@ -272,13 +272,13 @@ double, at most once a day, until a run succeeds or the add-on is removed. A run
 that returns has finished the set-up, so let the job throw when something is
 still missing.
 
-Set `every` to `5 minutes`, `10 minutes`, `15 minutes`, `20 minutes`,
+Set `every` to `minute`, `5 minutes`, `10 minutes`, `15 minutes`, `20 minutes`,
 `30 minutes`, `hour` or `day` to start a job once per period for each active
 installation, with the installation's token. The period counts from the check that
 started the last run. A scheduled run uses the job name as its subject ID and is skipped
 while the previous run is still running. Node checks for due jobs every five
 minutes, and so does the cron trigger in the generated `wrangler.toml` of a
-Worker. The signed test runs each scheduled job and checks
+Worker. With a job of every `minute`, both check each minute. The signed test runs each scheduled job and checks
 that it succeeds.
 
 Declare a copy of the workspace's time entries in `projections` when the add-on

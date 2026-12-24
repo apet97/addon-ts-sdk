@@ -24,6 +24,10 @@ import { setTimeout as delay } from "node:timers/promises";
 
 const jobPolls = 500;
 const pollMs = 10;
+const jobLimitMs = 30_000;
+/** A run that does not end holds the next one back, and it ends with the process. */
+const endless = (job: string) =>
+  `The job ${job} did not end in time. Let each run end and store how far it came. The next run goes on, with every: minute at the soonest.`;
 
 const bodies: Readonly<Record<string, object>> = {
   "/actions/save": {
@@ -186,7 +190,15 @@ test("signed Clockify installation, pages, actions, deliveries and removal", asy
           schedules,
         );
       for (const outcome of outcomes)
-        if (outcome.status === "started") await outcome.completion;
+        if (outcome.status === "started")
+          assert.notEqual(
+            await Promise.race([
+              outcome.completion,
+              delay(jobLimitMs, "late", { ref: false }),
+            ]),
+            "late",
+            endless(outcome.job),
+          );
       if (!outcomes.some(({ status }) => status === "refused")) break;
     }
     // The installation or an action may have started a job already, so it is not due again. That run counts.

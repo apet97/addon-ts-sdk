@@ -9,15 +9,23 @@ import { KIT_COLLECTIONS } from "./kit-collections";
 import type { UnfinishedSetup } from "./setup";
 
 /**
- * How often a scheduled job starts for each active installation, counted from the check that started its last run. A
- * period in minutes is a multiple of the 5 minutes between two checks, on Node and in the generated cron trigger of a
- * Worker.
+ * How often a scheduled job starts for each active installation, counted from the check that started its last run. Two
+ * checks are 5 minutes apart, or one minute when a job has the period `minute`: on Node, and in the generated cron
+ * trigger of a Worker, where a minute is the shortest time between two triggers.
  */
 export type JobPeriod =
-  "5 minutes" | "10 minutes" | "15 minutes" | "20 minutes" | "30 minutes" | "hour" | "day";
+  | "minute"
+  | "5 minutes"
+  | "10 minutes"
+  | "15 minutes"
+  | "20 minutes"
+  | "30 minutes"
+  | "hour"
+  | "day";
 
 /** The length of each job period. */
 export const JOB_PERIOD_MS: Readonly<Record<JobPeriod, number>> = {
+  minute: 60_000,
   "5 minutes": 300_000,
   "10 minutes": 600_000,
   "15 minutes": 900_000,
@@ -27,8 +35,12 @@ export const JOB_PERIOD_MS: Readonly<Record<JobPeriod, number>> = {
   day: 86_400_000,
 };
 
-/** How often the Node runtime checks for due scheduled jobs. A Worker uses its cron trigger. */
+/** How often the Node runtime checks for due scheduled jobs, unless a job has a shorter period. A Worker uses its cron trigger. */
 export const SCHEDULE_TICK_MS = 300_000;
+
+/** The time between two checks that keeps the period of each of these jobs. */
+export const scheduleTickMs = (schedules: readonly { readonly every: JobPeriod }[]) =>
+  Math.min(SCHEDULE_TICK_MS, ...schedules.map(({ every }) => JOB_PERIOD_MS[every]));
 
 /**
  * How long before the end of its period a job may start when the check gives the time for which it was planned, as both
@@ -39,7 +51,7 @@ export const SCHEDULE_CLOCK_STEP_MS = 1_000;
 /**
  * How long before the end of its period a job may start when the check gives no time. The application's own scheduler
  * makes such a check, and it comes late by a different time each time. Without this margin a check that is less late than
- * the last one comes too soon, and the job waits for the next one.
+ * the last one comes too soon, and the job waits for the next one. It is at most half of the period.
  */
 export const SCHEDULE_MARGIN_MS = 60_000;
 
@@ -209,7 +221,10 @@ export async function runSchedules(
           revision = subject?.revision ?? 0;
         }
         const countedFrom = last?.countedFrom ?? installedAt - period;
-        if (last?.countedFrom !== undefined && checkedAt - countedFrom < period - marginMs) {
+        if (
+          last?.countedFrom !== undefined &&
+          checkedAt - countedFrom < period - Math.min(marginMs, period / 2)
+        ) {
           outcomes.push({ ...at, status: "skipped", reason: "not-due" });
           continue;
         }

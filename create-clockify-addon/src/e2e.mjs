@@ -27,7 +27,11 @@ function receiver({ outside, variables }) {
       };
 }
 
-function node(postgres, memory, local, installJob) {
+/** What the generated test says about a scheduled job whose run does not end. */
+const endless = `/** A run that does not end holds the next one back, and it ends with the process. */
+  const endless = (job:string) => \`The job \${job} did not end in time. Let each run end and store how far it came. The next run goes on, with every: minute at the soonest.\`;`;
+
+function node(postgres, memory, local, installJob, every) {
   const observe = memory
     ? ""
     : `const jobs = server.addon.jobs.forInstallation(
@@ -87,7 +91,9 @@ function node(postgres, memory, local, installJob) {
         request.headers.set("connection","close");
         return fetch(server.url+request.url.slice(manifest.baseUrl.length),request);}
       ${observe}`,
-    constants: memory ? "" : "const jobPolls = 500; const pollMs = 10;",
+    constants: memory
+      ? ""
+      : `const jobPolls = 500; const pollMs = 10;${every ? ` const jobLimitMs = 30_000;\n${endless}` : ""}`,
     finished: memory
       ? ""
       : "await finished(String(reply.subjectId),start.succeeded);",
@@ -105,7 +111,12 @@ function node(postgres, memory, local, installJob) {
         for (const turn of schedules.keys()) {
           const outcomes = await server.addon.runSchedules();
           if (turn===0) assert.deepEqual(outcomes.map(({job})=>job),schedules);
-          for (const outcome of outcomes) if (outcome.status==="started") await outcome.completion;
+          for (const outcome of outcomes) if (outcome.status==="started") ${
+            every
+              ? `
+            assert.notEqual(await Promise.race([outcome.completion,delay(jobLimitMs,"late",{ref:false})]),"late",endless(outcome.job));`
+              : "await outcome.completion;"
+          }
           if (!outcomes.some(({status})=>status==="refused")) break;
         }
         // The installation or an action may have started a job already, so it is not due again. That run counts.
@@ -174,7 +185,9 @@ function worker(d1, local, installJob, week) {
       }`
         : ""
     }`,
-    constants: d1 ? "const jobPolls = 500; const pollMs = 10;" : "",
+    constants: d1
+      ? `const jobPolls = 500; const pollMs = 10;${week ? `\n${endless}` : ""}`
+      : "",
     // The next route may start a job that has to wait for this one.
     finished: d1
       ? 'assert.equal((await settled(ended=>ended.has(start.job))).get(start.job),"succeeded",path);'
@@ -197,7 +210,14 @@ function worker(d1, local, installJob, week) {
           const {size} = ended;
           ended = await settled(now=>all(now) || now.size>size);
         }
-        for (const job of schedules) assert.equal(ended.get(job),"succeeded",job);
+        for (const job of schedules) {${
+          week
+            ? `
+          assert.notEqual(ended.get(job),"running",endless(job));`
+            : ""
+        }
+          assert.equal(ended.get(job),"succeeded",job);
+        }
       }${
         week
           ? `
@@ -223,7 +243,7 @@ export function e2e({ spec, kept, slots }) {
   const local =
     runtime === "worker"
       ? worker(store === "d1", services, installJob, store === "d1" && every)
-      : node(store === "postgres", memory, services, installJob);
+      : node(store === "postgres", memory, services, installJob, every);
   /** What the SDK calls to keep a projection stands in no handler's uses. */
   const own = kept.flatMap(({ uses }) =>
     uses.map((use) => JSON.stringify(use)),

@@ -28,6 +28,9 @@ import {
 import { setTimeout as delay } from "node:timers/promises";
 const jobPolls = 500;
 const pollMs = 10;
+/** A run that does not end holds the next one back, and it ends with the process. */
+const endless = (job: string) =>
+  `The job ${job} did not end in time. Let each run end and store how far it came. The next run goes on, with every: minute at the soonest.`;
 
 test("signed Clockify installation, pages, actions, deliveries and removal", async (t) => {
   const validated = validateClockifyManifest(expected);
@@ -223,7 +226,10 @@ test("signed Clockify installation, pages, actions, deliveries and removal", asy
       const { size } = ended;
       ended = await settled((now) => all(now) || now.size > size);
     }
-    for (const job of schedules) assert.equal(ended.get(job), "succeeded", job);
+    for (const job of schedules) {
+      assert.notEqual(ended.get(job), "running", endless(job));
+      assert.equal(ended.get(job), "succeeded", job);
+    }
   }
   // A job with a rule about days or hours can have nothing to do now, so the Worker's clock goes through a week.
   const week = await scheduledWeek({

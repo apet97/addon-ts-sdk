@@ -127,7 +127,7 @@ describe("scheduled jobs", () => {
         operations: [],
       });
     expect(define({ every: "week", run })).toThrow(
-      "Job report: use one of these periods for every: 5 minutes, 10 minutes, 15 minutes, 20 minutes, 30 minutes, hour, day.",
+      "Job report: use one of these periods for every: minute, 5 minutes, 10 minutes, 15 minutes, 20 minutes, 30 minutes, hour, day.",
     );
     expect(
       define({
@@ -215,8 +215,14 @@ describe("scheduled jobs", () => {
     await settle(next);
   });
 
-  /** Check for due jobs every 5 minutes, as both runtimes do, and give the minute of each start. */
-  async function startsOf(every: JobPeriod, hours: number, runMs: number, lateMs = () => 0) {
+  /** Check for due jobs as both runtimes do, every 5 minutes unless `tickMs` says it, and give the minute of each start. */
+  async function startsOf(
+    every: JobPeriod,
+    hours: number,
+    runMs: number,
+    lateMs = () => 0,
+    tickMs: number = SCHEDULE_TICK_MS,
+  ) {
     let clock = start;
     const starts: number[] = [];
     const addon = defineAddon({
@@ -236,8 +242,8 @@ describe("scheduled jobs", () => {
       now: () => clock,
       jobOptions: { autoRenew: false, leaseMs: JOB_PERIOD_MS.day },
     });
-    for (let tick = 0; tick * SCHEDULE_TICK_MS < hours * JOB_PERIOD_MS.hour; tick++) {
-      clock = Math.max(clock, start + tick * SCHEDULE_TICK_MS + lateMs());
+    for (let tick = 0; tick * tickMs < hours * JOB_PERIOD_MS.hour; tick++) {
+      clock = Math.max(clock, start + tick * tickMs + lateMs());
       await settle(await app.runSchedules());
     }
     return starts.map(Math.round);
@@ -264,6 +270,15 @@ describe("scheduled jobs", () => {
       );
     },
   );
+
+  it("starts a job of every minute at each check, also when a check comes up to 25 s late", async () => {
+    const late = [0, 25_000, 5_000];
+    let tick = 0;
+    const starts = await startsOf("minute", 0.1, 2_000, () => late[tick++ % 3]!, 60_000);
+    expect(starts).toHaveLength(6);
+    // A check without its time can come early by half of a period, and not by more.
+    expect(await startsOf("minute", 0.1, 100, undefined, 20_000)).toHaveLength(9);
+  });
 
   it("starts the next run at the first check after a run that took longer than its period", async () => {
     expect(await startsOf("5 minutes", 0.5, 7 * 60_000)).toEqual([0, 7, 14, 21, 28, 35]);
@@ -628,6 +643,26 @@ describe("scheduled jobs", () => {
       await vi.advanceTimersByTimeAsync(SCHEDULE_TICK_MS);
       expect(spy).toHaveBeenCalledTimes(schedule === "timer" ? 1 : 0);
     }
+  });
+
+  it("checks each minute on Node only when a job has a period of a minute", async () => {
+    const { pem } = await generateTestKeys();
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"], now: start });
+    onTestFinished(() => void vi.useRealTimers());
+    const checksOf = async (every: JobPeriod) => {
+      const addon = defineAddon({
+        ...base,
+        store: "sqlite",
+        jobs: { daily: job({ every: "day", run() {} }), watch: job({ every, run() {} }) },
+      });
+      const running = await serve(addon, { env, listener: false, db: sqlite(), publicKey: pem });
+      const spy = vi.spyOn(running.addon, "runSchedules").mockResolvedValue([]);
+      for (let minute = 0; minute < 10; minute++) await vi.advanceTimersByTimeAsync(60_000);
+      await running.close();
+      return spy.mock.calls.length;
+    };
+    expect(await checksOf("minute")).toBe(10);
+    expect(await checksOf("hour")).toBe(2);
   });
 
   it("makes a check that the Node timer missed right after the check that took so long", async () => {

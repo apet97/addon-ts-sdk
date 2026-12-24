@@ -1,9 +1,15 @@
-/** The cron trigger of the generated wrangler.toml. It keeps every period that a job can have. */
-export const cronLine = 'crons = ["*/5 * * * *"]';
+/**
+ * The cron trigger of the generated wrangler.toml. It keeps the period of each job of the spec. Each trigger is a
+ * request to the Worker and reads the database, so only a job that runs each minute gets one for each minute.
+ */
+export const cronLine = ({ jobs = {} } = {}) =>
+  Object.values(jobs).some(({ every }) => every === "minute")
+    ? 'crons = ["* * * * *"]'
+    : 'crons = ["*/5 * * * *"]';
 
 const dayMinutes = 1440;
-const periods = { hour: 60, day: dayMinutes };
-/** A job is due when its period ends, and starts less than five minutes after. */
+const periods = { minute: 1, hour: 60, day: dayMinutes };
+/** A job is due when its period ends, and starts less than five minutes and less than another period after. */
 const late = 5;
 
 /** The minutes of a period that a job can have. */
@@ -97,7 +103,7 @@ export function cronAdvice(wrangler, spec) {
         !minutes.size ||
         [...minutes].some((at) =>
           Array.from(
-            { length: late },
+            { length: Math.min(late, period) },
             (_, after) => (at + period + after) % dayMinutes,
           ).every((next) => !minutes.has(next)),
         )
@@ -110,6 +116,6 @@ export function cronAdvice(wrangler, spec) {
       : `the trigger ${place} does not keep the period of ${unkept
           .map(([part, every]) => `${part} (every ${every})`)
           .join(" and ")}`;
-    return `set ${cronLine} in wrangler.toml, because ${reason}`;
+    return `set ${cronLine(spec)} in wrangler.toml, because ${reason}`;
   }
 }

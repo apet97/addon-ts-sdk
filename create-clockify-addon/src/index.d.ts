@@ -214,6 +214,7 @@ type SpecJob = Hook & {
   readonly concurrency?: "parallel" | "one-per-job" | "one-per-workspace";
   /** Start the job once per period for each active installation, counted from the check that started its last run. */
   readonly every?:
+    | "minute"
     | "5 minutes"
     | "10 minutes"
     | "15 minutes"

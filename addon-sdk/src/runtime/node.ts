@@ -7,7 +7,7 @@ import { AddonDefinitionError, type CompiledAddon, type AddonInstance } from "..
 import { errorReporter } from "../define/context";
 import { JobAdmissionTimeoutError } from "../jobs/lifecycle";
 import { DEFAULT_JOB_SHUTDOWN_WAIT_MS } from "../jobs/options";
-import { SCHEDULE_TICK_MS } from "../define/schedules";
+import { scheduleTickMs } from "../define/schedules";
 import { Addon, reportAddonError, type AddonErrorReporter } from "../shared/addon";
 import type { AddonRequest } from "../shared/request";
 import { addStrictTransportSecurity, withResponseHeaders } from "../shared/response-headers";
@@ -209,7 +209,7 @@ export async function serve(
         }
         checking = false;
       };
-      ticker = setInterval(() => void tick(), SCHEDULE_TICK_MS);
+      ticker = setInterval(() => void tick(), scheduleTickMs(app.schedules));
       ticker.unref();
       void tick();
     }

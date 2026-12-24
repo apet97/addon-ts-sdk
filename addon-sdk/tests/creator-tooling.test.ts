@@ -320,6 +320,17 @@ describe("the advice for the triggers in wrangler.toml", () => {
     expect(cronAdvice(wrangler, { jobs: { manual: {} } })).toBeUndefined();
   });
 
+  it("asks for a trigger of each minute only for a job that runs each minute", async () => {
+    const often = { watch: { every: "minute" }, ...jobs };
+    const each = 'crons = ["* * * * *"]';
+    expect(cronAdvice(kept, { jobs: often })).toBe(
+      `set ${each} in wrangler.toml, because the trigger there does not keep the period of jobs.watch (every minute)`,
+    );
+    expect(cronAdvice(`[triggers]\n${each}\n`, { jobs: often })).toBeUndefined();
+    const { at } = await generated({ runtime: "worker", store: "d1", jobs: often });
+    expect(readFileSync(at("wrangler.toml"), "utf8")).toContain(each);
+  });
+
   it("counts the hourly job that the SDK runs for a projection", () => {
     const projections = { entries: { source: "timeEntries", running: false } };
     expect(cronAdvice("", { projections })).toBe("add the cron trigger to wrangler.toml");

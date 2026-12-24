@@ -4,12 +4,14 @@ Add a job with `every` set to a period. Each period the SDK starts it once for e
 
 {{json daily}}
 
-On Node, `serve` checks for due jobs every {{minutes}} minutes. `schedule`: {{schedule}} Give your own call the time for which you planned it, `addon.runSchedules({ now })`. Without `now`, a job can start up to {{margin}} s before its period ends. On Workers, the cron trigger in `wrangler.toml` checks for them: `{{cron}}`. `npm run ready` fails when you change it to a trigger that does not keep the period of each job.
+The shortest period is `minute`, on Node and on Workers. For work that must go on all the time, take a job with this period and store how far each run came. A loop or a timer of your own does not stop at an uninstall, and no test runs it.
+
+On Node, `serve` checks for due jobs every {{minutes}} minutes, and each minute when a job has `every: "minute"`. `schedule`: {{schedule}} Give your own call the time for which you planned it, `addon.runSchedules({ now })`. Without `now`, a job can start up to {{margin}} s before its period ends. On Workers, the cron trigger in `wrangler.toml` checks for them: `{{cron}}`, or `crons = ["* * * * *"]` when a job runs each minute. `npm run ready` fails when you change it to a trigger that does not keep the period of each job.
 
 What a period promises:
 
 - The period counts from the check that started the last run, so an hourly job starts every hour, however long a run takes. A failed or interrupted run counts as a run.
-- A job starts at the first check at or after the end of its period, so it starts less than {{minutes}} minutes late.
+- A job starts at the first check at or after the end of its period, so it starts less than {{minutes}} minutes late, and less than one minute late when a job runs each minute.
 - Processes that share a database count from the same check, and one of them starts the job. Each process reads the clock of its machine. When the clocks of two machines differ, a job can start early by that difference, and by up to {{step}} s when a machine corrects its clock. So keep the clocks in sync.
 - A run that is still open at the end of its period is not started a second time. The next run starts at the first check after it ends.
 - While no process runs, no job starts. After that the job runs once and not once for each missed period. So let a run find its work by reading what is due, and never count runs to measure time.
@@ -31,7 +33,7 @@ The kit's own queries count too: `ctx.clockify` makes some for each request. So 
 
 - Read with one query for all people, not with one query for each.
 - Write a page of rows with one `ctx.fencedAtomic([...])`. Cloudflare counts a batch as one query, however many statements it holds.
-- Give a run a part of the work, such as the 100 people that wait longest, and store what is done. A short period, such as `5 minutes`, does the rest.
+- Give a run a part of the work, such as the 100 people that wait longest, and store what is done. A short period, such as `minute`, does the rest.
 
 The SDK counts with 1,000 queries on both plans: it stops the open run after 850 and starts no more jobs. The run stops at its next request to Clockify or its next call of `ctx.deliver`, `ctx.processRow`, `ctx.fence`, `ctx.fencedAtomic`, `ctx.storage`, `ctx.secrets`, `ctx.store` or `ctx.db`, and ends as `interrupted`. In a `finally` it can still send a few queries, to store how far it came. At the next check the jobs that waited longest start first, so every installation gets its turn, and the log says how many wait. A run that `ctx.deliver`, `ctx.processRow` or a projection moved forward goes on at that check. Any other run starts again after its period, and the log names the job: store how far it came and begin there.
 

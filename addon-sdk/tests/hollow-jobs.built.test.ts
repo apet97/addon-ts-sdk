@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { expect, it } from "vitest";
 import { generated, handlerFile, ready, readinessTimeoutMs } from "./readiness-projects";
 import { noWorker } from "./node-needs";
@@ -147,4 +147,35 @@ it.for(["node", "worker"] as const)(
     expect(found("jobs.schedules")).toMatchObject({ status: "pass" });
     expect(found("jobs.work")).toMatchObject({ status: "pass" });
   },
+);
+
+it(
+  "ends npm test for a scheduled job that goes on by design, and says what to do",
+  async () => {
+    const { directory, at } = await generated({
+      ...base,
+      jobs: { watch: { every: "5 minutes", uses } },
+    });
+    await writeFile(
+      at("src/handlers/jobs.watch.ts"),
+      handlerFile(
+        "Job",
+        "jobs.watch",
+        `for (;;) {\n    ${readUsers}\n    await ctx.sleep(200);\n  }`,
+      ),
+    );
+    const test = await readFile(at("tests/addon.e2e.test.ts"), "utf8");
+    expect(test).toContain("jobLimitMs = 30_000");
+    await writeFile(at("tests/addon.e2e.test.ts"), test.replace("30_000", "1_000"));
+    const { status, stdout } = spawnSync(
+      process.execPath,
+      ["--import", "tsx", "--test", "tests/addon.e2e.test.ts"],
+      { cwd: directory, encoding: "utf8", timeout: 60_000 },
+    );
+    expect(status).toBe(1);
+    expect(stdout).toContain(
+      "The job watch did not end in time. Let each run end and store how far it came. The next run goes on, with every: minute at the soonest.",
+    );
+  },
+  readinessTimeoutMs,
 );

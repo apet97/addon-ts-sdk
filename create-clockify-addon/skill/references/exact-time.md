@@ -1,6 +1,6 @@
 # Act at an exact time
 
-Use this when an add-on must act at a time that a person chose, sooner than the next check of a scheduled job, which can be 5 minutes later.
+Use this when an add-on must act at a time that a person chose, to the second. When it can be up to a minute late, a scheduled job with `every: "minute"` is enough (`scheduled-job.md`).
 
 ```json
 {

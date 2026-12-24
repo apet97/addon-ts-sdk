@@ -2163,6 +2163,10 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 
 ### Added
 
+- A scheduled job can have `every: "minute"`. Then the Node runtime checks for due jobs each minute, and the generated
+  `wrangler.toml` has a cron trigger of each minute. The shortest period was five minutes, so authors whose add-on had to
+  act within a minute wrote a loop of their own, which no test runs and no uninstall stops. The generated end-to-end test
+  now fails after 30 seconds, with what to do, for a scheduled job whose run does not end. It waited without a limit.
 - `npm run deploy -- --config wrangler.test.toml` (`deployAddon({ config })`) deploys a Worker add-on a second time, as
   its own Worker with its own database, so that you can try the next version before customers get it. The file is a copy
   of `wrangler.toml` with other names. The command refuses a file that has the Worker name, a database or the address of
