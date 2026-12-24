@@ -144,7 +144,7 @@ A backup needs the `ADDON_KEY` of its time. Stop the add-on, keep a copy of the 
 
 ### Find why something did not happen
 
-The log line of a failure names the job and the workspace. On Workers, keep `[observability]` with `enabled = true` in `wrangler.toml`, or the log is gone when nobody watches it. Cloudflare keeps it for at most 7 days. The database tells the rest:
+The log line of a failure names the job and the workspace. On Workers, `[observability]` with `enabled = true` in `wrangler.toml` keeps the log. New projects have it. Add it to an older one, or the log is gone when nobody watches it. Cloudflare keeps it for at most 7 days. The database tells the rest:
 
 ```sql
 -- Was the add-on installed and active?
