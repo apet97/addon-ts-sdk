@@ -184,6 +184,15 @@ describe("local Clockify host", { timeout: 300_000 }, () => {
     expect([...answers]).toEqual([200]);
   });
 
+  it("opens a page while it signs the URL of another call", async () => {
+    const host = await started();
+    await host.install();
+    const path = "/components/notes";
+    const [url, page] = await Promise.all([host.url(path), host.page(path)]);
+    expect(new URL(url).pathname).toBe(path);
+    expect(page).toMatchObject({ status: 200, html: expect.stringContaining("<") });
+  });
+
   it("knows the installation that follows an uninstall", async () => {
     const host = await started();
     await host.install();

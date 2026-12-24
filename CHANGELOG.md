@@ -732,9 +732,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
-- The Worker preview of `--workflow preview` leaves the deployed Worker as it is. Its commands list the secrets first and
-  say to set only those that are missing. Before, they told the developer to set `ADDON_KEY` again, and the stored tokens
-  of the deployed Worker became unreadable. The upload command gives the preview its own address. Before, a blocker asked
+- The Worker preview of `--workflow preview` leaves the deployed Worker as it is. Its commands list the secrets first, and
+  each command that sets one says to run it only if the list does not name it. Before, they told the developer to set
+  `ADDON_KEY` again, and the stored tokens of the deployed Worker became unreadable. The upload command gives the preview its own address. Before, a blocker asked
   for it in the project's `wrangler.toml`, and the next `npm run deploy` took it for the address of the Worker. A project
   with `CLOCKIFY_PARENT_ORIGIN` or `DEVELOPER_MODE` under `[vars]` gets one value for each, where wrangler refused the file.
 - The Docker preview of a Node add-on answers on its published port. `serve` listened on 127.0.0.1 of the container, which

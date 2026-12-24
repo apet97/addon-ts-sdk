@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createServer } from "node:http";
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -94,8 +95,9 @@ export async function openHostSession({
     load("@apet97/clockify-addon-sdk/testing"),
   ]);
   const twin = refusalLog();
+  // Takes the request that the emulator makes for `signed`, and no request of another call that runs at the same time.
+  const claim = new AsyncLocalStorage();
   let app;
-  let claim;
   let emulator;
   let outside;
   async function close() {
@@ -127,9 +129,7 @@ export async function openHostSession({
       // The twin's clock stands still, so a limit of requests in one second would hold for the whole session.
       rateLimit: false,
       handler: (request) =>
-        claim && new URL(request.url).searchParams.has("auth_token")
-          ? claim(request)
-          : app.fetchHandler(request),
+        claim.getStore()?.(request) ?? app.fetchHandler(request),
     });
     // The add-on reads the twin's clock, as under checkInvariants. It also ticks, so a wait on it ends.
     const began = Date.now();
@@ -229,18 +229,13 @@ export async function openHostSession({
     /** The signed URL Clockify would open for a component path. */
     async signed(path, options) {
       let url;
-      claim = (request) => {
+      const take = (request) => {
         url = request.url;
         return new Response(null, { status: 204 });
       };
-      try {
-        await emulator.sendComponent(path, {
-          timezone: zone,
-          ...options,
-        });
-      } finally {
-        claim = undefined;
-      }
+      await claim.run(take, () =>
+        emulator.sendComponent(path, { timezone: zone, ...options }),
+      );
       if (!url) throw new Error(`The emulator did not open ${path}.`);
       return url;
     },
