@@ -56,7 +56,7 @@ can match there. An event from Clockify that names the decided state also confir
 without one, unless the entries changed after the approval. The tab shows each complete decision that the add-on did not apply as "Decision recorded, not applied",
 with the reason:
 
-- the timesheet has time or expenses that no approver checks
+- the request has expenses, or time that no approver checks
 - the add-on has no permission to change approval requests (HTTP 401 or 403)
 - the request no longer exists (HTTP 404)
 - the request is no longer pending, after a newer submission or another decision
