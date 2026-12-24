@@ -290,15 +290,21 @@ export function fillWorkspace(clock: FillableWorkspace, uses: readonly string[])
       ...rows(LONG_LIST, (i) => ({ ...policy, id: id("c8", i), name: `Policy ${i + 1}` })),
     );
   const request = table(state, "timeOffRequests").at(0);
+  // Some wait for an answer. The approved ones begin today: a calendar of the days off reads only those.
   if (request && lists("timeOff.list"))
-    table(state, "timeOffRequests").push(
-      ...rows(LONG_LIST, (i) => {
-        const day = new Date(now + (30 + i) * 24 * HOUR).toISOString().slice(0, 10);
-        const period = { start: `${day}T00:00:00Z`, end: `${day}T23:59:59Z` };
-        const timeOffPeriod = { ...(request.timeOffPeriod as Row), period };
-        return { ...request, id: id("c9", i), timeOffPeriod };
-      }),
-    );
+    for (const [statusType, place, from] of [
+      ["PENDING", "c9", 30],
+      ["APPROVED", "ca", 0],
+    ] as const)
+      table(state, "timeOffRequests").push(
+        ...rows(LONG_LIST, (i) => {
+          const day = new Date(now + (from + i) * 24 * HOUR).toISOString().slice(0, 10);
+          const period = { start: `${day}T00:00:00Z`, end: `${day}T23:59:59Z` };
+          const timeOffPeriod = { ...(request.timeOffPeriod as Row), period };
+          const status = { ...(request.status as Row), statusType };
+          return { ...request, id: id(place, i), timeOffPeriod, status };
+        }),
+      );
   // The other half keeps its empty fields, for an add-on that looks for what a record lacks.
   const half = (name: string) => table(state, name).filter((_, i) => i % 2 === 0);
   for (const [name, fields] of Object.entries(LOSABLE))

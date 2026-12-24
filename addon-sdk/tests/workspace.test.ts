@@ -94,6 +94,30 @@ it.each([
   expect(second).toBeGreaterThan(0);
 });
 
+it.each(["PENDING", "APPROVED"])(
+  "gives timeOff.list a second page of the requests that are %s, and the first one of today or later",
+  async (status) => {
+    const { clock } = workspace(["timeOff.list"]);
+    const list = async (page: number) => {
+      const response = await clock.fetch(
+        `${clock.backendUrl}/workspaces/${clock.workspaceId}/time-off/requests`,
+        {
+          method: "POST",
+          headers: { "x-addon-token": clock.authToken, "content-type": "application/json" },
+          body: JSON.stringify({ page, pageSize: 50, statuses: [status] }),
+        },
+      );
+      const text = await response.text();
+      expect(response.status, text).toBe(200);
+      return (JSON.parse(text) as { requests: { status: object }[] }).requests;
+    };
+    const first = await list(1);
+    expect(first).toHaveLength(50);
+    expect(first[0]!.status).toMatchObject({ statusType: status });
+    expect((await list(2)).length).toBeGreaterThan(0);
+  },
+);
+
 // An update that names a part of a record resets the rest. A record without values would hide it.
 const day = "2026-12-22T00:00:00Z";
 const invoice = { number: "INV-1", currency: "USD", issuedDate: day, dueDate: day };
