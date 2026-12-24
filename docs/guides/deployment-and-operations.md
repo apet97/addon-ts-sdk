@@ -214,9 +214,27 @@ ADDON_KEY=<the present key> npm run deploy
 DELETE FROM clockify_installations WHERE workspace_id = ? AND addon_id = ?;
 ```
 
-Backups and logs keep their copies until you delete them. Data that the add-on wrote to Clockify or sent to another service stays there.
+Backups and logs keep their copies until you delete them. On D1, [Time Travel](https://developers.cloudflare.com/d1/reference/time-travel/) is always on and can restore deleted rows for 7 days on the free plan and 30 days on the paid plan. So tell the customer that date. Data that the add-on wrote to Clockify or sent to another service stays there.
 
-**"What do you store about us?":** `AddonInstance.residualData({ workspaceId, addonId })` counts the rows of the workspace in each table. The kit stores the installation with its encrypted tokens, the saved settings, `ctx.storage` and `ctx.secrets` (`clockify_addon_data`), job results (`clockify_job_receipts`), failed webhooks with their content (`clockify_addon_webhook_failures`) and messages to other services (`clockify_addon_deliveries`). Add your own tables, and select each by `workspace_id`.
+**"What do you store about us?":** `AddonInstance.residualData({ workspaceId, addonId })` counts the rows of the workspace in each table. The kit stores the installation with its encrypted tokens, the saved settings, `ctx.storage` and `ctx.secrets` (`clockify_addon_data`), the data, results, refused rows and progress messages of jobs (`clockify_job_subjects`, `clockify_job_receipts`, `clockify_job_rows`, `clockify_addon_job_progress`), failed webhooks with their content (`clockify_addon_webhook_failures`) and messages to other services (`clockify_addon_deliveries`). Add your own tables, and select each by `workspace_id`.
+
+**"What do you store about this person?":** these statements find the person in the tables of the kit. The first `?` is the workspace ID and the second is `%<user ID>%`. Run them again with the name and the email address, because some values have no ID. Add your own tables.
+
+```sql
+-- The person who installed the add-on
+SELECT addon_id, installed_at FROM clockify_installations WHERE workspace_id = ? AND as_user LIKE ?;
+-- ctx.storage, and the names of ctx.secrets. The value of a secret is encrypted.
+SELECT collection, item_key, value_json FROM clockify_addon_data WHERE workspace_id = ? AND item_key || ' ' || value_json LIKE ?;
+SELECT data_json FROM clockify_settings WHERE workspace_id = ? AND data_json LIKE ?;
+SELECT event, failed_at, payload_json FROM clockify_addon_webhook_failures WHERE workspace_id = ? AND payload_json LIKE ?;
+SELECT service, message_id, body FROM clockify_addon_deliveries WHERE workspace_id = ? AND message_id || ' ' || COALESCE(body, '') LIKE ?;
+SELECT id, data_json FROM clockify_job_subjects WHERE workspace_id = ? AND id || ' ' || data_json LIKE ?;
+SELECT kind, started_at, result_json FROM clockify_job_receipts WHERE workspace_id = ? AND result_json LIKE ?;
+SELECT row_key, reason FROM clockify_job_rows WHERE workspace_id = ? AND row_key || ' ' || COALESCE(reason, '') LIKE ?;
+SELECT subject_id, message FROM clockify_addon_job_progress WHERE workspace_id = ? AND message LIKE ?;
+```
+
+**"Delete this person":** do not delete the rows that you found. One value can hold several people, such as the lines of a week, so let the code of the add-on change it. A projection copies the entries of the person again while Clockify has them.
 
 ## Public key rotation
 

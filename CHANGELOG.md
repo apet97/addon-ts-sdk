@@ -740,6 +740,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- The deployment guide answers a customer who asks about one person, names the tables of jobs that can hold data about
+  people, and says that D1 can restore deleted rows for 7 or 30 days.
 - The recipe that ends forgotten timers stores Clockify's reason when Clockify refuses the stop, for example because the
   workspace requires a description. It dropped the reason, so the timer ran on each hour and nobody learned why.
 - The step in the `workflow/invariants.ts` that `create-clockify-addon` writes returns when nobody is free. It acted

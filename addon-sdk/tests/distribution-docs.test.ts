@@ -2,7 +2,12 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { CLOCKIFY_KIT_MIGRATIONS } from "../src/define/kit";
+import { CLOCKIFY_JOB_MIGRATIONS } from "../src/jobs/schema";
+import { CLOCKIFY_SDK_MIGRATIONS } from "../src/stores/schema";
+import { migrate, sql } from "../src/stores/sql";
 import { ciSteps } from "./ci-steps.js";
+import { ownDatabase, postgresUrl } from "./own-database";
 
 describe("published distribution docs", () => {
   const packageRoot = process.cwd();
@@ -399,6 +404,169 @@ describe("published distribution docs", () => {
     expect(marketplaceIndex).toContain("scripts/verify-marketplace-docs.mjs");
     expect(marketplaceIndex).toContain("../docs/how-an-addon-works.md");
   });
+
+  it("says which tables hold data about people, and how long D1 can restore deleted rows", () => {
+    const guide = readFileSync(
+      resolve(repoRoot, "docs/guides/deployment-and-operations.md"),
+      "utf8",
+    );
+    const answers = guide.split("### Answer a customer about data")[1]!.split("\n## ")[0]!;
+    expect(answers).toContain("Time Travel");
+    const [, workspace] = /\*\*"What do you store about us\?":\*\*(.*)/.exec(answers)!;
+    for (const table of [
+      "clockify_job_subjects",
+      "clockify_job_rows",
+      "clockify_addon_job_progress",
+    ])
+      expect(workspace).toContain(table);
+  });
+
+  it.each(["sqlite", ...(postgresUrl ? (["postgres"] as const) : [])] as const)(
+    "finds one person with the statements of the operations guide on %s",
+    async (store) => {
+      const guide = readFileSync(
+        resolve(repoRoot, "docs/guides/deployment-and-operations.md"),
+        "utf8",
+      );
+      const block = /about this person\?":.*?```sql\n(.*?)```/s.exec(guide)![1]!;
+      const statements = block
+        .replace(/^--.*$/gm, "")
+        .split(";")
+        .map((text) => text.trim())
+        .filter(Boolean);
+
+      const db = await ownDatabase(store);
+      for (const [namespace, migrations] of [
+        ["sdk", CLOCKIFY_SDK_MIGRATIONS],
+        ["jobs", CLOCKIFY_JOB_MIGRATIONS],
+        ["kit", CLOCKIFY_KIT_MIGRATIONS],
+      ] as const)
+        await migrate(db, { namespace, migrations });
+      const generation = "00000000-0000-4000-8000-000000000001";
+      const insert = (table: string, row: Record<string, string | number>) =>
+        db.run(
+          sql(
+            `INSERT INTO ${table} (${Object.keys(row).join(", ")}) VALUES (${Object.keys(row)
+              .map(() => "?")
+              .join(", ")})`,
+            Object.values(row),
+          ),
+        );
+      const ann = "64a000000000000000000001";
+      const bob = "64a000000000000000000002";
+      // The same people are in a second workspace, whose rows no answer may show.
+      for (const [workspace, person] of [
+        ["w1", ann],
+        ["w1", bob],
+        ["w2", ann],
+      ] as const) {
+        // An installation belongs to one person, so each person has an add-on here.
+        const id = { workspace_id: workspace, addon_id: `addon-${person}` };
+        const own = `${workspace}-${person}`;
+        const at = { updated_at: 1 };
+        const value = JSON.stringify([{ userId: person, hours: 8 }]);
+        await insert("clockify_installations", {
+          ...id,
+          ...at,
+          addon_user_id: "a",
+          as_user: person,
+          api_url: "https://api.clockify.me/api/v1",
+          auth_token: "encrypted",
+          installed_at: 1,
+          generation,
+        });
+        const data = { ...id, ...at, revision: 1 };
+        await insert("clockify_addon_data", {
+          ...data,
+          collection: "weeks",
+          item_key: "2026-12-07",
+          value_json: value,
+        });
+        await insert("clockify_addon_data", {
+          ...data,
+          collection: "kit/secrets",
+          item_key: `calendar:${person}`,
+          value_json: '"encrypted"',
+        });
+        await insert("clockify_settings", { ...data, generation, data_json: value });
+        await insert("clockify_addon_webhook_failures", {
+          ...id,
+          id: own,
+          path: "/webhooks/entries",
+          event: "NEW_TIME_ENTRY",
+          payload_json: value,
+          attempts: 1,
+          error: "Error",
+          failed_at: 1,
+        });
+        const message = { ...id, ...at, service: "chat", attempt: 1, address: "https://x.example" };
+        const sent = { ...message, sends: 1, may_have_arrived: 0, hold_until: 0 };
+        await insert("clockify_addon_deliveries", {
+          ...sent,
+          message_id: "week-50",
+          body: value,
+          state: "waiting",
+        });
+        // A message that ended has no body, and its ID can still name the person.
+        await insert("clockify_addon_deliveries", {
+          ...sent,
+          message_id: `hello-${person}`,
+          state: "delivered",
+        });
+        const job = { ...id, kind: "import", generation };
+        await insert("clockify_job_subjects", {
+          ...job,
+          ...at,
+          id: own,
+          state: "idle",
+          revision: 1,
+          data_json: value,
+          created_at: 1,
+        });
+        await insert("clockify_job_receipts", {
+          ...job,
+          id: own,
+          subject_id: own,
+          owner: "o",
+          status: "succeeded",
+          started_at: 1,
+          result_json: value,
+        });
+        const row = { ...id, ...at, subject_id: own, generation };
+        await insert("clockify_job_rows", {
+          ...row,
+          row_key: "entry:1",
+          marker: "m",
+          status: "refused",
+          reason: `No user ${person}`,
+        });
+        await insert("clockify_addon_job_progress", {
+          ...row,
+          done: 1,
+          message: `Reads ${person}`,
+        });
+      }
+
+      const counts = [];
+      for (const statement of statements) {
+        const rows = await db.run(sql(statement, ["w1", `%${ann}%`]));
+        // Bob's rows and those of the other workspace stay out.
+        expect(JSON.stringify(rows), statement).not.toMatch(new RegExp(`${bob}|w2`));
+        counts.push([/FROM (\w+)/.exec(statement)![1], rows.length]);
+      }
+      expect(counts).toEqual([
+        ["clockify_installations", 1],
+        ["clockify_addon_data", 2],
+        ["clockify_settings", 1],
+        ["clockify_addon_webhook_failures", 1],
+        ["clockify_addon_deliveries", 2],
+        ["clockify_job_subjects", 1],
+        ["clockify_job_receipts", 1],
+        ["clockify_job_rows", 1],
+        ["clockify_addon_job_progress", 1],
+      ]);
+    },
+  );
 
   it("documents the root, Clockify, and client subpath boundary", () => {
     const architecture = readFileSync(
