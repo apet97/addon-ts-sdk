@@ -737,18 +737,21 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - The guide says that a job of the installation runs after `startTwin` has returned, and that `twin.addPerson` sends
   no webhook.
 - `checkInvariants` tried a refused message in one world only. A job that stops at a refusal on some days, or in some
-  time zones, passed with 20 runs and failed when its seed ran alone. Each seed now tries it.
+  time zones, passed with 20 runs and failed when its seed ran alone. Each seed now tries it. Migration: note the result
+  of each message, and go on with the next one.
 - `checkInvariants` passed when the emulator refused each request of an operation, so no rule had seen what the add-on
   does with an answer. It now fails, and `report.unanswered` names the operations. An operation with one answer stays
-  a warning, and a reason in `untriedWrites` is enough for a write.
+  a warning, and a reason in `untriedWrites` is enough for a write. Migration: give the record or the parameter that the
+  message names. A step adds a complete person with `world.addPerson`.
 - The rule of `checkInvariants` that a page shows names and no IDs also holds for a record that somebody deleted. The
-  page of an add-on that keeps only the ID of a client showed that ID, and the suite passed. Store the name beside the
-  ID, or give the reason in `showsIds`.
+  page of an add-on that keeps only the ID of a client showed that ID, and the suite passed. Migration: store the name
+  beside the ID, or give the reason in `showsIds`.
 - The default fault "the requests of one record fail" also takes a read with POST whose body names one record, such as
-  `reports.summary` for one project. A job that stopped there at the first error passed.
+  `reports.summary` for one project. A job that stopped there at the first error passed. Migration: go over the records
+  with `forEachRecord`.
 - `world.action` of an invariant step with `{ user: undefined }` ran as the installing user, with the rights of an
-  admin. It now throws. `world.random.pick(world.people())` gives nobody when everybody has a running timer: return
-  from the step.
+  admin. It now throws. Migration: `world.random.pick(world.people())` gives nobody when everybody has a running timer.
+  Then return from the step.
 - The worlds of `npm run ready`, of `npm run answers` and of `checkInvariants` have time off for half days, for hours,
   twice on one day, and for the same hours on three days, none of it on a weekend, where Clockify refuses it. An add-on
   that takes each request for whole days shows it there.
@@ -776,8 +779,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - `everyAnswer` of `/testing` ended with a `SyntaxError` for a text that has the time of the run between two commas,
   such as a CSV line.
 - `everyAnswer` of `/testing` broke a sentence of a page where its source had a line break, so a formatter changed the
-  recorded answers. It now holds the lines that a browser shows. Recorded answers can change once: run `npm run
-  answers`.
+  recorded answers. It now holds the lines that a browser shows. Migration: recorded answers can change once. Run
+  `npm run answers`, and read what changed.
 - The workspace of `npm run ready` and of the generated end-to-end test has 51 expenses for an add-on that lists them:
   of three people, one of whom left, with and without a receipt, a note and a project, in a category with a price for
   each unit and in one without. Before, it had none, and ready skipped the forms and the names of an expense page with
