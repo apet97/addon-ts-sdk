@@ -779,6 +779,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   build then deleted `addon-sdk/dist` and stopped.
 - The spec in the skill's recipe for hosted settings declares the operations that its handler calls. The copied recipe did
   not compile, and `--check` refused it. The recipe also says where the file is that the handler imports.
+- `--workflow verify` removes the folder of its invariants run also when the signal that stops it arrives while the file in
+  that folder is written. It sometimes ended with `ENOTEMPTY` and exit code 1.
 - `required-fields-audit` remembers a deleted entry for four days. It forgot one after a day, so the last repeat of an old
   change, which Clockify documents 72 hours after the third, put the deleted entry back on the list. The guides name the
   four documented repeats instead of 24 hours.
