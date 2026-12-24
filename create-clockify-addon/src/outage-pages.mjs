@@ -60,11 +60,11 @@ export async function hiddenFailure(failed, { empty, usual, later }) {
   const shown = await textOf(failed);
   if (shown === undefined) return undefined;
   const { page, emptied } = await empty();
+  if (!emptied.length) return undefined;
   const without = await textOf(page);
   let changing;
   // Most pages that differ here say that Clockify failed, and then they have more words or fewer.
   if (
-    emptied.length &&
     without !== undefined &&
     shown !== without &&
     wordsOf(shown).length === wordsOf(without).length
@@ -74,10 +74,7 @@ export async function hiddenFailure(failed, { empty, usual, later }) {
   }
   // The usual page comes last: a page that keeps what it read has the real rows again then.
   const real = await textOf(await usual());
-  const same =
-    emptied.length > 0 &&
-    without !== undefined &&
-    sameWords(shown, without, changing);
+  const same = without !== undefined && sameWords(shown, without, changing);
   // A page that never shows these rows says nothing wrong without them.
   return same && real !== undefined && !sameWords(real, shown, changing)
     ? emptied

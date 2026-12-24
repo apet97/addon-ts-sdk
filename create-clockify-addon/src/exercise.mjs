@@ -183,6 +183,8 @@ function jobRuns(db, traffic, workspaceId) {
 
 /** Answers that never came: the emulator stops to wait for the add-on after some time. */
 const late = new WeakSet();
+/** A time as Clockify writes it. */
+const inSeconds = (at) => new Date(at).toISOString().replace(/\.\d+Z$/, "Z");
 const answered = (act) =>
   act().catch((error) => {
     if (error?.name !== "TimeoutError") throw error;
@@ -777,6 +779,45 @@ export function createExercise(options) {
     );
   }
 
+  /**
+   * Let each person have finished work a minute ago while `act` runs. The clock is days after the entries of the
+   * workspace then, so a page about today or this week shows none, and nobody sees whether it hides that a read failed.
+   */
+  async function withRecentWork(act) {
+    const { entries } = clock.state;
+    const end = clock.now() - 60_000;
+    const last = new Map(
+      entries
+        .filter(
+          ({ type, timeInterval }) => type === "REGULAR" && timeInterval.end,
+        )
+        .map((entry) => [entry.userId, entry]),
+    );
+    const recent = [...last.values()].map((entry, place) => {
+      const { timeInterval } = entry;
+      const length =
+        Date.parse(timeInterval.end) - Date.parse(timeInterval.start);
+      return {
+        ...entry,
+        id: `5eed${String(place).padStart(20, "0")}`,
+        timeInterval: {
+          ...timeInterval,
+          start: inSeconds(end - length),
+          end: inSeconds(end),
+        },
+      };
+    });
+    entries.push(...recent);
+    try {
+      await act();
+    } finally {
+      for (const entry of recent) {
+        const place = entries.indexOf(entry);
+        if (place >= 0) entries.splice(place, 1);
+      }
+    }
+  }
+
   /** What the pages, views and links did while Clockify failed. */
   const outages = { failures: [], hidden: [], silent: [], reading: 0 };
   /**
@@ -803,33 +844,47 @@ export function createExercise(options) {
     }
     outages.reading++;
     const hiding = { name, statuses: [], emptied: [] };
-    for (const status of [500, 429]) {
+    /** Fail every call, or those of one operation, and say whether the page hid it. */
+    const failing = async (status, only) => {
       const { value: opened, caused } = await expecting(() =>
         traffic.withoutTime(() =>
-          traffic.withOutage(status, () => traffic.during(name, open)),
+          traffic.withOutage(status, () => traffic.during(name, open), only),
         ),
       );
       const page = opened.value;
       // A page that kept what it read before sent nothing that Clockify could refuse.
       const emptied =
-        opened.calls.length &&
+        opened.calls.some(({ operation }) => operation === "outage") &&
         (await hiddenFailure(page, {
-          empty: () => quietly(() => traffic.withoutRecords(open)),
+          empty: () => quietly(() => traffic.withoutRecords(open, only)),
           usual: () => quietly(open),
           later: () => clock.advance(otherTimeMs),
         }));
       if (emptied) {
-        hiding.statuses.push(status);
-        hiding.emptied = emptied;
+        hiding.statuses = [...new Set([...hiding.statuses, status])];
+        hiding.emptied = [...new Set([...hiding.emptied, ...emptied])];
       }
       // The kit answers for a page that did not catch Clockify's error, with a document that says what to do.
-      if (mayBreak || !broke(page)) continue;
-      if (isDocument(page) && !(await crashed(page))) continue;
+      if (mayBreak || !broke(page)) return;
+      if (isDocument(page) && !(await crashed(page))) return;
       const why = late.has(page) ? "no answer in time" : caused[0]?.summary;
       outages.failures.push(
-        `${name.replace("GET ", "")} while Clockify answers ${status}${why ? ` (${why})` : ""}`,
+        `${name.replace("GET ", "")} while Clockify answers ${status}${only ? ` to ${only}` : ""}${why ? ` (${why})` : ""}`,
       );
-    }
+    };
+    const found = outages.failures.length;
+    for (const status of [500, 429]) await failing(status);
+    const read = new Set(
+      before.calls.map(({ operation }) => operation).filter(Boolean),
+    );
+    // While every call fails, a page stops at its first read. What it does with an error of a later one shows only when
+    // that one fails alone.
+    if (
+      read.size > 1 &&
+      !hiding.statuses.length &&
+      outages.failures.length === found
+    )
+      for (const operation of read) await failing(500, operation);
     if (hiding.statuses.length) outages.hidden.push(hiding);
   }
 
@@ -1317,9 +1372,9 @@ export function createExercise(options) {
       await scheduledJobs();
       work();
       lists();
-      await managers();
+      await withRecentWork(managers);
       await wrongInput();
-      await outage();
+      await withRecentWork(outage);
       const stored = secrets.check();
       if (stored) checks.push(stored);
       await messages();

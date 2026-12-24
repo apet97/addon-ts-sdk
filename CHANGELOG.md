@@ -768,6 +768,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- `--ready` finds a page that hides the failure of one read after another one succeeded, such as a page that shows 0.00
+  hours for each person whose entries it could not read. `pages.outage` let all calls fail together, so the page
+  stopped at its first read, and the check said that no page answers as if the workspace had no records. It now lets the
+  calls of one operation at a time fail too, and each person has worked today while it looks.
 - The `docker run` command of `--workflow preview` keeps the SQLite file in a volume named after the add-on,
   `<key>-data`. Each add-on got the volume `addon-data`, so two on one Docker host used one database, and the uninstall
   of one deleted the customer's rows of the other. An add-on that runs with `addon-data` alone keeps its data there:

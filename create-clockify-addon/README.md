@@ -755,7 +755,8 @@ that a tool can read. The checks are:
   that a page shows, all wrong together and each one alone.
   Another answer, such as 503 with a reason, passes.
 - `pages.outage`: each page opens while every call to Clockify answers 500, and
-  while it answers 429. The kit answers for a page that lets Clockify's error
+  while it answers 429. It also opens while only the calls of one operation fail,
+  once for each operation that it calls. The kit answers for a page that lets Clockify's error
   through, with a page that says what happened. A page that answers HTTP 500
   without a document, or nothing, fails. A page also fails when it catches the
   error and shows no records: its text is then the same as in a workspace
