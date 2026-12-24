@@ -222,3 +222,36 @@ test("on Wednesday 300 open timesheets fit, also when Clockify names each person
     [person(0).id],
   );
 });
+
+test("on Wednesday 1,000 open timesheets take some runs, and the manager of the last one gets the message too", async (t) => {
+  const many = Array.from({ length: 1000 }, (_, index) => person(index + 1));
+  const all = many.map(({ id }) => id);
+  const { slack, runs } = await startWorker(t, {
+    now: "2026-12-23T08:55:00Z",
+    seed: {
+      users: [
+        person(2001, { roles: [managerByGroup(OTHER, ...all)] }),
+        person(2002, {
+          roles: [
+            {
+              role: "TEAM_MANAGER",
+              entities: [{ id: all.at(-1), source: null }],
+            },
+          ],
+        }),
+        ...many,
+      ],
+      approvals: all.map((id, index) =>
+        timesheet(index, id, "2026-12-14", "2026-12-20"),
+      ),
+    },
+  });
+  await runs("2026-12-23T09:00:00Z", 5);
+  assert.deepEqual(
+    slack.messages.map(({ to, text }) => `${to} ${text}`).sort(),
+    [2001, 2002].map(
+      (number) =>
+        `${person(number).id} Timesheets wait for your approval in Clockify.`,
+    ),
+  );
+});

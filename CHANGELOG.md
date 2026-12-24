@@ -761,6 +761,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- `approval-nudges` reminds the managers on Wednesday also when more than about 850 people have open timesheets and
+  Clockify names the managers of one person only, because somebody is team manager of a user group. Each run stopped
+  before the limit of D1 and the next one started again with the first person, so nobody got a message. A run now asks
+  for 300 people and keeps the answers for that day, and the next runs ask for the others.
 - `approval-nudges` sends no reminder to somebody who submitted while a manager approves another timesheet. With more
   than 200 open timesheets, each approval during a read moved the list up, and a request on the edge of a page was on
   neither page. The job now reads the pages again from the last one to the first, as client-approval does.
