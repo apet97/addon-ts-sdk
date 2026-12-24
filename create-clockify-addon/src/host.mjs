@@ -8,6 +8,7 @@ import { finished, pipeline } from "node:stream/promises";
 import { launchBrowser } from "./browser.mjs";
 import { jobsEnded } from "./job-runs.mjs";
 import { memoryCodec } from "./link-pages.mjs";
+import { fits } from "./tested-routes.mjs";
 
 export const HOST_ROLES = Object.freeze([
   "owner",
@@ -26,7 +27,7 @@ export const HOST_PLANS = Object.freeze([
   "ENTERPRISE",
 ]);
 export const HOST_THEMES = Object.freeze(["DEFAULT", "DARK"]);
-export const servicePath =
+const servicePath =
   /^\/(?:api\/v1|report\/v1|pto|locations|screenshots)(?:\/|$)/;
 const loopbackHost = /^(?:127\.\d+\.\d+\.\d+|localhost|\[::1\])$/;
 const jwt = /eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,}/g;
@@ -124,6 +125,8 @@ export async function openHostSession({
       ...(scenarios && { scenarios }),
       // As checkInvariants runs the twin, so the host accepts the calls the invariants accept.
       decisions,
+      // The twin's clock stands still, so a limit of requests in one second would hold for the whole session.
+      rateLimit: false,
       handler: (request) =>
         claim && new URL(request.url).searchParams.has("auth_token")
           ? claim(request)
@@ -199,8 +202,17 @@ export async function openHostSession({
   const zone = timeZone ?? "UTC";
   const identity = {
     workspaceId: emulator.workspaceId,
-    addonId: emulator.addonId,
+    // Clockify gives a reinstalled add-on a new ID.
+    get addonId() {
+      return emulator.addonId;
+    },
   };
+  // The add-on may use a path that also starts one of Clockify's services, such as /pto. Its page and the calls of that page go to the add-on.
+  const routes = app.getRegisteredRequests();
+  const own = ({ method }, pathname) =>
+    routes.some(
+      (route) => route.method === method && fits(route.path, pathname),
+    );
   return {
     role,
     plan,
@@ -233,10 +245,10 @@ export async function openHostSession({
       if (!url) throw new Error(`The emulator did not open ${path}.`);
       return url;
     },
-    /** Route a browser or HTTP request: Clockify services to the emulator, the rest to the add-on. */
+    /** Route a browser or HTTP request: the add-on's routes to the add-on, Clockify's services to the emulator, the rest to the add-on. */
     route(request) {
       const { pathname } = new URL(request.url);
-      if (servicePath.test(pathname))
+      if (servicePath.test(pathname) && !own(request, pathname))
         return request.headers.get("x-addon-token")
           ? emulator.fetch(request)
           : Response.json(
@@ -942,16 +954,7 @@ export async function startLocalHost(options) {
   );
   let origin;
   let browser;
-  try {
-    await new Promise((done, fail) =>
-      server.once("error", fail).listen(port, "127.0.0.1", done),
-    );
-    origin = `http://127.0.0.1:${server.address().port}`;
-  } catch (error) {
-    restore();
-    throw error;
-  }
-  const { manifest } = await addon.compile({ publicOrigin: origin });
+  let manifest;
   async function open() {
     session = await openHostSession({
       load,
@@ -971,6 +974,11 @@ export async function startLocalHost(options) {
     });
   }
   try {
+    await new Promise((done, fail) =>
+      server.once("error", fail).listen(port, "127.0.0.1", done),
+    );
+    origin = `http://127.0.0.1:${server.address().port}`;
+    ({ manifest } = await addon.compile({ publicOrigin: origin }));
     await open();
   } catch (error) {
     server.close();
@@ -1148,8 +1156,12 @@ export async function startLocalHost(options) {
      * `act` receives the page: click, fill, text, evaluate and waitFor.
      */
     async screenshot(path, { file, width, height, theme, act, waitFor } = {}) {
-      browser ??= await launchBrowser({ executable: chrome });
-      const page = await browser.newPage({ width, height });
+      // The promise, not its result: screenshots that start together share one Chrome.
+      browser ??= launchBrowser({ executable: chrome }).catch((error) => {
+        browser = undefined;
+        throw error;
+      });
+      const page = await (await browser).newPage({ width, height });
       try {
         await page.goto(
           await session.signed(path, theme ? { theme } : undefined),
@@ -1219,7 +1231,7 @@ export async function startLocalHost(options) {
     },
     async close() {
       try {
-        await browser?.close();
+        await (await browser?.catch(() => undefined))?.close();
         await session?.close();
       } finally {
         session = undefined;

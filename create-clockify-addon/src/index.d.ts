@@ -1282,6 +1282,8 @@ export function startAddonTunnel(options: {
     handle(request: Request): Promise<Response>;
     close(): Promise<unknown>;
   }>;
+  /** Stops the add-on and the connector, also while they start: the call then rejects with the reason of the signal. */
+  readonly signal?: AbortSignal;
 }): Promise<{
   readonly key: string;
   readonly url: string;
@@ -1289,7 +1291,10 @@ export function startAddonTunnel(options: {
   readonly tunnel: string;
   readonly stopped: Promise<{
     readonly child: "add-on" | "cloudflared";
+    /** The exit code, or null for a process that a signal ended. */
     readonly code: number | null;
+    /** The signal that ended the process, such as SIGKILL, or null. */
+    readonly signal: string | null;
   }>;
   close(): Promise<void>;
 }>;

@@ -14,7 +14,6 @@ import {
   hideSecrets,
   openHostSession,
   respond,
-  servicePath,
   toRequest,
 } from "./host.mjs";
 
@@ -117,10 +116,12 @@ export async function main(load, port) {
   }
 
   async function open({ role, plan, currency, timeZone }) {
-    const [{ addon }, fixtures] = await Promise.all([
-      import(file("src/generated/addon.ts")),
-      import(file("src/generated/fixtures.ts")),
-    ]);
+    const [{ addon }, { webhookExamples }, { exampleDeliveries }] =
+      await Promise.all([
+        import(file("src/generated/addon.ts")),
+        import(file("src/generated/fixtures.ts")),
+        load("@apet97/clockify-addon-sdk/testing"),
+      ]);
     const storage = await database(target.store, load);
     if (storage.skip)
       throw new Error(storage.skip.replace("the runtime checks", "the Studio"));
@@ -149,10 +150,18 @@ export async function main(load, port) {
       await storage.close?.();
       throw error;
     }
+    const { state } = session.emulator;
     return {
       ...session,
       secret,
-      fixtures,
+      // About a record of the workspace where it has one, or a handler that reads the record finds none. The page
+      // draws a changed example again, over the edit of the developer, so they stay the same for the whole session.
+      webhooks: webhookExamples.map((example) => ({
+        ...example,
+        payload:
+          exampleDeliveries(example.event, example.payload, state).at(-1)
+            ?.payload ?? example.payload,
+      })),
       async close() {
         try {
           await session.close();
@@ -175,7 +184,7 @@ export async function main(load, port) {
   }
 
   async function state() {
-    const { emulator, app, identity, fixtures } = session ?? {};
+    const { emulator, app, identity, webhooks } = session ?? {};
     const secrets = session ? [session.secret, emulator.authToken] : [];
     return {
       boot,
@@ -200,7 +209,7 @@ export async function main(load, port) {
       pages,
       settings:
         typeof manifest.settings === "object" ? manifest.settings : undefined,
-      webhooks: fixtures?.webhookExamples ?? [],
+      webhooks: webhooks ?? [],
       schedules: app?.schedules ?? [],
       users: emulator?.state.users.map(({ id, name }) => ({ id, name })) ?? [],
       installation: hide(
@@ -407,12 +416,7 @@ export async function main(load, port) {
     }
     if (!session)
       return reply({ message: failure ?? "The add-on is not running." }, 503);
-    const request = toRequest(incoming, origin);
-    if (servicePath.test(url.pathname))
-      return incoming.headers["x-addon-token"]
-        ? session.emulator.fetch(request)
-        : reply({ message: "Send the add-on token in X-Addon-Token." }, 403);
-    const response = await session.app.fetchHandler(request);
+    const response = await session.route(toRequest(incoming, origin));
     if (pages.some(({ path }) => path === url.pathname))
       note(`Page ${url.pathname}`, response.status);
     return response;

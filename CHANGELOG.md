@@ -787,7 +787,7 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   such as a CSV line.
 - `everyAnswer` of `/testing` broke a sentence of a page where its source had a line break, so a formatter changed the
   recorded answers. It now holds the lines that a browser shows. Recorded answers can change once: run `npm run
-  answers`.
+answers`.
 - The workspace of `npm run ready` and of the generated end-to-end test has 51 expenses for an add-on that lists them:
   of three people, one of whom left, with and without a receipt, a note and a project, in a category with a price for
   each unit and in one without. Before, it had none, and ready skipped the forms and the names of an expense page with
@@ -877,6 +877,36 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   `MONDAY`, as Clockify answers (recorded). A suite failed the job that read `memberProfiles.get` and passed the one that
   read `users.list`, which is wrong for everybody whose week starts on another day.
 - `E_SPEC_SCHEMA` for a wrong ID prints the pattern of the ID, and the spec reference shows each pattern that differs.
+- The Worker preview of `--workflow preview` leaves the deployed Worker as it is. Its commands list the secrets first and
+  say to set only those that are missing. Before, they told the developer to set `ADDON_KEY` again, and the stored tokens
+  of the deployed Worker became unreadable. The upload command gives the preview its own address. Before, a blocker asked
+  for it in the project's `wrangler.toml`, and the next `npm run deploy` took it for the address of the Worker. A project
+  with `CLOCKIFY_PARENT_ORIGIN` or `DEVELOPER_MODE` under `[vars]` gets one value for each, where wrangler refused the file.
+- The Docker preview of a Node add-on answers on its published port. `serve` listened on 127.0.0.1 of the container, which
+  Docker does not reach. `serve` reads its listen address from `LISTEN_HOST`, which the Dockerfile of
+  `--workflow preview` sets to 0.0.0.0. The default stays 127.0.0.1. A variable of an add-on cannot have this name.
+- `--workflow propose` formats `workflow/request.md`, as it does the invariants. Before, `npm run format` changed an untidy
+  request after the approval, and a person had to approve the same words again.
+- The settings form of Add-on Studio shows the values that the add-on has stored, also after a restart, a change of the
+  role or a reload of the page. Before, it showed the defaults or the values of the session before, and saving one field
+  wrote the others too. The form takes a fraction such as 7.5. It keeps a stored secret that it does not show.
+- The webhook examples of Add-on Studio are about a record of its workspace, so a handler that reads the record finds it.
+  Before, Send gave a correct add-on a 500, or tested nothing.
+- The local host and Add-on Studio have no limit of requests in one second. The twin's clock stands still there, so the
+  51st request of a session got a 429, and so did each one after it, until the host started again.
+- The local host and the Studio show an add-on page at `/pto`, `/locations` or `/screenshots`. Before, the emulator took
+  these paths, and `--host` reported 200 for a page whose screenshot showed a 403.
+- After an uninstall and a new installation, `state()` of the local host and the Studio's stored state show the new
+  installation. Before, they said that nothing is installed.
+- `startLocalHost` closes its server and gives `fetch` back when the add-on does not compile, so a test run ends and shows
+  the error. The first screenshots taken in parallel share one Chrome. Before, the second one stayed open after `close()`,
+  and the process did not end.
+- `create-clockify-addon --tunnel` no longer says that the new add-on is live while an older process of it answers. It
+  refuses a port that is in use, and it stops at once when the add-on or cloudflared ends during the start. When a signal
+  such as SIGKILL ends one of them, the command closes the rest and names the signal. Before, it waited forever, and
+  Ctrl+C did not end it. SIGTERM during the start stops the add-on and cloudflared too. An account without a tunnel gets
+  the command that makes one, not a `TypeError`. `startAddonTunnel` takes a `signal`, and `stopped` also gives the signal
+  that ended the process.
 - A page that cannot show says why. Somebody whose token expired, who is no admin, or whose add-on is not active saw raw
   JSON or an empty frame. A page opened in Clockify now shows one sentence, with the same status. A request of the
   page's script still gets JSON.
@@ -941,7 +971,7 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   address. It refuses before its first change when it cannot read a value, and says when it deploys for a developer
   workspace.
 - A project that starts from a request alone names a command for the shapes that works in a checkout of the kit: `npm
-  run local:new`. Before, it named an `npx` command for packages that npm does not have.
+run local:new`. Before, it named an `npx` command for packages that npm does not have.
 - `npm run spec:check -- --strict`, and so `npm run verify`, fails when an operation needs a higher plan than
   `minimalSubscriptionPlan`. Before, only `npm run ready` said so.
 - `source.logging` finds a log call that goes over more than one line, and `source.hosts` accepts the addresses of the

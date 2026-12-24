@@ -58,10 +58,18 @@ export function workerVar(toml, name, unread) {
   return undefined;
 }
 
-/** The file with this variable in its one [vars] table. */
+/** The file with this variable in its one [vars] table, or without it when `value` is undefined. */
 export function withWorkerVar(toml, name, value) {
   const added = `${name} = ${JSON.stringify(value)}`;
   const place = varsPlace(toml);
+  if (value === undefined)
+    return place
+      ? toml.slice(0, place.from) +
+          toml
+            .slice(place.from, place.to)
+            .replace(new RegExp(line(name) + ".*\\n?", "m"), "") +
+          toml.slice(place.to)
+      : toml;
   if (!place) return `${toml.trimEnd()}\n\n[vars]\n${added}\n`;
   const lines = toml.slice(place.from, place.to);
   const old = new RegExp(line(name) + ".*$", "m");

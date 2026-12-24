@@ -832,13 +832,11 @@ function requireDecisions(decisions) {
 /** Write workflow/PROPOSAL.md from the request, the spec and the invariants. Returns the digest an approval binds. */
 export async function proposeAddon({ directory = "." } = {}) {
   const target = resolve(directory);
-  // Format the invariants first, so the project's format check never changes an approved file.
-  const invariants = await read(target, workflowFiles.invariants);
-  if (invariants?.trim())
-    await writeFile(
-      join(target, workflowFiles.invariants),
-      await formatted(workflowFiles.invariants, invariants),
-    );
+  // Format these two first, so the project's format check never changes an approved file. The spec is hashed by content.
+  for (const name of [workflowFiles.request, workflowFiles.invariants]) {
+    const text = await read(target, name);
+    if (text?.trim()) await put(target, name, text);
+  }
   const result = await draft(target);
   if (result.missing)
     refuse(
@@ -1437,7 +1435,8 @@ export async function bundleAddon(target, out, spec) {
 }
 
 /**
- * The project's wrangler.toml, pointed at the built bundle, with `vars` added to its one [vars] table.
+ * The project's wrangler.toml, pointed at the built bundle, with `vars` in its one [vars] table in place of its own
+ * values for these names. A name without a value is taken out.
  */
 export function workerConfig(wrangler, entry, vars = {}) {
   // Top-level keys must come before the first table, so no_bundle goes right after main.
@@ -1496,12 +1495,15 @@ export async function buildPreview({ directory = ".", dryRun = false } = {}) {
         `wrangler.toml has the placeholder of the D1 database ID. Run npx wrangler d1 create ${name ?? "<name>"} and write the ID that it prints there. This is the database for the preview.`,
       );
     }
-    // The Worker serves its manifest only with an https PUBLIC_BASE_URL, which is the preview URL.
-    const url = workerVar(wrangler, "PUBLIC_BASE_URL", () => undefined);
-    if (!url?.startsWith("https://"))
-      blockers.push(
-        'Set PUBLIC_BASE_URL = "https://<preview URL>" under [vars] in wrangler.toml. The preview URL is https://preview-<name>.<workers.dev subdomain>.workers.dev.',
-      );
+    // PUBLIC_BASE_URL in wrangler.toml is the address of the deployed Worker, and npm run deploy keeps it. The upload
+    // gets the address of the preview in its command, so it never stands in the project.
+    const name = tomlText(wrangler, "name") ?? "<name>";
+    const [, deployed, subdomain] =
+      /^https:\/\/([^./]+)\.([a-z0-9-]+)\.workers\.dev\/?$/.exec(
+        workerVar(wrangler, "PUBLIC_BASE_URL", () => undefined) ?? "",
+      ) ?? [];
+    const account = deployed === name ? subdomain : undefined;
+    const url = `https://preview-${name}.${account ?? "<subdomain>"}.workers.dev`;
     for (const { name } of variables.filter((item) => !isWorkerSecret(item)))
       if (!setsName(wrangler, name))
         blockers.push(`Set ${name} under [vars] in wrangler.toml.`);
@@ -1510,10 +1512,13 @@ export async function buildPreview({ directory = ".", dryRun = false } = {}) {
       workerConfig(wrangler, entry, {
         CLOCKIFY_PARENT_ORIGIN: "https://developer.clockify.me",
         DEVELOPER_MODE: "true",
+        PUBLIC_BASE_URL: undefined,
       }),
     );
     files.push("wrangler.toml");
     deploy = [
+      `npx wrangler secret list --config ${previewFolder}/wrangler.toml`,
+      "Set only the secrets that this list does not name. A Worker that does not exist yet has none. Never replace the ADDON_KEY of a deployed Worker: nothing can read its stored tokens then.",
       ...[
         "ADDON_KEY",
         ...variables.filter(isWorkerSecret).map(({ name }) => name),
@@ -1521,7 +1526,8 @@ export async function buildPreview({ directory = ".", dryRun = false } = {}) {
         (name) =>
           `npx wrangler secret put ${name} --config ${previewFolder}/wrangler.toml`,
       ),
-      `npx wrangler versions upload --config ${previewFolder}/wrangler.toml --preview-alias preview`,
+      `npx wrangler versions upload --config ${previewFolder}/wrangler.toml --preview-alias preview --var "PUBLIC_BASE_URL:${url}"`,
+      `Then add ${url}/manifest in the developer workspace's Developer Portal.${account ? "" : " <subdomain> is the workers.dev subdomain of the Cloudflare account."}`,
     ];
   } else {
     await writeFile(
@@ -1529,6 +1535,7 @@ export async function buildPreview({ directory = ".", dryRun = false } = {}) {
       `FROM node:24-slim
 WORKDIR /app
 COPY ${entry} manifest.json ./
+# Docker sends the published port to the network of the container, not to its loopback.
 ENV NODE_ENV=production PORT=8080 LISTEN_HOST=0.0.0.0
 EXPOSE 8080
 # Set PUBLIC_BASE_URL, CLOCKIFY_PARENT_ORIGIN, DEVELOPER_MODE, ADDON_KEY${variables.map(({ name }) => `, ${name}`).join("")} and ${spec.store === "postgres" ? "DATABASE_URL" : spec.store === "sqlite" ? "DATABASE_PATH (on a volume)" : "ALLOW_EPHEMERAL_STORAGE"} at run time.

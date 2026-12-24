@@ -431,6 +431,18 @@ describe("request-to-add-on workflow", { timeout: 300_000 }, () => {
     }
   });
 
+  it("formats the request before a person approves it, so npm run format does not void the approval", async () => {
+    const { directory, at } = await started();
+    await writeFile(at("addon.spec.json"), JSON.stringify(spec));
+    await writeFile(at("workflow/invariants.ts"), invariants);
+    await writeFile(at("workflow/request.md"), "# Request\nTag every short entry.\n* once");
+    await proposeAddon({ directory });
+    await approveAddon({ directory, by: "Reviewer", unattended: true });
+    for (const name of ["addon.spec.json", "workflow/request.md", "workflow/invariants.ts"])
+      await writeFile(at(name), await format(await readFile(at(name), "utf8"), { filepath: name }));
+    await expect(generateApprovedAddon({ directory })).resolves.toMatchObject({ directory });
+  });
+
   it("names each step in the CLI and refuses options that do not belong to it", () => {
     const unknown = spawnSync(process.execPath, [creatorBin, "--workflow", "ship"], {
       encoding: "utf8",
@@ -479,21 +491,28 @@ describe("request-to-add-on workflow", { timeout: 300_000 }, () => {
       "Verification has not passed for the approved files and the current code. Run --workflow verify until it passes.",
       "The approval by Reviewer was recorded unattended (--unattended), so no person confirmed it at a terminal. Have a person run --workflow approve at a terminal before deploying.",
       "wrangler.toml has the placeholder of the D1 database ID. Run npx wrangler d1 create tag-short-entries and write the ID that it prints there. This is the database for the preview.",
-      'Set PUBLIC_BASE_URL = "https://<preview URL>" under [vars] in wrangler.toml. The preview URL is https://preview-<name>.<workers.dev subdomain>.workers.dev.',
     ]);
-    expect(preview.deploy.at(-1)).toBe(
-      "npx wrangler versions upload --config dist/preview/wrangler.toml --preview-alias preview",
-    );
+    // The Worker can be deployed already, with a key that nobody saw. Another one makes its stored tokens unreadable.
+    expect(preview.deploy).toEqual([
+      "npx wrangler secret list --config dist/preview/wrangler.toml",
+      expect.stringMatching(/^Set only the secrets that this list does not name\./),
+      "npx wrangler secret put ADDON_KEY --config dist/preview/wrangler.toml",
+      'npx wrangler versions upload --config dist/preview/wrangler.toml --preview-alias preview --var "PUBLIC_BASE_URL:https://preview-tag-short-entries.<subdomain>.workers.dev"',
+      expect.stringContaining(
+        "https://preview-tag-short-entries.<subdomain>.workers.dev/manifest in the developer",
+      ),
+    ]);
     const wrangler = await readFile(at("dist/preview/wrangler.toml"), "utf8");
     expect(wrangler.indexOf("no_bundle = true")).toBeLessThan(wrangler.indexOf("["));
     expect(wrangler).toContain('main = "worker.js"');
 
-    // The project's own [vars] table, with the preview URL, is joined rather than repeated.
+    // The project of a Worker that npm run deploy put into the production app. Its [vars] table is joined rather than
+    // repeated, with one value for each name, and its address is not that of the preview.
     const project = await readFile(at("wrangler.toml"), "utf8");
     await writeFile(
       at("wrangler.toml"),
       project.replace("00000000-0000-0000-0000-000000000000", "preview-db") +
-        '\n[vars]\nPUBLIC_BASE_URL = "https://preview-tag.example.workers.dev"\n',
+        '\n[vars]\nPUBLIC_BASE_URL = "https://tag-short-entries.example.workers.dev"\nCLOCKIFY_PARENT_ORIGIN = "https://app.clockify.me"\nDEVELOPER_MODE = "false"\nOTHER = "kept"\n',
     );
     const ready = await buildPreview({ directory });
     expect(ready.blockers).toEqual([
@@ -503,7 +522,15 @@ describe("request-to-add-on workflow", { timeout: 300_000 }, () => {
     const joined = await readFile(at("dist/preview/wrangler.toml"), "utf8");
     expect(joined.match(/^\[vars\]/gm)).toHaveLength(1);
     expect(joined).toContain(
-      '[vars]\nCLOCKIFY_PARENT_ORIGIN = "https://developer.clockify.me"\nDEVELOPER_MODE = "true"\nPUBLIC_BASE_URL = "https://preview-tag.example.workers.dev"',
+      '[vars]\nCLOCKIFY_PARENT_ORIGIN = "https://developer.clockify.me"\nDEVELOPER_MODE = "true"\nOTHER = "kept"\n',
     );
+    expect(joined.match(/^(?:CLOCKIFY_PARENT_ORIGIN|DEVELOPER_MODE|PUBLIC_BASE_URL)\b/gm)).toEqual([
+      "CLOCKIFY_PARENT_ORIGIN",
+      "DEVELOPER_MODE",
+    ]);
+    expect(ready.deploy.slice(-2)).toEqual([
+      'npx wrangler versions upload --config dist/preview/wrangler.toml --preview-alias preview --var "PUBLIC_BASE_URL:https://preview-tag-short-entries.example.workers.dev"',
+      "Then add https://preview-tag-short-entries.example.workers.dev/manifest in the developer workspace's Developer Portal.",
+    ]);
   });
 });

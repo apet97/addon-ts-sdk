@@ -165,6 +165,8 @@ describe("add-on studio", () => {
       ).toBe(400);
 
       const [example] = first.webhooks;
+      // The example is about an entry of the workspace, so a handler that reads the entry finds it.
+      expect(first.users.map(({ id }: { id: string }) => id)).toContain(example.payload.userId);
       const delivery = {
         kind: "webhook",
         event: example.event,
@@ -200,6 +202,7 @@ describe("add-on studio", () => {
       expect(await act({ kind: "lifecycle", type: "INSTALLED" })).toMatchObject({
         body: { status: "204" },
       });
+      expect((await state()).installation).toMatchObject({ authToken: "[redacted]" });
       expect(await act({ kind: "status", status: "PAUSED" })).toMatchObject({ status: 400 });
       expect(await act({ kind: "verify" }, "https://example.com")).toMatchObject({ status: 403 });
       expect(await statusFor(origin, "example.com")).toBe(421);

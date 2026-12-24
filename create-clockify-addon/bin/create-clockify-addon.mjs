@@ -2,6 +2,7 @@
 import { parseArgs } from "node:util";
 import { appendFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
+import { constants } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
 import { nodeNotice } from "../src/node-version.mjs";
@@ -46,6 +47,7 @@ const { openLine, openQuestions, whoAnswers } =
 const { shownFile, verifyProject } = await import("../src/last-verify.mjs");
 const { complete, plantedCheck, provesMiss } =
   await import("../src/planted/report.mjs");
+const { stopSignals } = await import("../src/project-tools.mjs");
 const { shapes } = await import("../src/shapes.mjs");
 const { planRule } = await import("../src/spec-rules.mjs");
 const { counted } = await import("../src/text.mjs");
@@ -456,30 +458,36 @@ try {
       throw new Error(
         "Use --tunnel with at most one directory, --tunnel-name and --port.",
       );
+    // A signal stops the add-on and cloudflared too, also while they start. A second one ends this process at once.
+    const stop = new AbortController();
+    let stoppedBy;
+    for (const signal of stopSignals)
+      process.once(signal, () => {
+        stoppedBy ??= signal;
+        stop.abort();
+      });
     const served = await startAddonTunnel({
       directory: positionals[0],
       hostname: values.tunnel,
       tunnel: values["tunnel-name"],
       port,
       onRequest: (line) => console.log(JSON.stringify(line)),
+      signal: stop.signal,
+    }).catch((error) => {
+      if (!stoppedBy) throw error;
+      process.exit(128 + constants.signals[stoppedBy]);
     });
     console.log(
       `Add-on ${served.key} is live at ${served.url} through tunnel ${served.tunnel}.\n` +
         `Install it by link in the developer workspace: ${served.manifestUrl}\nPress Ctrl+C to stop.`,
     );
-    let stopping = false;
-    const stop = () => {
-      stopping = true;
-      return served.close().then(() => process.exit(0));
-    };
-    process.once("SIGINT", stop);
-    process.once("SIGTERM", stop);
     const ended = await served.stopped;
+    await served.close();
     // Ctrl+C reaches the add-on and cloudflared too; only an exit on its own is an error.
-    if (!stopping) {
-      await served.close();
-      throw new Error(`The ${ended.child} stopped (${ended.code}).`);
-    }
+    if (stoppedBy) process.exit(0);
+    throw new Error(
+      `The ${ended.child} stopped (${ended.code ?? ended.signal}).`,
+    );
   } else if (values.host) {
     const allowed = [
       "host",

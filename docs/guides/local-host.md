@@ -78,7 +78,8 @@ npx create-clockify-addon . --tunnel addons.example.com
 It needs `cloudflared` logged in, a named tunnel (the hostname's first label, or
 `--tunnel-name`) with its credentials in `~/.cloudflared` and a DNS route from the hostname to it
 (`cloudflared tunnel route dns <name> <hostname>`). It refuses a tunnel that already has a
-connector. The add-on runs as `npm start` would, in developer mode for `developer.clockify.me`, with
+connector, and a port that another process uses: `--port`, 8788 by default, or the next one, on which
+the add-on listens. The add-on runs as `npm start` would, in developer mode for `developer.clockify.me`, with
 `PUBLIC_BASE_URL` set to the hostname. Unless `.env` sets them, the token key and a SQLite store
 are kept in `~/.clockify-addon-tunnel/<key>/`, so an installation survives restarts.
 An add-on for Cloudflare Workers does not run this way. Put it on its own hostname with `--deploy`.
@@ -152,3 +153,6 @@ answered from the behaviour model's observed outcomes for that role and plan. A 
 any evidence answers 501, so pick a role and plan that the operations you use were recorded with, or
 treat the 501 as a gap to record. `state().refusals` and the report's `refusals` list each such
 request. `openHostSession({ decisions: "recorded" })` allows only recorded answers.
+
+The host has no limit of requests in one second, because the twin's clock moves only with `advance`.
+`checkInvariants` tries the add-on against Clockify's 429.

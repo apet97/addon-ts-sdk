@@ -71,6 +71,20 @@ describe("Node runtime", { timeout: 20000 }, () => {
     runMixedConsumer(dir);
   });
 
+  it.each([
+    [undefined, {}, "127.0.0.1"],
+    [undefined, { LISTEN_HOST: "0.0.0.0" }, "0.0.0.0"],
+    ["127.0.0.1", { LISTEN_HOST: "0.0.0.0" }, "127.0.0.1"],
+  ])("listens with the host %s and %j on %s", async (host, bindings, address) => {
+    const app = await serve(defineAddon({ ...definition, store: "memory" }), {
+      port: 0,
+      host,
+      env: { ...local, ...bindings },
+    });
+    onTestFinished(() => app.close());
+    expect(app.server.address()).toMatchObject({ address });
+  });
+
   it("preserves trusted request IDs before the Node runtime dispatches", async () => {
     const app = await serve(defineAddon(definition), {
       env: local,

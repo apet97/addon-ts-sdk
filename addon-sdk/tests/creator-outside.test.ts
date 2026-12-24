@@ -802,9 +802,9 @@ describe("the proposal", () => {
         expect(preview.deploy.join("\n")).toContain(`-e ${name} `);
         expect(await readFile(join(directory, "dist/preview/Dockerfile"), "utf8")).toContain(name);
       }
-      // A published port does not reach the loopback address of the container.
-      expect(await readFile(join(directory, "dist/preview/Dockerfile"), "utf8")).toContain(
-        "LISTEN_HOST=0.0.0.0",
+      // Docker cannot reach a program that listens on the loopback of its container.
+      expect(await readFile(join(directory, "dist/preview/Dockerfile"), "utf8")).toMatch(
+        /^ENV .*\bLISTEN_HOST=0\.0\.0\.0$/m,
       );
       // The bundle starts only with valid variables, so the dry run gives it examples.
       expect(preview.dryRun).toMatchObject({ ok: true });

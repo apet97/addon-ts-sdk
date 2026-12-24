@@ -27,6 +27,7 @@ import {
 export interface ServeOptions extends RuntimeOptions {
   readonly env?: Bindings;
   readonly port?: number;
+  /** The address to listen on. Default: the variable `LISTEN_HOST`, else 127.0.0.1. A container needs 0.0.0.0. */
   readonly host?: string;
   readonly listener?: boolean;
   readonly databasePath?: string;
@@ -103,6 +104,7 @@ export async function serve(
   options: ServeOptions = {},
 ): Promise<RunningAddon> {
   const { env = process.env, listener = true } = options;
+  // Not HOST, which some shells and build tools set to the name of the machine.
   const host = options.host ?? variable(env, "LISTEN_HOST") ?? "127.0.0.1";
   const requested = listenPort(options.port ?? variable(env, "PORT") ?? 8080);
   const onError = errorReporter(options.onError);
