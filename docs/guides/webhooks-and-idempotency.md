@@ -36,15 +36,17 @@ then runs the handler of each stored one:
   arrive, with its payload. That can be an old one that Clockify sent again, because nothing orders
   deliveries. `once` runs each distinct one.
 - A stored delivery stays until its handler accepts it. While it fails, the running delivery answers 503,
-  Clockify sends it again, and the stored one runs with it. So for up to 24 hours each delivery about
-  that record gets 503, and its own handler runs again with each attempt. Then the stored one is dropped,
+  Clockify sends it again, and the stored one runs with it. So for up to 24 hours, a limit of the kit,
+  each delivery about that record gets 503, and its own handler runs again with each attempt. Then the stored one is dropped,
   and `failedWebhooks` still lists it.
 - `onError` hears each failure of a stored delivery. `failedWebhooks` lists it, also after a 4xx answer.
   It does not list the running delivery when its own handler accepted it.
 - After three passes that all found new deliveries, the running delivery answers 503.
 - A repeat of the running delivery gets 503 and is not stored. So when the process with the turn stops
   or answers too late, Clockify sends the delivery again, and that one runs the stored ones too. In the
-  recordings, Clockify tried again after 18 to 61 seconds, then 11 and 31 minutes later.
+  recordings, Clockify tried again after 18 to 61 seconds, then 11 and 31 minutes later. Its
+  [help page](https://clockify.me/help/administration/api-webhook-settings) names a fourth and last repeat, 72 hours
+  after the third. Nobody has measured that one.
 - While `replayWebhooks` has the turn, a new delivery gets 503, because Clockify does not send a
   replayed one again.
 
@@ -130,7 +132,7 @@ field of the webhook. The proposal shows it.
 - In production, use a durable lease store. `claim`, `complete` and `release` must be atomic and depend
   on the current owner. Keep the business write idempotent or in a transaction: the lease is no
   substitute.
-- Keep completed keys longer than Clockify retries. `InMemoryClockifyIdempotencyLeaseStore` keeps all
+- Keep completed keys longer than Clockify retries: at least 73 hours. `InMemoryClockifyIdempotencyLeaseStore` keeps all
   of them by default; bound them with `completedTtlMs` or `maxCompletedEntries`.
 
 ## Smallest correct path
