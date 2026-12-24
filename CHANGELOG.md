@@ -732,6 +732,12 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- `create-clockify-addon --tunnel` no longer says that the new add-on is live while an older process of it answers. It
+  refuses a port that is in use, and it stops at once when the add-on or cloudflared ends during the start. When a signal
+  such as SIGKILL ends one of them, the command closes the rest and names the signal. Before, it waited forever, and
+  Ctrl+C did not end it. SIGTERM during the start stops the add-on and cloudflared too. An account without a tunnel gets
+  the command that makes one, not a `TypeError`. `startAddonTunnel` takes a `signal`, and `stopped` also gives the signal
+  that ended the process.
 - A page that cannot show says why. Somebody whose token expired, who is no admin, or whose add-on is not active saw raw
   JSON or an empty frame. A page opened in Clockify now shows one sentence, with the same status. A request of the
   page's script still gets JSON.

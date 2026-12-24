@@ -78,7 +78,8 @@ npx create-clockify-addon . --tunnel addons.example.com
 It needs `cloudflared` logged in, a named tunnel (the hostname's first label, or
 `--tunnel-name`) with its credentials in `~/.cloudflared` and a DNS route from the hostname to it
 (`cloudflared tunnel route dns <name> <hostname>`). It refuses a tunnel that already has a
-connector. The add-on runs as `npm start` would, in developer mode for `developer.clockify.me`, with
+connector, and a port that another process uses: `--port`, 8788 by default, or the next one, on which
+the add-on listens. The add-on runs as `npm start` would, in developer mode for `developer.clockify.me`, with
 `PUBLIC_BASE_URL` set to the hostname. Unless `.env` sets them, the token key and a SQLite store
 are kept in `~/.clockify-addon-tunnel/<key>/`, so an installation survives restarts.
 An add-on for Cloudflare Workers does not run this way. Put it on its own hostname with `--deploy`.
