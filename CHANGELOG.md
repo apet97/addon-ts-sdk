@@ -923,6 +923,8 @@ values`, a place in the generated manifest.
   Worker, although the paid plan allows 10,000.
 - The planted bugs of a PostgreSQL project name each schema that they could not drop at the end, with the statement that
   drops it and the reason. They said nothing, and one schema that a session still held kept all the others there too.
+- `--ready` drops its PostgreSQL schema also when it is stopped while the add-on is busy, such as with loading its code. That
+  process was killed after 5 seconds, and its schema stayed in the test database.
 - `--workflow verify` removes the folder of its invariants run also when the signal that stops it arrives while the file in
   that folder is written. It sometimes ended with `ENOTEMPTY` and exit code 1.
 - A Hebrew or Arabic name no longer pulls a number to its other side. In a line such as `<name>, 15 Dec 2026` a

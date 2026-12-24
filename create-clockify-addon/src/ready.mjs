@@ -17,6 +17,7 @@ import { lookAlikeCheck } from "./look-alikes.mjs";
 import { watchTests } from "./own-tests.mjs";
 import { plantedCheck } from "./planted/report.mjs";
 import { checkPlantedBugs } from "./planted/run.mjs";
+import { watchedSchemas } from "./planted/schemas.mjs";
 import { load, removeFolder, run } from "./project-tools.mjs";
 import { AddonSpecError } from "./schema.mjs";
 import { checkAddonScopes } from "./scopes.mjs";
@@ -311,14 +312,15 @@ async function runtime(directory, store, signal, again) {
   const output = join(scratch, "checks.json");
   try {
     const probe = new URL("./probe.mjs", import.meta.url).href;
+    const { flags, options } = watchedSchemas(directory, scratch);
     const child = await run(
       process.execPath,
       [
-        ...["--import", "tsx", "-e", bootstrap, probe, output],
+        ...[...flags, "--import", "tsx", "-e", bootstrap, probe, output],
         ...(again ? [JSON.stringify(again)] : []),
       ],
       directory,
-      { timeout: probeTimeoutMs, signal },
+      { ...options, timeout: probeTimeoutMs, signal },
     );
     const checks = await readFile(output, "utf8").catch(() => undefined);
     if (checks) return JSON.parse(checks);

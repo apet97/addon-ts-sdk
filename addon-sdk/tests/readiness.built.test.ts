@@ -329,11 +329,20 @@ it("leaves out Node warnings, with or without a code, and their hint whatever th
   ]);
 });
 
-it.runIf(postgres)(
-  "stops the runtime checks when the signal aborts and drops the schema they made",
-  async () => {
+it.runIf(postgres).each([
+  ["", undefined],
+  // Such a check hears no signal, as on a machine that is still loading the code of the add-on. It is killed.
+  [", also of an add-on that is too busy to do it", 8_000],
+])(
+  "stops the runtime checks when the signal aborts and drops the schema they made%s",
+  async (_, busyMs) => {
     const schemas = await ownDatabase(postgres!);
-    const { directory } = await generated({ ...project, store: "postgres" });
+    const { directory, at } = await generated({ ...project, store: "postgres" });
+    if (busyMs) {
+      const file = at("src/handlers/jobs.backfill.ts");
+      const busy = `const until = Date.now() + ${busyMs};\nwhile (Date.now() < until);\n`;
+      await writeFile(file, (await readFile(file, "utf8")) + busy);
+    }
     const controller = new AbortController();
     const outcome = checkAddonReadiness({
       directory,

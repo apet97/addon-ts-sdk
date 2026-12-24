@@ -1,6 +1,7 @@
 import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { watchedSchemas } from "./planted/schemas.mjs";
 import { removeFolder, run } from "./project-tools.mjs";
 import { counted } from "./text.mjs";
 
@@ -92,10 +93,11 @@ export async function lookAlikeCheck({ directory, unkeyed, signal }) {
   const scratch = await mkdtemp(join(tmpdir(), "clockify-alike-"));
   try {
     const output = join(scratch, "trials.json");
+    const { flags, options } = watchedSchemas(directory, scratch);
     const child = await run(
       process.execPath,
       [
-        ...["--import", "tsx", "-e", bootstrap],
+        ...[...flags, "--import", "tsx", "-e", bootstrap],
         new URL("./look-alikes-run.mjs", import.meta.url).href,
         output,
         JSON.stringify({
@@ -104,7 +106,7 @@ export async function lookAlikeCheck({ directory, unkeyed, signal }) {
         }),
       ],
       directory,
-      { timeout: timeoutMs, signal },
+      { ...options, timeout: timeoutMs, signal },
     );
     const written = await readFile(output, "utf8").catch(() => undefined);
     const { skip, trials = [] } = written ? JSON.parse(written) : {};
