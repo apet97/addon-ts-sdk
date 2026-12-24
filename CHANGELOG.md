@@ -820,8 +820,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - `approval-nudges` reads the scopes that Slack names for a token. When one that it needs is missing, the form refuses
   the token and names the scope. Before, it saved the token, and every reminder failed later.
 - `approval-payroll` reopens a week whose time changed while an export was under way that the payroll system then
-  refused, lost or did not take. Before, the week stayed locked: a new export sent the old hours, and nothing told the
-  payroll officer.
+  refused, lost or did not take. Before, the week stayed locked: it was never exported, and the page told the payroll
+  officer to correct it in a payroll system that did not have it.
 - `approval-payroll` tells two people with the same name apart in the lines of a week, by their email address. The
   export keeps the plain name.
 - `budget-alerts` no longer counts work that is planned for later today. The hourly recompute read the report up to the
@@ -831,8 +831,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - `client-approval` does not approve a request that also holds expenses. No client sees them on the link page, so the
   add-on records the decision, and a manager approves the request in Clockify. Before, the approval of the time approved
   the expenses too.
-- `client-approval` applies an approval also after an admin cleared or changed the name of the approver. The settings
-  page says what a change does to timesheets that wait already.
+- `client-approval` applies an approval also after an admin cleared the name of the approver. The settings page says what
+  a change does to timesheets that wait already.
 - The link page of `client-approval` says that each line is rounded on its own when an entry has seconds. Before, a
   client saw lines that did not add up to the total.
 - `calendar-import` gives the true reason when an entry goes because the person no longer works on its day, or because
@@ -850,7 +850,7 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - The log and the missing rates of `client-rates` have the column "Client now", because two clients can have projects
   with the same name.
 - The page and the README of `client-rates` say that a task's own rate comes before the client's while the workspace
-  uses task rates, and that Clockify takes the rates of a template over to a new project. The README called both
+  uses task rates. The README also says that Clockify takes the rates of a template over to a new project. It called both
   unknown.
 - The example csv-time-import and the shape `import` store a preview on D1 also when the file has 12 rows or more. One
   statement had up to 900 values, and D1 takes at most 100.
