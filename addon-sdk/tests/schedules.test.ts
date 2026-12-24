@@ -1,6 +1,6 @@
 import { emulateAddon } from "@apet97/clockify115-testkit/addon";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import { defineAddon, job, type CompiledAddon, type RuntimeEnv } from "../src/define";
+import { action, defineAddon, job, type CompiledAddon, type RuntimeEnv } from "../src/define";
 import { AddonInstance } from "../src/define/instance";
 import { JOB_LEASE_EXPIRY_MARGIN_MS } from "../src/define/jobs";
 import {
@@ -10,6 +10,7 @@ import {
   type JobPeriod,
   type ScheduleOutcome,
 } from "../src/define/schedules";
+import { jobLifecycle } from "../src/jobs/lifecycle";
 import { serve } from "../src/runtime/node";
 import { worker } from "../src/runtime/worker";
 import { DatabaseSync } from "node:sqlite";
@@ -418,6 +419,85 @@ describe("scheduled jobs", () => {
     const next = await check(await boot());
     expect(next).toHaveLength(workspaces.length);
     expect(next.slice(0, -served.length).filter((id) => served.includes(id))).toEqual([]);
+  });
+
+  it("leaves half of the places to the jobs that people start while a check goes through all workspaces", async () => {
+    const gates: ReturnType<typeof latch>[] = [];
+    const starts: Promise<string>[] = [];
+    const addon = defineAddon({
+      ...base,
+      store: "sqlite",
+      jobs: {
+        report: job({
+          every: "hour",
+          async run() {
+            const gate = latch();
+            gates.push(gate);
+            await gate.ready;
+          },
+        }),
+        manual: job({ run: () => "manual" }),
+      },
+      actions: {
+        press: action({
+          async handler({ jobs }) {
+            const started = await jobs.start("manual");
+            starts.push(Promise.resolve(started.status === "refused" ? started.reason : "started"));
+            return { status: started.status };
+          },
+        }),
+      },
+    });
+    const { app, emulator } = await installed(addon);
+    const { installations } = app.stores;
+    const installation = (await installations.load(emulator.workspaceId, emulator.addonId))!;
+    for (let index = 10; index < 15; index++)
+      await installations.save({ ...installation, workspaceId: `f${index}` });
+    const check = app.runSchedules();
+    let ended = 0;
+    // Each time one run ends, the check starts the next one, and a person can still start a job.
+    for (; ended < 6; ended++) {
+      const running = Math.min(ended + 2, 6);
+      await vi.waitFor(() => expect(gates).toHaveLength(running));
+      await emulator.sendFromComponent("/actions/press", { method: "POST", body: {} });
+      expect(gates).toHaveLength(running);
+      gates[ended]!.release();
+    }
+    const outcomes = await check;
+    expect(outcomes.map(({ status }) => status)).toEqual(Array(6).fill("started"));
+    await settle(outcomes);
+    expect(await Promise.all(starts)).toEqual(Array(6).fill("started"));
+  });
+
+  it("counts a scheduled run that only waits neither as one of all places nor as one of the half", async () => {
+    const places = jobLifecycle(4, 0);
+    const reserve = (id: string, scheduled = false) =>
+      places.reserve(id, Promise.resolve(), scheduled);
+    expect(["a", "b", "c"].map((id) => reserve(id, true))).toEqual([
+      "reserved",
+      "reserved",
+      "too-many-jobs",
+    ]);
+    const wait = latch();
+    let resumed = false;
+    const paused = places.pause("a", wait.ready).then(() => (resumed = true));
+    expect(reserve("c", true)).toBe("reserved");
+    wait.release();
+    await new Promise((done) => setTimeout(done));
+    // Two places are free, but they are for the jobs that people start.
+    expect(resumed).toBe(false);
+    expect([reserve("d"), reserve("e"), reserve("f")]).toEqual([
+      "reserved",
+      "reserved",
+      "too-many-jobs",
+    ]);
+    places.release("b");
+    await paused;
+    expect(reserve("g", true)).toBe("too-many-jobs");
+    // The only place of a process serves both.
+    const one = jobLifecycle(1, 0);
+    expect(one.reserve("a", Promise.resolve(), true)).toBe("reserved");
+    expect(one.reserve("b", Promise.resolve())).toBe("too-many-jobs");
   });
 
   async function restartWithinLease(

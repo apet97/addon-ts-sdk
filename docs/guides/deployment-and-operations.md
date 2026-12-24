@@ -10,7 +10,7 @@ Clockify calls the public origin for `GET /manifest`, component `GET` requests, 
 - Use `ALLOW_LOCAL_REQUEST_ORIGIN` and `ALLOW_EPHEMERAL_STORAGE` only for explicit local development.
 - Use a durable encrypted installation store and a durable, transactional, owner-checked lease store.
 - Keep encryption keys outside the data store. Define backup, rotation, restore and regional consistency.
-- Limit the request body in one place. The Node and Fetch adapters read and limit it before dispatch (default 1 MiB). The Express adapter has no limit: it trusts `req.body`, so set `app.use(express.json({ limit: "1mb" }))` before the add-on handler.
+- Limit the request body in one place. The Node and Fetch adapters read and limit it before dispatch (default 1 MiB). The Express adapter has no limit: it trusts `req.body` and `req.rawBody`, so set [body parsers with a limit](../../addon-sdk/docs/routing.md#request-body-limits) before the add-on handler.
 - Supply your own logger, database, queue and monitoring.
 - Log adapter source, method, route pathname, status, duration and a non-secret correlation ID. Never log query strings, full URLs, `auth_token`, signatures, lifecycle tokens, installation or webhook tokens or `X-Addon-Token`. Do not log bodies by default.
 - Add liveness and readiness checks. Monitor sustained 401, 413, 5xx and 503 rates, storage and token-lookup failures, lease contention and loss, webhook latency and installation cleanup.

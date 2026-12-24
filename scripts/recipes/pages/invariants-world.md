@@ -18,7 +18,7 @@ The harness adds to every suite what people, Clockify and the network do. It tak
 - Records: {{defaultRecords}}. They hold two people and two projects with one name, a person who left, a running timer, a break, entries over midnight and over the end of a week, and an archived project with time. When the add-on reads `memberProfiles.get`, or a scheduled job sends messages, one of them works only from Monday to Wednesday: `clock.state.memberProfiles` says so. This person is missing when the add-on also calls an operation that counts working days, such as `scheduling.createRecurring` or `timeOff.submit`, and `report.leftOut` says why. The big one has 300 people and 5,000 entries, 500 of them alike.
 - Steps and faults: {{defaultSteps}}.
 
-Each run has three default steps in its second half, every second one with a default fault. They change only records that the harness made. So a step of yours picks from its own records: `world.everyday(id)` tells which ones the harness made. It lets a person from `world.people()` act, because `clock.state.users` also holds a person who left. The list is empty when everybody has a running timer: then return from the step. `world.addPerson({ name })` adds a person with all fields that the emulator needs. A rule reads the state of Clockify, whoever changed it.
+Each run has three default steps in its second half, every second one with a default fault. They change only records that the harness made. So a step of yours picks from its own records: `world.everyday(id)` tells which ones the harness made. It lets a person from `world.people()` act, because `clock.state.users` also holds a person who left. The list is empty when everybody has a running timer: then return from the step. `world.addPerson({ name })` adds a person with all fields that the emulator needs. `world.approve` and `world.lock` close time: see view-action.md. A rule reads the state of Clockify, whoever changed it.
 
 Six things of this world break a rule or a step that looks right:
 
@@ -38,7 +38,7 @@ Some things depend on what the request says, so the harness cannot add them. Wri
 - A client or a project is deleted while the add-on holds numbers about it.
 - A person removes a receiver while a job sends its messages.
 
-Each write that a handler declares in `uses` must reach Clockify in one run at least. A rule says nothing about a write that never happened, so the check fails and names the handler and the operation. Add the step or the record after which the add-on makes the write. When no run can make it, say why, and the report and the proposal show the reason: `untriedWrites: { "jobs.close timeEntries.update": "The emulator has no answer to it" }`. An outside service that gets data must get a request in one run too: `"outside.mail request"`.
+Each write that a handler declares in `uses` must reach Clockify in one run at least. A rule says nothing about a write that never happened, so the check fails and names the handler and the operation. Add the step or the record after which the add-on makes the write. When no run can make it, say why, and the report and the proposal show the reason: `untriedWrites: { "jobs.close timeEntries.update": "The emulator has no answer to it" }`. An outside service that gets data must get some in one run too: `"outside.mail request"`. With `ctx.deliver`, only the message of a job counts.
 
 `--ready` asks for less: its check `work.seen` fails only when no write of the whole add-on was seen, neither in its own run nor in a test of the project. It prints the reasons that you give here.
 

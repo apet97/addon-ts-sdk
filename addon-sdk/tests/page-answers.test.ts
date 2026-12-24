@@ -9,9 +9,11 @@ import {
   HttpError,
   httpResponse,
   linkPage,
+  number,
   text,
 } from "../src/define";
 import {
+  date,
   file,
   form,
   hidden,
@@ -38,6 +40,10 @@ const upload = [
   file({ id: "csv", name: "File", accept: ".csv", required: true }),
 ];
 const month = [text({ id: "month", name: "Month", value: "2026-11" })];
+const range = [
+  date({ id: "from", name: "First day" }),
+  number({ id: "most", name: "At most", value: 5 }),
+];
 const flag = [checkbox({ id: "on", name: "On", value: true })];
 
 /** A call that waits until the test opens its door, so the test decides which answer comes first. */
@@ -121,6 +127,13 @@ function build(door: ReturnType<typeof doors>, calls: unknown[]) {
                 values: {},
               }),
               form({
+                id: "range",
+                action: "/actions/range",
+                fields: range,
+                submit: "Explain",
+                values: {},
+              }),
+              form({
                 id: "flag",
                 action: "/actions/flag",
                 fields: flag,
@@ -169,8 +182,16 @@ function build(door: ReturnType<typeof doors>, calls: unknown[]) {
       }),
       export: action({
         handler(ctx) {
-          calls.push(parseForm(month, ctx.body).month);
-          return csv(["Name"], [["Šime"]], { filename: "Plaća 1.csv" });
+          const name = parseForm(month, ctx.body).month;
+          calls.push(name);
+          const filename = name === "2026-10" ? "Plaća 1.csv" : name;
+          return csv(["Name"], [["Šime"]], { filename });
+        },
+      }),
+      range: action({
+        handler(ctx) {
+          calls.push(parseForm(range, ctx.body));
+          return { message: "Explained." };
         },
       }),
       flag: action({
@@ -347,6 +368,55 @@ it(
       );
       expect(calls).toEqual(["2026-10"]);
       expect(await page.evaluate("document.querySelector('#export-month').value")).toBe("2026-10");
+      for (const name of [
+        "Smith; Jones 2026-11.csv",
+        "Šime; Jones.csv",
+        "Acme filename*=UTF-8''payroll.html ; x.csv",
+        "Discount 100% filename*=UTF-8''50%.csv",
+      ]) {
+        await page.fill("#export-month", name);
+        await press(page, "export");
+        await page.waitFor(`${notice} === ${JSON.stringify(`The download of ${name} started.`)}`);
+        expect(await page.evaluate("window.saved.at(-1)[0]")).toBe(name);
+      }
+    }),
+);
+
+it(
+  "marks a date or a number that the browser cannot read, and does not send it as an empty field",
+  { timeout },
+  (test) =>
+    visit(test.skip, "/components/page", async (page, { calls }) => {
+      const error = (id: string) => page.text(`#range-${id}-error`);
+      const explain = "document.querySelector('#range output').textContent";
+      // As with a day and a month without a year, the field shows a text and its value is empty.
+      await page.evaluate(
+        "(() => { document.querySelector('#range-most').select(); document.execCommand('insertText', false, '1e'); })()",
+      );
+      expect(
+        await page.evaluate(
+          "(({ value, validity }) => [value, validity.badInput])(document.querySelector('#range-most'))",
+        ),
+      ).toEqual(["", true]);
+      await press(page, "range");
+      await page.waitFor(`${explain} === 'Correct the marked fields and try again.'`);
+      expect([await error("from"), await error("most")]).toEqual(["", "Error: Enter a number."]);
+      await page.fill("#range-most", "7");
+      // No script can type a part of a date, so the field says here what it says then.
+      await page.evaluate(
+        "Object.defineProperty(document.querySelector('#range-from'), 'validity', { value: { badInput: true }, configurable: true })",
+      );
+      await press(page, "range");
+      await page.waitFor("document.querySelector('#range-from-error').textContent");
+      expect([await error("from"), await error("most")]).toEqual([
+        "Error: Enter a full date that exists.",
+        "",
+      ]);
+      expect(calls).toEqual([]);
+      await page.evaluate("delete document.querySelector('#range-from').validity");
+      await press(page, "range");
+      await page.waitFor(`${notice} === 'Explained.'`);
+      expect(calls).toHaveLength(1);
     }),
 );
 

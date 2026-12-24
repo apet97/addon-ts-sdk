@@ -462,7 +462,7 @@ describe.each(stores)("%s: deliveries about one record", (store) => {
       const never = gate();
       onTestFinished(never.open);
       const seen: string[] = [];
-      const { apps, clock, ids, kept, send } = await open(store, () =>
+      const { clock, kept, send } = await open(store, () =>
         defineAddon({
           ...base,
           webhooks: {
@@ -483,13 +483,9 @@ describe.each(stores)("%s: deliveries about one record", (store) => {
       await entered.opened;
       clock.now += 3_000;
       expect(await send("TIME_ENTRY_DELETED")).toBe(202);
-      // Clockify sends the first one again after 19 seconds. The lease still runs, and nobody else will come.
-      clock.now += 16_000;
-      expect(await send("TIME_ENTRY_UPDATED")).toBe(503);
       expect(seen).toEqual(["TIME_ENTRY_UPDATED"]);
-      expect(await apps[0]!.failedWebhooks(ids)).toEqual([]);
-      // The next attempt comes 11 minutes later.
-      clock.now += 660_000;
+      // Clockify sends the first one again after 18 seconds at the earliest, and then only 11 minutes later.
+      clock.now += 15_000;
       expect(await send("TIME_ENTRY_UPDATED")).toBe(204);
       expect(seen.slice(1)).toEqual(["TIME_ENTRY_DELETED", "TIME_ENTRY_UPDATED"]);
       expect(await kept()).toBe(0);

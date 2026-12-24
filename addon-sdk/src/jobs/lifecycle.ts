@@ -32,10 +32,18 @@ export function jobLifecycle(maxJobs: number, waitMs: number) {
   const lookups = new Set<Promise<unknown>>();
   /** The jobs that only wait. Each lends its place to another job. */
   const idle = new Set<string>();
+  const scheduled = new Set<string>();
+  /**
+   * So many places may the schedules take. They go on when a place is free, but a person whose start is refused has to
+   * try again, so the schedules of many workspaces leave the other places free.
+   */
+  const scheduledJobs = Math.max(1, Math.floor(maxJobs / 2));
   let queue: (() => void)[] = [];
   let lifecycle: Lifecycle = { status: "accepting" };
 
-  const full = () => slots.size - idle.size >= maxJobs;
+  const busy = (ids: ReadonlySet<string>) => [...ids].filter((id) => !idle.has(id)).length;
+  const full = (bySchedule: boolean) =>
+    slots.size - idle.size >= maxJobs || (bySchedule && busy(scheduled) >= scheduledJobs);
 
   function wake() {
     const waiting = queue;
@@ -43,17 +51,19 @@ export function jobLifecycle(maxJobs: number, waitMs: number) {
     for (const go of waiting) go();
   }
 
-  function reserve(id: string, settled: Promise<void>) {
+  function reserve(id: string, settled: Promise<void>, bySchedule = false) {
     if (lifecycle.status !== "accepting") return "shutting-down";
     if (slots.has(id)) return "already-running";
-    if (full()) return "too-many-jobs";
+    if (full(bySchedule)) return "too-many-jobs";
     slots.set(id, { status: "starting", settled });
+    if (bySchedule) scheduled.add(id);
     return "reserved";
   }
 
   function release(id: string) {
     slots.delete(id);
     idle.delete(id);
+    scheduled.delete(id);
     wake();
   }
 
@@ -63,7 +73,7 @@ export function jobLifecycle(maxJobs: number, waitMs: number) {
     wake();
     try {
       await wait;
-      while (idle.has(id) && lifecycle.status !== "stopped" && full())
+      while (idle.has(id) && lifecycle.status !== "stopped" && full(scheduled.has(id)))
         await new Promise<void>((go) => queue.push(go));
     } finally {
       idle.delete(id);
@@ -107,6 +117,7 @@ export function jobLifecycle(maxJobs: number, waitMs: number) {
       clearTimeout(grace);
       slots.clear();
       idle.clear();
+      scheduled.clear();
       lifecycle = { status: "stopped", done };
       wake();
       if (admitting) reject(new JobAdmissionTimeoutError(settled));

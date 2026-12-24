@@ -144,7 +144,7 @@ it("holds time off in halves of a day and in hours, beside the long list of requ
     ["HOURS", "NOT_DEFINED"],
   ]);
   // Clockify refuses time off that begins or ends on a weekend (measured 2026-12-23).
-  const days = by("APPROVED").flatMap(({ timeOffPeriod: { period } }) =>
+  const days = rows.flatMap(({ timeOffPeriod: { period } }) =>
     [period.start, period.end].map((at) => new Date(at).getUTCDay()),
   );
   expect(days.filter((day) => day === 0 || day === 6)).toEqual([]);

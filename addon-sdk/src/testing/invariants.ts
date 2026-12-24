@@ -89,8 +89,6 @@ const REPAIR_RUNS = 3;
 /** What the report calls a request to an outside service, where a write to Clockify has its operation. */
 const REQUEST = "request";
 const REQUEST_BUDGET = { shared: false } as const;
-/** How often a world comes again when another run sent the messages after a refused one. */
-const UNCLEAR_PLAYS = 2;
 /** Virtual time between steps, so the twin's per-second rate limit applies to each step rather than to the whole run. */
 const STEP_MS = 1_000;
 /** A bound on redelivery rounds while the world settles, so a misbehaving twin cannot loop forever. */
@@ -326,6 +324,19 @@ export interface InvariantWorld {
    * `workspaces.joinUser` of the testkit's `act` sends `USER_JOINED_WORKSPACE` for this ID.
    */
   addPerson(person?: NewPerson): string;
+  /**
+   * The person submits the week (or the other approval period of the workspace) that holds the instant `at`, and an
+   * admin approves it. From then on Clockify refuses a change of its entries with 403, code 4005. The result is `false`
+   * when nothing was approved: the plan is below STANDARD, the week has a request already, or the emulator has no
+   * recording of it, as for a person whose week starts on Sunday. Then return from the step.
+   */
+  approve(userId: string, at: number): Promise<boolean>;
+  /**
+   * An admin sets the lock date of the workspace. From then on Clockify refuses a member's change of an entry that
+   * starts before it with 403, code 1003. An admin and the owner can still change it. Without a date, the lock goes. The
+   * result is `false` on a plan below STANDARD, which has no lock.
+   */
+  lock(until?: number): boolean;
   /**
    * Whether the harness made the record, for its default steps or as an ordinary record of a workspace. A rule about
    * the records that the add-on or the suite made leaves these out.
@@ -658,7 +669,8 @@ export interface InvariantReport {
   readonly unanswered: readonly TwinRefusal[];
   /**
    * How often Clockify took each write that a handler declares, such as `jobs.close timeEntries.update`, and how many
-   * requests each outside service got to which the add-on sends data, such as `outside.mail request`.
+   * requests each outside service got to which the add-on sends data, such as `outside.mail request`. When the jobs
+   * send with `ctx.deliver`, these are their messages, and not a connection test or a read of the same service.
    */
   readonly writes: Readonly<Record<string, number>>;
   /**
@@ -1080,6 +1092,14 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
   );
   writes.push(...receivers.values());
   const writeCounts = names(writes.map((name) => ({ name })));
+  // An add-on says what happens after a lost answer because a job sends with ctx.deliver. Then a connection test or a
+  // read of the same service is no sign that the job sends.
+  const byJobs = options.addon.definition.delivery !== undefined;
+  /**
+   * The writes with ctx.outside.fetch. They count when the jobs were seen to send, or the suite says why they do not,
+   * because this can be another service.
+   */
+  const otherRequests = names([...receivers.values()].map((name) => ({ name })));
   const untriedWrites = options.untriedWrites ?? {};
   knownOptions("untriedWrites", untriedWrites, writes);
   watchUntried(untriedWrites);
@@ -1098,7 +1118,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     /** The one run in a big workspace. It has a default step in place of the author's. */
     big: boolean,
     /** A message that the service refuses for good. */
-    refuse?: FirstMessage & { readonly strict?: boolean },
+    refuse?: FirstMessage & { readonly alone?: boolean },
   ): Promise<{ failure: InvariantFailure | typeof AGAIN | undefined; jobs: WatchedMessages }> => {
     let failure: InvariantFailure | typeof AGAIN | undefined;
     const random = seededRandom(seed);
@@ -1386,6 +1406,10 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
         }),
       });
     const identity = { workspaceId: clock.workspaceId, addonId: clock.addonId };
+    const userOf = (userId: string) =>
+      (clock.state.users as Record<string, unknown>[]).find(({ id }) => id === userId);
+    /** The plans FREE and BASIC have no approvals and no lock date. */
+    const hasApprovalsAndLock = () => !["FREE", "BASIC"].includes(clock.environment().plan);
     const world: InvariantWorld = {
       get app() {
         if (!app) throw new Error("The add-on is not running.");
@@ -1403,9 +1427,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       events,
       note: (line) => trace.push(line),
       userFetch(userId = clock.userId) {
-        const user = (clock.state.users as Record<string, unknown>[]).find(
-          ({ id }) => id === userId,
-        );
+        const user = userOf(userId);
         if (user && !isPresent(user))
           throw new TypeError(
             `${String(user.name)} (${userId}) has left the workspace and sends no request. Choose from world.people().`,
@@ -1433,6 +1455,33 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       addPerson(person) {
         knownOptions("world.addPerson", person, ["name", "role", "manages", "left"]);
         return addPerson(clock, person);
+      },
+      async approve(userId, at) {
+        if (!userOf(userId))
+          throw new TypeError(
+            `world.approve: no person of this workspace has the ID ${JSON.stringify(userId)}.`,
+          );
+        if (!hasApprovalsAndLock()) return false;
+        const { act } = clock as unknown as {
+          act(change: string, input: object): Promise<{ record: unknown }>;
+        };
+        try {
+          const start = new Date(at).toISOString();
+          const { record } = await act("approvals.submit", { userId, start });
+          const { id } = record as { id: string };
+          await act("approvals.updateStatus", { approvalRequestId: id, state: "APPROVED" });
+          return true;
+        } catch (error) {
+          if (!(error instanceof TypeError)) throw error;
+          trace.push(`world.approve approved nothing: ${error.message}`);
+          return false;
+        }
+      },
+      lock(until) {
+        if (!hasApprovalsAndLock()) return false;
+        (clock.settings as { lockTimeEntries: string | null }).lockTimeEntries =
+          until === undefined ? null : new Date(until).toISOString();
+        return true;
       },
       everyday: (recordId) => people.owns(recordId),
       async runSchedules() {
@@ -1551,7 +1600,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     /** End the run when the job whose message was refused has ended, because nothing later is to be shown. */
     const endWithRefused = (phase: InvariantPhase) => {
       if (!jobs.over) return;
-      const undone = jobs.leftUndone(refuse?.strict);
+      const undone = jobs.leftUndone();
       if (undone) fail(INVARIANT_REFUSED_MESSAGE, phase, undone);
       throw new Violation("The job went on.");
     };
@@ -2029,9 +2078,13 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
           trace: failureTrace(message),
         };
       }
-      for (const { service } of outside.calls) {
+      for (const service of byJobs ? jobs.arrived : outside.calls.map((call) => call.service)) {
         const request = receivers.get(service ?? "");
         if (request) count(writeCounts, request);
+      }
+      for (const { service, method } of byJobs ? outside.calls : []) {
+        const request = receivers.get(service ?? "");
+        if (request && method !== "GET" && method !== "HEAD") count(otherRequests, request);
       }
       await outside.close();
       await storage.close?.();
@@ -2047,7 +2100,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
   const attempt = async (...given: Parameters<typeof once>) => {
     refusedSlots.clear();
     for (;;) {
-      const counts = [stepCounts, faultCounts, compared, writeCounts];
+      const counts = [stepCounts, faultCounts, compared, writeCounts, otherRequests];
       const before = { checks, counts: counts.map((times) => ({ ...times })) };
       const { failure, jobs } = await once(...given);
       if (failure !== AGAIN) return { failure, jobs };
@@ -2077,15 +2130,12 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       const before = counting;
       counting = false;
       let again = await attempt(seed, drawn, upgrade, undefined, big, first);
-      // Which run takes a message is a matter of a moment, and a job that goes on does not lose each time.
-      for (let left = UNCLEAR_PLAYS; left && !again.failure && again.jobs.unclear; left--)
-        again = await attempt(seed, drawn, upgrade, undefined, big, {
-          ...first,
-          strict: left === 1,
-        });
+      // Which run takes a message is a matter of a moment, so the runs beside it let it go first now.
+      if (!again.failure && again.jobs.unclear)
+        again = await attempt(seed, drawn, upgrade, undefined, big, { ...first, alone: true });
       counting = before;
       if (again.failure) return again.failure;
-      if (!again.jobs.judged) continue;
+      if (!again.jobs.judged || again.jobs.unclear) continue;
       sender.wentOn = true;
       checks++;
       count(faultCounts, FIRST_REFUSED.name);
@@ -2144,6 +2194,13 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
   };
 
   const report = (failures: readonly InvariantFailure[]): InvariantReport => {
+    const requests = Object.entries(otherRequests);
+    const sent = requests.some(([request]) => writeCounts[request]);
+    const explained = (request: string) => Object.hasOwn(untriedWrites, request);
+    // A reason can also say why no job sends. The request of its own service does not make that reason wrong.
+    if (sent || requests.some(([request]) => explained(request)))
+      for (const [request, times] of requests)
+        if (sent || !explained(request)) writeCounts[request] ||= times;
     for (const [name, times] of Object.entries({ ...stepCounts, ...faultCounts }))
       if (times) leftOut.delete(name);
     for (const { name } of plays ? defaultSteps : [])
@@ -2318,7 +2375,7 @@ export function formatInvariantReport(report: InvariantReport): string {
       const refused = report.refusedWrites[write];
       if (operation === REQUEST && !report.writes[write])
         return (
-          `No run sent anything to ${handler} in ${report.runs} runs, so a job that never sends would pass too. Add a step or a ` +
+          `No run sent anything to ${handler} in ${report.runs} runs, so a job that never sends would pass too. A connection test or a read of the service is no message. Add a step or a ` +
           `record after which something is due, or say why no run sends it: untriedWrites: { ${JSON.stringify(write)}: "<reason>" }.`
         );
       if (refused)

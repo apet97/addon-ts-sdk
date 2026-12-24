@@ -16,7 +16,7 @@ const LONGEST_PAUSE_MS = 24 * 60 * MINUTE_MS;
 
 /**
  * Whether Clockify refused a call until a person changes something: the manifest lacks a scope, the plan lacks a feature,
- * or Clockify does not open the operation to add-ons.
+ * the time is approved or locked, or Clockify does not open the operation to add-ons.
  */
 async function needsAPerson(error: unknown) {
   // It throws an error that did not come from Clockify.

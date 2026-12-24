@@ -73,6 +73,20 @@ const addon = defineAddon({
     },
   },
   actions: (action) => ({
+    list: action({ uses, handler: async (ctx) => json(await ctx.clockify.tags.list()) }),
+    report: action({
+      uses: ["reports.summary"],
+      handler: async (ctx) =>
+        json(
+          await ctx.clockify.reports.summary({
+            body: {
+              dateRangeStart: "2026-10-01T00:00:00.000Z",
+              dateRangeEnd: "2026-10-31T23:59:59.999Z",
+              summaryFilter: { groups: ["PROJECT"] },
+            },
+          }),
+        ),
+    }),
     add: action({ uses, handler: async (ctx) => json(await add(ctx.clockify)) }),
     addAndCount: action({
       uses,
@@ -115,11 +129,13 @@ const JOB =
   "Let it start a job with ctx.jobs.start, and send each write there with writeOnce, which waits and sends it again.";
 
 /**
- * `delay` is the time in milliseconds that Clockify needs for each answer. `refusedCreate` is the number of the create
+ * `delay` is the time in milliseconds that Clockify needs for each answer. `silent` is a part of the address whose
+ * requests Clockify accepts and never answers. `refusedCreate` is the number of the create
  * that Clockify refuses with a pause of 30 s.
  */
-async function open({ delay = 0, refusedCreate = 0 } = {}) {
+async function open({ delay = 0, refusedCreate = 0, silent = "" } = {}) {
   let creates = 0;
+  const hung: string[] = [];
   const twin = await openTwin({
     addon,
     emulate: emulateAddon,
@@ -129,6 +145,13 @@ async function open({ delay = 0, refusedCreate = 0 } = {}) {
       return { db, close: () => db.close() };
     },
     async transport(request, next) {
+      if (silent && request.url.includes(silent)) {
+        hung.push(request.method);
+        const { signal } = request;
+        return new Promise((_, reject) =>
+          signal.addEventListener("abort", () => reject(signal.reason as Error)),
+        );
+      }
       if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
       if (request.method === "POST" && ++creates === refusedCreate)
         return Response.json(
@@ -161,7 +184,7 @@ async function open({ delay = 0, refusedCreate = 0 } = {}) {
     ((await twin.user("GET", "/tags")).body as { name: string }[]).filter(({ name }) =>
       name.startsWith(NAME),
     ).length;
-  return { twin, sent, call, save, refuse, tags };
+  return { twin, sent, call, save, refuse, tags, hung };
 }
 
 describe("the time of a request", { timeout: 60_000 }, () => {
@@ -223,6 +246,34 @@ describe("the time of a request", { timeout: 60_000 }, () => {
     });
     expect(seconds).toBeLessThan(1);
     expect(await tags()).toBe(3);
+  });
+
+  it.each([
+    ["a read", "/actions/list", "/tags"],
+    ["a report, which is a POST", "/actions/report", "/reports/summary"],
+  ])(
+    "ends %s that Clockify never answers when a person has waited long enough",
+    async (_, path, silent) => {
+      const { call, hung } = await open({ silent });
+      const { status, body, seconds } = await call(path);
+      expect({ status, body }).toEqual({
+        status: 503,
+        body: { error: "Clockify did not answer this request. Try again in 30 seconds." },
+      });
+      expect(seconds).toBeGreaterThanOrEqual(25);
+      expect(seconds).toBeLessThan(27);
+      expect(hung).toHaveLength(1);
+    },
+  );
+
+  it("stops neither many reads that take longer together nor one write", async () => {
+    const { twin, call } = await open({ delay: 11_000 });
+    const { status, body, seconds } = await call("/actions/addAndCount");
+    expect({ status, body }).toEqual({ status: 200, body: { status: "applied", tags: 2 } });
+    expect(seconds).toBeGreaterThanOrEqual(22);
+    const slow = await open({ delay: 26_000 });
+    expect((await slow.call("/actions/add")).body).toMatchObject({ status: "applied" });
+    expect(twin.errors).toEqual([]);
   });
 
   it("lets a job wait as long as Clockify asks", async () => {

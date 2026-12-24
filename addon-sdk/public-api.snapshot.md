@@ -8614,6 +8614,19 @@ export interface InvariantWorld {
      */
     addPerson(person?: NewPerson): string;
     /**
+     * The person submits the week (or the other approval period of the workspace) that holds the instant `at`, and an
+     * admin approves it. From then on Clockify refuses a change of its entries with 403, code 4005. The result is `false`
+     * when nothing was approved: the plan is below STANDARD, the week has a request already, or the emulator has no
+     * recording of it, as for a person whose week starts on Sunday. Then return from the step.
+     */
+    approve(userId: string, at: number): Promise<boolean>;
+    /**
+     * An admin sets the lock date of the workspace. From then on Clockify refuses a member's change of an entry that
+     * starts before it with 403, code 1003. An admin and the owner can still change it. Without a date, the lock goes. The
+     * result is `false` on a plan below STANDARD, which has no lock.
+     */
+    lock(until?: number): boolean;
+    /**
      * Whether the harness made the record, for its default steps or as an ordinary record of a workspace. A rule about
      * the records that the add-on or the suite made leaves these out.
      */
@@ -8898,7 +8911,8 @@ export interface InvariantReport {
     readonly unanswered: readonly TwinRefusal[];
     /**
      * How often Clockify took each write that a handler declares, such as `jobs.close timeEntries.update`, and how many
-     * requests each outside service got to which the add-on sends data, such as `outside.mail request`.
+     * requests each outside service got to which the add-on sends data, such as `outside.mail request`. When the jobs
+     * send with `ctx.deliver`, these are their messages, and not a connection test or a read of the same service.
      */
     readonly writes: Readonly<Record<string, number>>;
     /**
@@ -9265,6 +9279,8 @@ export interface FirstMessage {
     readonly own: number;
     /** Whether another run of the job beside it had messages for the service. */
     readonly shared: boolean;
+    /** The lowest number among the run and the runs beside it. */
+    readonly from: number;
 }
 /** A job that had messages for a service. */
 export interface MessageSender {
@@ -9285,6 +9301,8 @@ export interface WatchedMessages {
     attach(receiver: OutsideReceiver): OutsideReceiver;
     /** A person changes something now. The change can give the runs at this time more messages, or fewer. */
     changes(): void;
+    /** The service of each message that arrived, also when the service refused it. */
+    readonly arrived: readonly string[];
     /** Each job and service that had a message. A run that failed at its only message does not say how many it had. */
     senders(): MessageSender[];
     /** Whether the run whose first message was refused has ended. */
@@ -9293,17 +9311,24 @@ export interface WatchedMessages {
     readonly judged: boolean;
     /**
      * Whether that run sent none of its own other messages, and a run beside it sent them. A job that stops at a refusal
-     * does so each time. One that goes on does so only when the run beside it was quicker and left it one message.
+     * does so each time. One that goes on does so when the run beside it was quicker and left it one message, which can be
+     * each time too: the same steps come again at the same moments. Only a test with `alone` tells the two apart.
      */
     readonly unclear: boolean;
-    /** What that run left undone, as a sentence. With `strict`, that is also so when it is `unclear`. */
-    leftUndone(strict?: boolean): string | undefined;
+    /**
+     * What that run left undone, as a sentence. With `alone`, that is also so when only the runs beside it sent the other
+     * messages, because each of them began after this run had ended.
+     */
+    leftUndone(): string | undefined;
 }
 /**
  * Note the messages of the add-on's jobs. `answer` decides what a service says to each. With `refused`, a message of
- * an earlier test with the same steps, the service refuses this one for good and then takes every other one.
+ * an earlier test with the same steps, the service refuses this one for good and then takes every other one. With
+ * `alone`, the runs beside its run begin only when that run has given its next message or has ended.
  */
-export declare function watchMessages(addon: CompiledAddon, answer?: MessageAnswer, refused?: FirstMessage): WatchedMessages;
+export declare function watchMessages(addon: CompiledAddon, answer?: MessageAnswer, refused?: FirstMessage & {
+    readonly alone?: boolean;
+}): WatchedMessages;
 /** What a fault knows of the message that meets it. */
 interface Meeting {
     readonly random: InvariantRandom;
@@ -10067,9 +10092,11 @@ export declare function createClockifyBridgeClient<const Name extends AddonScope
 import type { AddonTokenRestrictionError } from "@apet97/clockify115-sdk/errors";
 export type ClockifyFailure = {
     readonly kind: "expired";
-} | {
+}
+/** `approved`: the time is in an approved week. `locked`: the date is before the lock date. Both are about the record, and not about the access of the person. */
+ | {
     readonly kind: "forbidden";
-    readonly reason?: "plan" | "permission";
+    readonly reason?: "plan" | "permission" | "approved" | "locked";
 } | {
     readonly kind: "restricted";
     readonly error: AddonTokenRestrictionError;
@@ -10156,6 +10183,8 @@ export interface BridgeGuardOptions {
     /** With a repeat fence, an operation whose effect is read and that Clockify answers with 429 is sent again after the wait that the 429 asks for, at most `policy.addon.hintCap`. Every repeat, by this guard or the SDK, spends the call's one budget: its maxRetries, or `policy.addon.waits` when it sets none (generated from the paired SDK model). The fence runs before each repeat, and a failed fence ends the call. A write is never sent again. Without a fence, the guard sends each request once. */
     readonly repeatFence?: () => Promise<void>;
 }
+/** The requests of a guard that only read. Some, such as the reports, are a POST, so the method does not tell. */
+export declare const readRequests: WeakSet<object>;
 /** Clockify's own rate-limit refusal, for a call that the kit does not send because of an earlier one. */
 export declare function rateLimitRefusal(retryAfterMs: number): Response;
 /** Bind the compiled policy to one workspace. A refused request throws before dispatch. */
@@ -11272,7 +11301,7 @@ export declare function createJobRunner<const T extends JobStateTableSpec = type
 export declare function runnerLifecycle(options?: Pick<JobRunnerOptions, "maxConcurrentJobs" | "shutdownWaitMs">): {
     readonly state: JobLifecycle;
     accepting: () => boolean;
-    reserve: (id: string, settled: Promise<void>) => "already-running" | "shutting-down" | "too-many-jobs" | "reserved";
+    reserve: (id: string, settled: Promise<void>, bySchedule?: boolean) => "already-running" | "shutting-down" | "too-many-jobs" | "reserved";
     trackLookup: <T>(task: Promise<T>) => Promise<T>;
     release: (id: string) => void;
     pause: (id: string, wait: Promise<void>) => Promise<void>;
@@ -11504,7 +11533,7 @@ export declare class JobAdmissionTimeoutError extends Error {
 export declare function jobLifecycle(maxJobs: number, waitMs: number): {
     readonly state: JobLifecycle;
     accepting: () => boolean;
-    reserve: (id: string, settled: Promise<void>) => "already-running" | "shutting-down" | "too-many-jobs" | "reserved";
+    reserve: (id: string, settled: Promise<void>, bySchedule?: boolean) => "already-running" | "shutting-down" | "too-many-jobs" | "reserved";
     trackLookup: <T>(task: Promise<T>) => Promise<T>;
     release: (id: string) => void;
     pause: (id: string, wait: Promise<void>) => Promise<void>;
@@ -13673,7 +13702,7 @@ export type Link<U extends Uses = never, S = Values, Body = unknown> = Operation
     readonly parseBody?: (input: unknown) => Body;
     /**
      * Handle a same-origin POST from the link page, or a POST of another system to a feed. `ctx.body` is the parsed JSON, or
-     * the text of another body.
+     * the text of another body. In an Express application, the body parsers of the adapter's documentation give both.
      */
     submit?(ctx: LinkContext<U, S> & {
         readonly body: Body;
@@ -14212,8 +14241,9 @@ export interface ScheduleCheck {
  * once per period.
  *
  * The job that has been due the longest starts first, so that every installation gets its turn, however many there are.
- * When all places are taken, the next job starts as soon as a run of this check has ended. A database that limits the
- * queries of an invocation, as D1 does in a Worker, gets one run after the other: then the first one can use them all.
+ * Scheduled runs take at most half of the places (`jobLifecycle`), so that a person can start a job during a long check.
+ * When those are taken, the next job starts as soon as a run of this check has ended. A database that limits the queries
+ * of an invocation, as D1 does in a Worker, gets one run after the other: then the first one can use them all.
  * What is left when they are used up waits for the next check, and `onError` learns how many jobs that are.
  */
 export declare function runSchedules(db: SqlDatabase, machines: readonly Machine[], { at: checkedAt, marginMs, jobsFor, setup, onError }: ScheduleCheck): Promise<ScheduleOutcome[]>;

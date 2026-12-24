@@ -1,4 +1,4 @@
-import { rateLimitRefusal } from "../clockify115/guard";
+import { rateLimitRefusal, readRequests } from "../clockify115/guard";
 import { jobFenceErrorOf } from "../jobs/fence";
 import { requestedWait, sleepOrAbort } from "../shared/retry";
 import type { SqlStatement } from "../stores/sql";
@@ -46,6 +46,27 @@ interface CallOptions {
 class PauseTooLong extends Error {
   constructor(readonly ms: number) {
     super("The pause of the workspace is longer than the time of the request.");
+  }
+}
+
+/**
+ * Send a read for a person, and end it when it gets no answer in the time that a person waits for one: the client alone
+ * waits for minutes. Each read has the whole time, so a page that makes many calls still shows late.
+ */
+async function sendRead(
+  send: (signal: AbortSignal) => Promise<Response>,
+  ms: number,
+  signal: AbortSignal | undefined,
+): Promise<Response> {
+  const over = new AbortController();
+  const timer = setTimeout(
+    () => over.abort(new DOMException("Clockify did not answer in time.", "TimeoutError")),
+    ms,
+  );
+  try {
+    return await send(signal ? AbortSignal.any([signal, over.signal]) : over.signal);
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -222,7 +243,8 @@ export function createRequestBudget(
    * and is sent again, up to twice; a write is never resent here. A write Clockify refused for its
    * own rate limit is resent above this layer, by `runWrite` and `writeOnce`, so each resend waits
    * in line again and, in a job, passes the job's fence first. A webhook does not repeat a read: it fails at
-   * once, and Clockify sends it again. Jobs keep their own policy and pass their run as `owner`.
+   * once, and Clockify sends it again. A read for a person that gets no answer ends after the time of the
+   * request. Jobs keep their own policy and pass their run as `owner`.
    */
   function wrap(
     workspaceId: string,
@@ -257,6 +279,7 @@ export function createRequestBudget(
         path = "";
       }
       const retries = repeatsReads && SAFE_METHODS.has(method) ? READ_RETRIES_AFTER_429 : 0;
+      const reads = SAFE_METHODS.has(method) || (request && readRequests.has(request));
       for (let attempt = 0; ; attempt++) {
         let wait = 0;
         let started = 0;
@@ -275,7 +298,9 @@ export function createRequestBudget(
           const sending = await acquire(workspaceId, { owner: run, time }, signals, (waited) => {
             wait = waited;
             started = now();
-            return dispatch(input, init);
+            return reads && time?.waiting === "person"
+              ? sendRead((signal) => dispatch(input, { ...init, signal }), time.ms, signal)
+              : dispatch(input, init);
           });
           let response: Response;
           try {

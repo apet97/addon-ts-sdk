@@ -772,6 +772,55 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   `ECONNRESET` when the machine held the test up for more than some seconds: the server had closed the resting
   connection that the next request took. Each request now has a connection of its own. Run `npm run regenerate`. A test
   that you edited stays as it is: add `request.headers.set("connection", "close");` to its function `dispatch`.
+- The example time-off requests of `fillWorkspace` lie on working days. Some were for a Saturday or a Sunday, which
+  Clockify refuses, so a page that counts working days showed 0 days for them.
+- A step of `checkInvariants` can close time without a cast: `world.approve(userId, at)` approves a person's week, and
+  `world.lock(until)` sets the lock date of the workspace. A cast on `isLocked` gave a world in which Clockify still
+  changed the entry.
+- `checkInvariants` passed a job that never sends when something else called the same outside service, such as the
+  connection test of a settings page or a GET before the message. When the add-on sends with `ctx.deliver`, only a
+  message of a job counts in `report.writes` as `outside.mail request`. With several such services, a write with
+  `ctx.outside.<id>.fetch` counts too once a job was seen to send, or once `untriedWrites` says why none does. Migration:
+  add a step after which a message is due, or give the reason in `untriedWrites`.
+- `checkInvariants` failed a right job with `concurrency: "parallel"` when the run beside it took the other messages
+  each time that a service refused one: "only another run at the same time sent its other messages". The same steps come
+  again at the same moments, so a repeat showed nothing. Now the runs beside it wait in the last repeat until the run
+  with the refused message goes on or ends. A job that stops at a refused message still fails.
+- `npm run ready` gives the error of the failed test as the reason why the invariants fail. An error that the add-on
+  logged with `console.error` came first in the output, so a rule that proved nothing was reported as "Request timed
+  out", one of the outages that `checkInvariants` causes on purpose. On Node 22 the reason was only the number of tests and
+  their time.
+- The documented Express setup gives a feed the text of a Slack command or of a form, and `ctx.request.rawBody` for the
+  signature of the sender. `ctx.body` was `undefined` there, and the call still got a 200. An application that has only
+  `express.json` needs the second parser and `verify` from the [routing guide](addon-sdk/docs/routing.md#request-body-limits).
+- The guide about storage says what a wrong `ADDON_KEY` looks like: webhooks answer 401 and jobs fail, and the log names
+  the workspace, while pages and `/healthz` still answer 200. It said that each page answers 500.
+- When Clockify refuses a change because the time is approved or before the lock date, the person reads that, and who can
+  help. The answer was "Clockify does not give you access to this. Ask a workspace admin.", which is false for approved
+  time: no admin can change it either. `classifyClockifyFailure` gives `forbidden` with the new reasons `approved` and
+  `locked`. Migration: handle the two in code that lists all reasons, such as a `switch`.
+- A page, view, action, link or feed answers after 25 seconds when Clockify accepts a read and never answers it. The
+  frame stayed blank for three minutes, the client's own limit, before the page said that Clockify did not answer. This
+  holds for the reports and other reads that are a POST too. A write is not cut off, and neither are the calls of
+  jobs and webhooks. Migration: start a job for a single read that takes longer than 25 seconds, because it fails there.
+- After a crash, the next attempt of Clockify handles the webhook that was running. A delivery kept the turn of its record
+  for 60 seconds, but Clockify sends it again after 18 to 61 seconds and then only 11 minutes later. So the data of the
+  record stayed old for those minutes, and a newer change of it was accepted and not handled. The turn now lasts 15
+  seconds, twice the time of a webhook handler. A handler that runs longer than that can lose its turn, and a repeat can
+  then run beside it. A replay of a failed webhook keeps the 60 seconds. Migration: move work that takes longer into a
+  job, or set `webhookLeaseMs` of `instantiate`.
+- A form of the page script marks a date or a number that the browser cannot read, such as 31.02.2026 or a day and a month
+  without a year, and sends nothing. The value of such a field is empty, so an optional date field went out as if nobody
+  had typed in it, and the add-on answered for another period without a word.
+- The page script saves a file under its whole name when the name holds a semicolon. `Smith; Jones 2026-11.csv` was saved
+  as `Smith`, without its extension.
+- The result bar at the lower edge of a page no longer hides the field or button that gets the focus when its text is
+  long, such as the address of a feed in a narrow window. The space was fixed at `11em`; it is now the height of the bar.
+- A person can start a job while the schedules run. The hourly check of an add-on with many installations took all four
+  places for jobs until every workspace had its run, and each button that starts a job was refused with `too-many-jobs`
+  for that time. Jobs with `every` now take at most half of the places (`maxConcurrentJobs`), and one at least. The check
+  of many workspaces takes longer for it: raise `maxConcurrentJobs` when it must be quicker. The recipe for a background
+  job no longer says that a run is open when the start had no place.
 - The `docker run` command of `--workflow preview` keeps the SQLite file in a volume named after the add-on,
   `<key>-data`. Each add-on got the volume `addon-data`, so two on one Docker host used one database, and the uninstall
   of one deleted the customer's rows of the other. An add-on that runs with `addon-data` alone keeps its data there:

@@ -264,6 +264,8 @@ What happens when a wait does not fit:
   left of it, at once.
 - **A read (GET or HEAD) that gets a 429** goes out again after the pause, at most twice, while there is time. A webhook
   does not repeat it: the delivery fails, and Clockify sends it again.
+- **A read for a person that Clockify does not answer** ends after 25 s, a report too. A page then says "Clockify did not
+  answer this request. Reload this page in 30 seconds." Each read has the whole time for itself. A write is not cut off.
 - **`writeOnce`** returns `rate-limited` with `retryAfterMs`, `not-sent` or `unresolved` at once. It leaves out a wait
   before a look that does not fit, and looks without it. When the handler of a page or an action cannot use the outcome,
   let it throw `result.error`: the kit then answers how much is saved and when to try again.

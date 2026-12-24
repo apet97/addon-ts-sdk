@@ -34,7 +34,16 @@ const outside = {
 } as const;
 type Context = WithOutside<AddonJobContext, typeof outside>;
 
-/** An add-on whose hourly job is `run`. An action starts it once more. */
+/** Send a request to a service from an action, whose context has no type for the services here. */
+const call = (ctx: object, service: string, path: string, method = "GET") =>
+  (ctx as { outside: Record<string, { fetch: typeof fetch }> }).outside[service]!.fetch(path, {
+    method,
+  });
+
+/**
+ * An add-on whose hourly job is `run`. An action starts it once more, one fills a queue in the storage, and one tests the
+ * connection to the service.
+ */
 const hourlyJob = (run: (ctx: Context) => unknown) =>
   defineAddon({
     key: "reminders",
@@ -45,6 +54,42 @@ const hourlyJob = (run: (ctx: Context) => unknown) =>
     jobs: { remind: job({ every: "hour", run: (ctx) => run(ctx as Context) }) },
     actions: (action) => ({
       again: action({ handler: async (ctx) => json(await ctx.jobs.start("remind")) }),
+      fill: action({
+        body: { count: "integer" },
+        async handler(ctx) {
+          for (let index = 0; index < ctx.body.count; index++)
+            await ctx.storage.put("queue", `message-${index}`, { state: "open" });
+          return json({});
+        },
+      }),
+      connect: action({
+        async handler(ctx) {
+          await call(ctx, "chat", "/members");
+          return json({ ok: (await call(ctx, "chat", "/auth.test", "POST")).ok });
+        },
+      }),
+    }),
+  });
+
+/** The same with a second service, to which an action sends a contact after a test of the connection to the first one. */
+const twoServices = (run: (ctx: Context) => unknown) =>
+  defineAddon({
+    key: "reminders",
+    name: "Reminders",
+    baseUrl: "https://reminders.example",
+    outside: {
+      ...outside,
+      crm: { address: { url: "https://crm.example.com/api" }, sends: ["a contact"] },
+    },
+    delivery: { lostAnswer: "send-again" },
+    jobs: { remind: job({ every: "hour", run: (ctx) => run(ctx as Context) }) },
+    actions: (action) => ({
+      contact: action({
+        async handler(ctx) {
+          await call(ctx, "chat", "/auth.test", "POST");
+          return json({ ok: (await call(ctx, "crm", "/", "POST")).ok });
+        },
+      }),
     }),
   });
 
@@ -315,6 +360,59 @@ describe("a refused message", { timeout: 120_000 }, () => {
     ]);
   });
 
+  describe("with two runs at the same time", () => {
+    /** Each run takes the next open message from a queue in the storage. */
+    const check = async (count: number, stops: boolean) => {
+      const addon = hourlyJob(async (ctx) => {
+        for (;;) {
+          const { items } = await ctx.storage.list<{ state: string }>("queue");
+          const next = items.find(({ value }) => value.state === "open");
+          if (!next) return;
+          const note = (state: string, expectedRevision?: number) =>
+            ctx.storage.put("queue", next.key, { state }, { expectedRevision });
+          if (!(await note("taken", next.revision)).ok) continue;
+          const message = { id: next.key, to: "messages", body: {} };
+          const { status } = await ctx.deliver("chat", message);
+          // The other run takes a message meanwhile.
+          if (status === "refused") await ctx.sleep(1_000);
+          await note(status);
+          if (stops && status === "refused") return;
+        }
+      });
+      const twice = {
+        name: "two events come at the same time",
+        async run(world: InvariantWorld) {
+          await world.action("/actions/fill", { count });
+          const starts = [world.action("/actions/again"), world.action("/actions/again")];
+          for (const started of await Promise.all(starts))
+            await world.finished(((await started.json()) as { subjectId: string }).subjectId);
+        },
+      };
+      return checkInvariants({
+        addon,
+        ...suite(),
+        steps: [twice],
+        runs: 3,
+        length: 1,
+        faultRate: 0,
+      });
+    };
+
+    it.each([3, 5])(
+      "passes a job that goes on, although the other run is quicker each time (%i messages)",
+      async (count) => {
+        const report = await check(count, false);
+        expect(report.ok, formatInvariantReport(report)).toBe(true);
+      },
+    );
+
+    it.each([3, 5])("fails a job that stops at a refused message (%i messages)", async (count) => {
+      expect((await check(count, true)).failures).toMatchObject([
+        { invariant: INVARIANT_REFUSED_MESSAGE },
+      ]);
+    });
+  });
+
   it("fails a job that leaves its other messages to the run an hour later", async () => {
     let open: string[] = [];
     const addon = hourlyJob(async (ctx) => {
@@ -350,11 +448,12 @@ describe("a refused message", { timeout: 120_000 }, () => {
 
   it("fails a suite in which no job sends anything, and takes a reason for it", async () => {
     // The job compares the day with a word that no day has, so it never sends.
-    const addon = hourlyJob(async (ctx) => {
+    const never = async (ctx: Context) => {
       const day = new Date(ctx.now()).toLocaleDateString("en-US", { weekday: "long" });
       if (day !== "monday") return;
       await ctx.deliver("chat", { id: day, to: "messages", body: { day } });
-    });
+    };
+    const addon = hourlyJob(never);
     const report = await checkInvariants({ addon, ...suite([anyRule]) });
     expect(report).toMatchObject({ ok: false, failures: [], untried: ["outside.chat request"] });
     expect(formatInvariantReport(report)).toContain(
@@ -362,6 +461,27 @@ describe("a refused message", { timeout: 120_000 }, () => {
     );
     const untriedWrites = { "outside.chat request": "The rules of this suite are about pages" };
     expect((await checkInvariants({ addon, ...suite([anyRule]), untriedWrites })).ok).toBe(true);
+    const calling = (path: string) => ({
+      ...suite([anyRule]),
+      setup: async (world: InvariantWorld) => void (await world.action(path)),
+    });
+    // The job still never sends when something else calls the same service.
+    const connects = await checkInvariants({ addon, ...calling("/actions/connect") });
+    expect(connects).toMatchObject({ ok: false, failures: [], untried: ["outside.chat request"] });
+    // Beside a job that sends, a request of an action is what another service gets.
+    const contact = calling("/actions/contact");
+    const sends = twoServices((ctx) =>
+      ctx.deliver("chat", { id: `ana-${ctx.now()}`, to: "messages", body: {} }),
+    );
+    const both = await checkInvariants({ addon: sends, ...contact });
+    expect(both.ok, formatInvariantReport(both)).toBe(true);
+    // The same holds beside a reason why no job sends. The connection test does not make the reason wrong.
+    const excused = await checkInvariants({
+      addon: twoServices(never),
+      ...contact,
+      untriedWrites,
+    });
+    expect(excused.ok, formatInvariantReport(excused)).toBe(true);
     // The generated suite of the projections has no rule about messages.
     expect((await checkInvariants({ addon, ...suite() })).ok).toBe(true);
   });

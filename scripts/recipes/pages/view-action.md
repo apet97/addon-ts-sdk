@@ -23,6 +23,18 @@ Let the SDK check the request. Do not parse it in the handler.
 - A Clockify call for a record that does not exist answers 404 `{ "error": … }` by itself, so `await ctx.clockify.projects.get({ projectId })` needs no `try`. Clockify answers an unknown or malformed ID with HTTP 400 code 501, such as `Project doesn't belong to Workspace`, and only rarely 404. The SDK treats both as not found.
 - For your own message, catch and test `await isClockifyNotFound(error)` from `@apet97/clockify-addon-sdk/clockify115`. It also knows a malformed ID, which the SDK does not send. The error has `statusCode`, not `status`.
 
+## Approved and locked time
+
+Clockify itself protects this time, so an add-on that changes or deletes entries needs no check of its own before the click:
+
+- In an approved week, an update and a deletion get a 403 with code 4005, also for the owner. Before the lock date, a change by anybody but the owner and the admins gets a 403 with code 1003.
+- Send the change, and let the error pass, or throw `result.error` of `writeOnce`. The kit answers that the time is approved or locked, and who can help. For your own text, `classifyClockifyFailure(error)` from `@apet97/clockify-addon-sdk/clockify115` gives `{ kind: "forbidden", reason: "approved" }` or `"locked"`.
+- Do not read `approvals.list` before a person's change. A member may not, it needs the plan STANDARD, and a copy that a job keeps is old.
+- `isLocked` of an entry shows a locked one before the click. No field shows an approved one, so a page cannot leave out its button.
+- A week that is only submitted can still be changed.
+- These refusals were measured with API keys, not with the tokens of an add-on. So a job that changes or deletes entries reads `approvals.list` first.
+- For a rule, a step of `checkInvariants` makes such time: `await world.approve(userId, at)` approves the person's week with that instant, and `world.lock(until)` sets the lock date. Both return `false` where the world cannot have it, such as on the plan FREE. Setting `isLocked` of an entry changes nothing.
+
 ## Read and write Clockify
 
 - An update such as `tags.update` or `projects.update` is a PUT: it replaces the record, and Clockify refuses a tag without its name. Build the body from the record that you read, with the helper that the stub names: `ctx.clockify.tags.update({ tagId: tag.id, body: tagUpdate.body(tag, { archived: true }) })`, with `tagUpdate` from `@apet97/clockify115-sdk/updates`. What a body leaves out can be lost, and the answer is still 200: `timeEntries.update` without `end` turns a finished entry into a running timer, and `tasks.update` without `assigneeIds` and `userGroupIds` removes the assignees of the task.

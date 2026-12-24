@@ -1220,6 +1220,17 @@ describe("sanitized SDK failures", () => {
       [401, undefined, { kind: "expired" }],
       // The time-off list of a person whom the caller may not see (live-time-off-details.json, row 97).
       [401, { code: 401, message: "Unauthorized" }, { kind: "forbidden", reason: "permission" }],
+      // The refusals of a change in an approved week and before the lock date (role-access-matrix.json, live-settings-lock.json).
+      [
+        403,
+        { code: 4005, message: "Can't edit approved time entry." },
+        { kind: "forbidden", reason: "approved" },
+      ],
+      [
+        403,
+        { code: 1003, message: "Can't edit locked time entry." },
+        { kind: "forbidden", reason: "locked" },
+      ],
       // A project manager on the plan ENTERPRISE, where only admins see rates (repeats-project-manager-r13.json).
       [
         403,

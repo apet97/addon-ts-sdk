@@ -116,6 +116,15 @@ function done({ count, saved, startedJob }: SentWrites, wait?: number): string {
 /** Clockify's messages end with or without a full stop. */
 const sentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
 
+/** Why Clockify refuses what is not about the access of the person or of the add-on. */
+const REFUSED = {
+  plan: "The Clockify plan of this workspace does not include this. Ask the workspace owner.",
+  approved:
+    "This time is approved, so Clockify lets nobody change it. The approver must withdraw the approval first.",
+  locked:
+    "This date is locked in Clockify. Ask a workspace admin to make the change or to move the lock date.",
+};
+
 /** What a person reads about a failure that the same request meets again. */
 function refusal(failure: Failure, token: FailureReader["token"]): Answer {
   switch (failure.kind) {
@@ -136,8 +145,8 @@ function refusal(failure: Failure, token: FailureReader["token"]): Answer {
       return {
         status: 403,
         message:
-          failure.reason === "plan"
-            ? "The Clockify plan of this workspace does not include this. Ask the workspace owner."
+          failure.reason && failure.reason !== "permission"
+            ? REFUSED[failure.reason]
             : `Clockify does not give ${token === "viewer" ? "you" : "the add-on"} access to this. Ask a workspace admin.`,
       };
     case "incomplete":

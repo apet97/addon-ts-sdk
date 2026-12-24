@@ -47,6 +47,9 @@ then runs the handler of each stored one:
   recordings, Clockify tried again after 18 to 61 seconds, then 11 and 31 minutes later. Its
   [help page](https://clockify.me/help/administration/api-webhook-settings) names a fourth and last repeat, 72 hours
   after the third. Nobody has measured that one.
+- The turn of a delivery ends after 15 seconds when its process stops, so the second attempt finds it free.
+  A handler that runs longer than that, twice its time, can lose its turn, and a repeat can run beside it.
+  `webhookLeaseMs` of `instantiate` sets another length.
 - While `replayWebhooks` has the turn, a new delivery gets 503, because Clockify does not send a
   replayed one again.
 

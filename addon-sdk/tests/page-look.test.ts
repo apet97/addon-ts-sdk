@@ -22,6 +22,8 @@ const fields = [
   dropdown({ id: "project", name: "Project", value: "Ana", allowedValues: ["Ana", LONG] }),
 ];
 let release = () => {};
+/** As long as the address of a feed or of an export on a host with a long name. */
+const ADDRESS = `https://${LONG}.example/${LONG}?token=${"x".repeat(240)}`;
 
 const addon = defineAddon({
   key: "look",
@@ -83,7 +85,7 @@ const addon = defineAddon({
   },
   actions: {
     rotate: action({
-      handler: () => ({ message: `New address: https://${LONG}.example/${LONG}` }),
+      handler: () => ({ message: `New address: ${ADDRESS}` }),
     }),
     save: action({ handler: (ctx) => void parseForm(fields, ctx.body) }),
   },
@@ -138,11 +140,12 @@ it("keeps its text in a narrow page, marks a wrong field and says that it loads"
       )
       .toBeGreaterThanOrEqual(16);
   });
-  await use(320, "DEFAULT", async (page) => {
+  await use(280, "DEFAULT", async (page) => {
     await page.click("#rotate button");
     await page.waitFor(
       "document.querySelector('[data-notice]').textContent.startsWith('New address')",
     );
+    await page.waitFor("parseFloat(document.documentElement.style.scrollPaddingBottom) > 0");
     expect.soft(await page.evaluate(behindTheBar)).toEqual([]);
   });
   await use(720, "DARK", async (page) => {

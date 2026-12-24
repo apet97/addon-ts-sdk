@@ -289,6 +289,16 @@ describe("a read of Clockify that fails in a route", () => {
       [refused(403, "Forbidden"), 403, "Clockify does not give you access to this."],
       [refused(403, "Wrong subscription plan"), 403, "The Clockify plan of this workspace"],
       [refused(401, "Unauthorized", 401), 403, "Clockify does not give you access to this."],
+      [
+        refused(403, "Can't edit approved time entry.", 4005),
+        403,
+        "This time is approved, so Clockify lets nobody change it. The approver must withdraw the approval first.",
+      ],
+      [
+        refused(403, "Can't edit locked time entry.", 1003),
+        403,
+        "This date is locked in Clockify. Ask a workspace admin to make the change or to move the lock date.",
+      ],
       [refused(401, "Token is not valid", 4017), 401, "Your session expired."],
       [refused(400, "Page size is invalid"), 500, "Clockify refused a request of the add-on."],
       [refused(501, "Not recorded"), 500, "Clockify refused a request of the add-on."],

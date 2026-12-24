@@ -72,10 +72,19 @@ import { createNodeHttpAddonServer } from "@apet97/clockify-addon-sdk/adapters/n
 const server = createNodeHttpAddonServer(addon, { maxBodyBytes: 2_097_152 });
 ```
 
-For Express, configure the body parser of the host application:
+For Express, the body parsers of the host application fill `req.body` and `req.rawBody`:
 
 ```typescript
-app.use(express.json({ limit: "1mb" }));
+import type { IncomingMessage } from "node:http";
+
+/** The sender of an incoming call signs these bytes. */
+const keepBytes = (req: IncomingMessage & { rawBody?: Buffer }, _res: unknown, bytes: Buffer) => {
+  req.rawBody = bytes;
+};
+
+app.use(express.json({ limit: "1mb", verify: keepBytes }));
+// A Slack command and many forms are not JSON. The add-on reads their text.
+app.use(express.text({ limit: "1mb", verify: keepBytes, type: () => true }));
 app.use(createExpressAddonHandler(addon, { onError }));
 ```
 

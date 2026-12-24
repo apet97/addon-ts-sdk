@@ -30,6 +30,14 @@ import type { AddonStores } from "./storage";
 
 export const MAX_RECONCILE_PASSES = addon.webhookReconcile;
 
+/**
+ * How long a delivery that Clockify sent keeps the turn of its record, and its `once` key, when its process dies: twice
+ * the time that its handler has (`requestTime`), and less than the 18 s after which Clockify sends a delivery again at
+ * the earliest. So the second attempt finds the turn free. The third one comes 11 minutes later. A delivery that an
+ * operator replays has no limit of time, and Clockify does not send it again, so it takes the longer lease.
+ */
+const DELIVERY_LEASE_MS = 15_000;
+
 const loadCodecs = /* @__PURE__ */ once(() => import("@apet97/clockify115-sdk/webhook-codecs"));
 
 function expiredLease(error: unknown) {
@@ -110,7 +118,6 @@ const kept = (id: string, { at, path, event, claims, payload }: Delivery, error:
 export function registerWebhooks(router: Router, services: Services) {
   const { plan, env, verification, stores, context, onError, kit, observe, now } = services;
   const { installations, reconcileLeases } = stores;
-  const leaseMs = env.webhookLeaseMs ?? addon.webhookLease;
   const isActive = async (workspaceId: string, addonId: string) =>
     (await installations.getStatus(workspaceId, addonId)) === "ACTIVE";
   const byPath = new Map<string, Map<string, Subscription>>();
@@ -121,7 +128,7 @@ export function registerWebhooks(router: Router, services: Services) {
     byPath.set(path, events);
   }
 
-  /** Run one delivery when no other delivery about its record runs. `id` names it when Clockify sends it again. */
+  /** Run one delivery when no other delivery about its record runs. `id` names it when Clockify sends it again. A replay has none. */
   async function dispatch(
     request: ContextRequest,
     target: Subscription,
@@ -132,6 +139,8 @@ export function registerWebhooks(router: Router, services: Services) {
     const { claims, payload, event, path } = own;
     const { workspaceId, addonId } = claims;
     const { spec } = target;
+    const leaseMs =
+      env.webhookLeaseMs ?? (id === undefined ? addon.webhookLease : DELIVERY_LEASE_MS);
     const select = spec.key ?? spec.coalesceKey;
     const chosen = select?.(payload, claims);
     if (select && (typeof chosen !== "string" || !chosen.trim()))

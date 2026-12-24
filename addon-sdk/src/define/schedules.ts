@@ -156,8 +156,9 @@ export interface ScheduleCheck {
  * once per period.
  *
  * The job that has been due the longest starts first, so that every installation gets its turn, however many there are.
- * When all places are taken, the next job starts as soon as a run of this check has ended. A database that limits the
- * queries of an invocation, as D1 does in a Worker, gets one run after the other: then the first one can use them all.
+ * Scheduled runs take at most half of the places (`jobLifecycle`), so that a person can start a job during a long check.
+ * When those are taken, the next job starts as soon as a run of this check has ended. A database that limits the queries
+ * of an invocation, as D1 does in a Worker, gets one run after the other: then the first one can use them all.
  * What is left when they are used up waits for the next check, and `onError` learns how many jobs that are.
  */
 export async function runSchedules(

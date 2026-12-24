@@ -21,7 +21,7 @@ import schema from "../../create-clockify-addon/addon.spec.schema.json" with { t
 import { compileSpec } from "../../create-clockify-addon/src/compile.mjs";
 import { nodeNotice } from "../../create-clockify-addon/src/node-version.mjs";
 import { validateSpec } from "../../create-clockify-addon/src/schema.mjs";
-import { withoutRule } from "../../create-clockify-addon/src/ready.mjs";
+import { failureText, testArguments, withoutRule } from "../../create-clockify-addon/src/ready.mjs";
 import { shapes } from "../../create-clockify-addon/src/shapes.mjs";
 import { shapeStart } from "../../create-clockify-addon/src/ways-to-start.mjs";
 import { digest } from "../../create-clockify-addon/src/text.mjs";
@@ -1368,6 +1368,39 @@ export const invariants = defineInvariants({
     expect(withoutRule(undefined)).toBe(false);
   });
 
+  it("gives the error of the failed test as the reason, and not one that the add-on logged before", async () => {
+    const { directory, at } = await fixture();
+    await mkdir(directory, { recursive: true });
+    const reason = async (thrown: string) => {
+      await writeFile(
+        at("rules.test.mjs"),
+        `import test from "node:test";
+        test("the rules hold", () => {
+          console.error("The sync failed.");
+          console.error(new Error("Request timed out"));
+          throw new Error(${JSON.stringify(thrown)});
+        });`,
+      );
+      const { NODE_OPTIONS: _options, NODE_TEST_CONTEXT: _context, ...env } = process.env;
+      const words = testArguments([at("rules.test.mjs")]);
+      const { stdout, stderr } = spawnSync(process.execPath, words, {
+        encoding: "utf8",
+        env,
+      });
+      expect(stdout + stderr).toContain("Error: Request timed out");
+      return failureText(stdout + stderr);
+    };
+    expect(await reason('Invariant "x" proved nothing: it compared no record.')).toBe(
+      'Invariant "x" proved nothing: it compared no record.',
+    );
+    expect(await reason('Invariant "y" failed.\nIt was 2.\n  Trace:\n  - a step')).toBe(
+      'Invariant "y" failed. It was 2.',
+    );
+    expect(failureText("Error: No report.\n    at main.js:1")).toBe(
+      "Error: No report. at main.js:1",
+    );
+  });
+
   it("makes a name for npm and for the Worker from any key", async () => {
     const { directory, at } = await fixture();
     await generateFromSpec({ directory, spec: { ...worker, key: "Team_Tools.v2 demo" } });
@@ -2042,6 +2075,9 @@ export const note = (token: string) =>
           },
           DOMParser: class {
             parseFromString = () => ({ getElementById: () => ({ childNodes: ["New"] }) });
+          },
+          ResizeObserver: class {
+            observe() {}
           },
           scrollX: 0,
           scrollY: 0,

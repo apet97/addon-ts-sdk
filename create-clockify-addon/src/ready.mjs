@@ -356,9 +356,18 @@ export function twinAnswers(output, inferred = []) {
 /** The line that checkInvariants writes when at least one rule held in at least one run. */
 const rulesHeld = /\bcheckInvariants: [1-9]\d* rules? held in [1-9]\d* runs?\./;
 
+/** Node 22 reports as TAP when no terminal reads it. `failureText` reads the reporter that later versions take. */
+export const testArguments = (files) => [
+  "--import",
+  "tsx",
+  "--test",
+  "--test-reporter=spec",
+  ...files,
+];
+
 /** Run test files of the project. */
 const projectTests = (directory, files, timeout, signal, env) =>
-  run(process.execPath, ["--import", "tsx", "--test", ...files], directory, {
+  run(process.execPath, testArguments(files), directory, {
     timeout,
     signal,
     env,
@@ -486,9 +495,13 @@ async function messages(declared, seen, output, refuse) {
   };
 }
 
-/** The part of a test run's output that names the broken rule, or the text of its first error, or its last lines. */
-function failureText(output) {
-  const text = output.replace(jwt, "[token]");
+/**
+ * The part of a test run's output that names the broken rule, or the text of its first error, or its last lines. An
+ * error that the add-on logged stands before the report of the failed tests, and is no reason for the failure.
+ */
+export function failureText(output) {
+  const all = output.replace(jwt, "[token]");
+  const text = all.slice(Math.max(0, all.lastIndexOf("failing tests:")));
   const rule =
     /Invariant "[^]*?(?=\n\s*Trace:)/.exec(text) ??
     /(?<=\n\s*\w*Error(?: \[\w+\])?: )[^]*?(?=\n\s+at )/.exec(text);
