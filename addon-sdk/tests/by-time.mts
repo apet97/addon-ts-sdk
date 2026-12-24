@@ -6,9 +6,9 @@ const time = ({ moduleId }: TestSpecification) =>
   secondsOf("tests", basename(moduleId, ".test.ts"));
 
 /**
- * Divides the test files of `--shard` by their time, and starts the slow ones first in CI. Vitest itself divides them by a
- * hash of their path, so one part can get most of the slow files. In CI it knows no earlier run and starts the largest
- * files first, so one that takes minutes can start last. Elsewhere it knows what failed and what took long.
+ * Divides the test files of `--shard` by their time, and starts the slow ones first, behind those that failed in the last
+ * run. Vitest itself divides them by a hash of their path, so one part can get most of the slow files. Without an earlier
+ * run, as in CI and in a new clone, it starts the largest files first, so one that takes minutes can start last.
  */
 export class ByTime extends BaseSequencer {
   override shard(files: TestSpecification[]) {
@@ -17,7 +17,9 @@ export class ByTime extends BaseSequencer {
   }
 
   override async sort(files: TestSpecification[]) {
+    const failed = (file: TestSpecification) =>
+      Number(this.ctx.cache.getTestSpecificationResult(file)?.failed ?? false);
     const sorted = await super.sort(files);
-    return process.env.CI ? sorted.sort((a, b) => time(b) - time(a)) : sorted;
+    return sorted.sort((a, b) => failed(b) - failed(a) || time(b) - time(a));
   }
 }

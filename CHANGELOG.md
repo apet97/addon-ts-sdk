@@ -1930,6 +1930,8 @@ run local:new`. Before, it named an `npx` command for packages that npm does not
 
 ### Maintainer tools
 
+- `npm test` uses every core and starts the slowest test files first on each machine, not only in CI. A file that failed
+  in the last run still comes first. `VITEST_MAX_WORKERS` limits the cores.
 - The root `Makefile` is gone. Each target was a second name for an npm script, and `addon-sdk-parity` did not run the
   parity tests. Use the npm script: `npm run ci:verify` in place of `make ci-verify`.
 - `npm run harness:serve` writes its receipt to `.local/harness/receipt.json` next to the checkout, beside the token store.
