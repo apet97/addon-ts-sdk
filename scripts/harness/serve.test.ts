@@ -4,21 +4,29 @@ import {
   cpSync,
   existsSync,
   mkdtempSync,
+  readdirSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 
-test("the live process refuses missing or mismatched workspace identity before storage or listening", (t) => {
-  const root = mkdtempSync(join(tmpdir(), "harness-workspace-"));
+/** A copy of the harness in a checkout without neighbours. */
+function checkout(t: TestContext) {
+  const root = mkdtempSync(join(tmpdir(), "harness-serve-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const cwd = join(root, "addon");
   cpSync("scripts/harness", join(cwd, "scripts/harness"), { recursive: true });
   symlinkSync(resolve("node_modules"), join(cwd, "node_modules"), "dir");
   writeFileSync(join(cwd, "package.json"), '{"type":"module"}');
+  return { root, cwd };
+}
+
+test("the live process refuses missing or mismatched workspace identity before storage or listening", (t) => {
+  const { root, cwd } = checkout(t);
   writeFileSync(
     join(cwd, "deny-listen.mjs"),
     `
@@ -54,4 +62,34 @@ test("the live process refuses missing or mismatched workspace identity before s
     assert.equal(existsSync(join(root, ".local")), false);
     assert.equal(existsSync(join(cwd, "listened")), false);
   }
+});
+
+test("a clone without neighbours keeps a receipt beside the token store", (t) => {
+  const { root, cwd } = checkout(t);
+  // serve.ts opens the store before it listens, and saves at the end of the observation.
+  writeFileSync(
+    join(cwd, "observe.ts"),
+    `
+    import { fileURLToPath } from "node:url";
+    import { pin, saveReceipt, storageFolder } from "./scripts/harness/receipt.ts";
+    import { openVault } from "./scripts/harness/vault.ts";
+    const vault = await openVault(fileURLToPath(storageFolder));
+    saveReceipt({ ...pin, status: "blocked", workspaceMatch: null, at: 1, reason: "sign-in-required" });
+    vault.close();
+  `,
+  );
+  const run = (file: string) =>
+    spawnSync(process.execPath, ["--import", "tsx", file], {
+      cwd,
+      encoding: "utf8",
+      timeout: 30_000,
+    });
+  const saved = run("observe.ts");
+  assert.equal(saved.status, 0, saved.stderr);
+  const read = run("scripts/harness/receipt.ts");
+  assert.equal(read.stdout.trim(), "Developer observation blocked");
+  assert.equal(read.status, 2);
+  assert.deepEqual(readdirSync(root).sort(), [".local", "addon"]);
+  const receipt = join(root, ".local/harness/receipt.json");
+  assert.equal(statSync(receipt).mode & 0o777, 0o600);
 });

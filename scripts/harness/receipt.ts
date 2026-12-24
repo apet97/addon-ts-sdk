@@ -1,14 +1,16 @@
-import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { pathToFileURL } from "node:url";
+import { createHash, randomUUID } from "node:crypto";
+import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { CLOCKIFY_PLATFORM_PUBLIC_KEY_SHA256 } from "@apet97/clockify-addon-sdk";
 import { z } from "zod";
 import { manifest } from "./manifest.ts";
 
-export const receiptPath = new URL(
-  "../../../mission/runs/W1-S0-harness.json",
+/** The private folder beside the checkout, outside the repository. openVault() makes it before the server listens. */
+export const storageFolder = new URL(
+  "../../../.local/harness/",
   import.meta.url,
 );
+export const receiptPath = new URL("receipt.json", storageFolder);
 export const sha256 = (s: string) =>
   createHash("sha256").update(s).digest("hex");
 export const original = sha256(JSON.stringify(manifest("original")));
@@ -18,10 +20,15 @@ export const workspaceSha256 =
 
 export const streamLimit = 1024;
 const at = z.int().positive();
+export const pin = {
+  mode: "live",
+  workspaceSha256,
+  platformKeySha256: CLOCKIFY_PLATFORM_PUBLIC_KEY_SHA256,
+} as const;
 const identity = {
-  mode: z.literal("live"),
-  workspaceSha256: z.literal(workspaceSha256),
-  platformKeySha256: z.literal(CLOCKIFY_PLATFORM_PUBLIC_KEY_SHA256),
+  mode: z.literal(pin.mode),
+  workspaceSha256: z.literal(pin.workspaceSha256),
+  platformKeySha256: z.literal(pin.platformKeySha256),
 };
 const blocked = z.strictObject({
   ...identity,
@@ -193,6 +200,22 @@ export function receiptStatus(text: string): 0 | 1 | 2 {
   } catch {
     return 1;
   }
+}
+
+export function saveReceipt(data: Receipt | z.infer<typeof blocked>) {
+  const text = JSON.stringify(data);
+  const code = receiptStatus(text);
+  if (code !== (data.status === "verified" ? 0 : 2))
+    throw new Error("Invalid evidence");
+  const path = fileURLToPath(receiptPath);
+  const tmp = path + "." + randomUUID();
+  try {
+    writeFileSync(tmp, text + "\n", { mode: 0o600, flag: "wx", flush: true });
+    renameSync(tmp, path);
+  } finally {
+    rmSync(tmp, { force: true });
+  }
+  console.log("Receipt", data.status);
 }
 
 if (

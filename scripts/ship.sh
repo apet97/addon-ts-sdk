@@ -49,6 +49,21 @@ until [ "$(runs '[.[] | select(.status != "completed")] | length')" = 0 ]; do
   sleep "$pause"
 done
 
+# The scheduled checks run on their own days, so no run of this commit shows them. Name each one whose latest run is red.
+# This commit did not cause it, so the exit code stays. A workflow that this commit no longer has is left out.
+if scheduled=$(gh run list --branch main --event schedule --limit 40 \
+  --json databaseId,status,conclusion,workflowName,createdAt --jq '[.[] | select(.status == "completed")]
+    | group_by(.workflowName) | map(max_by(.createdAt)) | .[] | select(.conclusion != "success" and .conclusion != "skipped")
+    | "\(.databaseId) \(.conclusion) \(.createdAt[0:10]) \(.workflowName)"' 2>/dev/null); then
+  echo "$scheduled" | while read -r id result day name; do
+    [ -n "$name" ] || continue
+    { ls .github/workflows/*; grep -h '^name:' .github/workflows/*; } | grep -qF -- "$name" || continue
+    echo "ship: the scheduled check $name ended with $result on $day, not because of this push. Read it: gh run view $id"
+  done
+else
+  echo "ship: GitHub did not list the scheduled runs, so their state is unknown."
+fi
+
 bad=$(runs '.[] | select(.conclusion != "success" and .conclusion != "skipped") | .databaseId')
 if [ -z "$bad" ]; then
   echo "ship: every run of $sha is green."

@@ -1,24 +1,21 @@
-import { randomUUID } from "node:crypto";
-import { renameSync, writeFileSync, rmSync, existsSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import {
-  CLOCKIFY_PLATFORM_PUBLIC_KEY_SHA256,
-  createClockifySignatureParser,
-} from "@apet97/clockify-addon-sdk";
+import { createClockifySignatureParser } from "@apet97/clockify-addon-sdk";
 import { observation } from "./observation.ts";
 import { manifest } from "./manifest.ts";
 import { openVault } from "./vault.ts";
 import { listen, type Observed } from "./server.ts";
 import {
   type Receipt,
-  type Blocker,
   original,
+  pin,
   receiptPath,
-  receiptStatus,
   revision,
+  saveReceipt,
   sha256,
+  storageFolder,
   workspaceSha256,
 } from "./receipt.ts";
 
@@ -28,41 +25,9 @@ if (!workspace || sha256(workspace) !== workspaceSha256) {
   process.exit(1);
 }
 
-const pin = {
-  mode: "live",
-  workspaceSha256,
-  platformKeySha256: CLOCKIFY_PLATFORM_PUBLIC_KEY_SHA256,
-} as const;
-function save(
-  data:
-    | Receipt
-    | (typeof pin & {
-        workspaceMatch: null;
-        status: "blocked";
-        at: number;
-        reason: Blocker;
-      }),
-) {
-  const text = JSON.stringify(data);
-  const code = receiptStatus(text);
-  if (code !== (data.status === "verified" ? 0 : 2))
-    throw new Error("Invalid evidence");
-  const path = fileURLToPath(receiptPath);
-  const tmp = path + "." + randomUUID();
-  try {
-    writeFileSync(tmp, text + "\n", { mode: 0o600, flag: "wx", flush: true });
-    renameSync(tmp, path);
-  } finally {
-    rmSync(tmp, { force: true });
-  }
-  console.log("Receipt", data.status);
-}
-
 async function main(expectedWorkspaceId: string) {
   process.umask(0o077);
-  const vault = await openVault(
-    fileURLToPath(new URL("../../../.local/harness/", import.meta.url)),
-  );
+  const vault = await openVault(fileURLToPath(storageFolder));
   const policy = {
     expectedWorkspaceId,
     parser: createClockifySignatureParser(manifest("original").key),
@@ -172,7 +137,7 @@ async function main(expectedWorkspaceId: string) {
           const restoredAt = await selectRevision("original");
           const restoredHash = await served();
           if (!capture.mayVerify) throw new Error("Interrupted observation");
-          save({
+          saveReceipt({
             ...pin,
             workspaceMatch: true,
             status: "verified",
@@ -214,7 +179,7 @@ async function main(expectedWorkspaceId: string) {
             console.log(capture.refusal);
             continue;
           }
-          save({
+          saveReceipt({
             ...pin,
             status: "blocked",
             reason,

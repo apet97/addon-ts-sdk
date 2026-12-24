@@ -69,7 +69,7 @@ For daily SDK work, run `npm run verify:fast` from the root: type-check, generat
 `ci:verify` runs in this order.
 
 1. **`npm run proofs:check`**: the proof list in `package.json` has at least one entry, and each entry names an npm script and explains its purpose. It also tests this check. `npm run proofs` lists the commands.
-2. **`npm run ship:test`**: runs `scripts/ship.sh` (the push to `main` that then follows CI) against a disposable remote and a stand-in for the GitHub CLI.
+2. **`npm run ship:test`**: runs `scripts/ship.sh` (the push to `main` that then follows CI and names each scheduled check whose latest run is red) against a disposable remote and a stand-in for the GitHub CLI.
 3. **`npm run pair:test`**: the pair check finds changed source, links and output in a disposable checkout, and `local:setup` fetches and builds the SDK in a fresh copy with no sibling.
 4. **`npm run bench:agents:test`**: the statistics and scoring of the agent benchmark, that a timed-out or interrupted run leaves no process, that a run keeps its source, its server log, the result of its own verify and the emulator's refusals, and that the workspace and the tokens of the hidden tests are as Clockify's.
 5. **`npm run verify:deps`**: `npm ls --workspaces --depth=0` resolves the workspace dependency tree.
@@ -152,11 +152,11 @@ Green local gates and `release:preflight` show only that a workspace version is 
 
 ## Dependency freshness
 
-`.github/dependabot.yml` checks npm and GitHub Actions weekly. Root npm updates are grouped into SDK-tooling and SDK-runtime pull requests, and root tooling groups accept only minor and patch updates. The `workers-compat` lockfile has its own group. Keep `@types/node` on the Node 22 runtime floor (`^22`) unless the support policy changes. Keep TypeScript on major 6 until its next major has its own review. Dependabot ignores both majors.
+`.github/dependabot.yml` checks npm and GitHub Actions weekly. Root npm updates are grouped into SDK-tooling, Vitest and SDK-runtime pull requests. The tooling group accepts only minor and patch updates. Vitest and its coverage package move together, also to a new major, because the coverage package accepts only the Vitest of its own version. The `workers-compat` lockfile has its own group. Keep `@types/node` on the Node 22 runtime floor (`^22`) unless the support policy changes. Keep TypeScript on major 6 until its next major has its own review. Dependabot ignores both majors.
 
-## Makefile shortcuts
+## Java parity tests
 
-`make verify-fast`, `make ci-verify`, `make release-verify`, `make schema-live`, `make package-lint` and `make package-consumer` are aliases of the root npm scripts. The legacy targets `addon-sdk-package` and `addon-sdk-parity` point at `ci-verify` and `verify-fast`. Run the Java parity tests with `npm test -w @apet97/clockify-addon-sdk -- tests/parity`.
+Run the Java parity tests with `npm test -w @apet97/clockify-addon-sdk -- tests/parity`.
 
 ## The CI jobs
 
@@ -223,7 +223,7 @@ The offline testkit exercises installation, status, the checkbox and removal. Tw
 
 ### Receipt
 
-`npm run harness:receipt` validates the redacted installation and refresh observation in the file that `scripts/harness/receipt.ts` names, in a `mission/runs/` folder next to the checkout, outside this repository. Exit code 0: accepted. 1: missing or invalid evidence. 2: explicit blocker. It requires a signed install and component, encrypted read-back, a logged manifest fetch, a reload and at least one minute before the label check. It checks the recorded evidence and its order, not an operator's description of the UI, and rejects captures and free text.
+`npm run harness:receipt` validates the redacted installation and refresh observation in `.local/harness/receipt.json` next to the checkout, beside the token store and outside this repository. Exit code 0: accepted. 1: missing or invalid evidence. 2: explicit blocker. It requires a signed install and component, encrypted read-back, a logged manifest fetch, a reload and at least one minute before the label check. It checks the recorded evidence and its order, not an operator's description of the UI, and rejects captures and free text.
 
 The service writes one compact JSON object. A reformatted receipt, a changed manifest or a rotated platform verification key invalidates it. A blocked observation records the configured workspace hash and leaves the signed workspace match unknown. An observed label change needs the matching revision fetch, and a credential change needs an installation event during the observation.
 
@@ -231,7 +231,7 @@ The local adapter binds 127.0.0.1. GET and HEAD on both manifest paths use `no-s
 
 ### Run an observation
 
-Start `npm run harness:serve` from the repository root, in a checkout that has the `mission/` folder next to it, with `CLOCKIFY_DEV_WORKSPACE_ID` set to the authorized developer workspace. It checks the ID against the pinned hash before it opens private storage. Only this entry point writes a live receipt. Keep the process running through the observation.
+Start `npm run harness:serve` from the repository root, with `CLOCKIFY_DEV_WORKSPACE_ID` set to the authorized developer workspace. It checks the ID against the pinned hash before it opens private storage. Only this entry point writes a live receipt. Keep the process running through the observation.
 
 1. Point the named development tunnel at 127.0.0.1 port 48137. Check the served manifest and enter `arm` in the local console before you install by link. Keep external checks off until the observation ends. Only GETs count as reads.
 2. Open the sidebar component and check the original label. `status` reports counts. `A` and `B` select the active build without a reinstall.

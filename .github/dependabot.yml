@@ -12,11 +12,8 @@ updates:
       sdk-tooling:
         patterns:
           - "vite"
-          - "vitest"
-          - "@vitest/*"
           - "typescript"
           - "typescript-eslint"
-          - "@typescript-eslint/*"
           - "eslint"
           - "@eslint/js"
           - "eslint-config-prettier"
@@ -25,6 +22,11 @@ updates:
         update-types:
           - "minor"
           - "patch"
+      # The coverage package accepts only the Vitest of its own version. So they move together, majors included.
+      vitest:
+        patterns:
+          - "vitest"
+          - "@vitest/*"
       sdk-runtime:
         patterns:
           - "jose"
@@ -58,6 +60,6 @@ updates:
     groups:
       workers-tooling:
         patterns:
-          - "@cloudflare/vitest-pool-workers"
+          - "@cloudflare/vitest-plugin"
           - "vitest"
           - "wrangler"
