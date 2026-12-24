@@ -9,7 +9,7 @@
     "bug": "an add-on that sends a row again when its answer is lost",
     "file": "src/handlers/jobs.import.ts",
     "from": "if (outcome.status === \"possibly-committed\")\n    return {",
-    "to": "if (outcome.status === \"possibly-committed\")\n    return runWrite(() =>\n      ctx.clockify.timeEntries.createForUser(body),\n    );\n  if (outcome.status === \"possibly-committed\")\n    return {"
+    "to": "if (outcome.status === \"possibly-committed\" && outcome.cause !== \"error-reply\")\n    return runWrite(() => ctx.clockify.timeEntries.createForUser(body));\n  if (outcome.status === \"possibly-committed\")\n    return {"
   },
   {
     "bug": "an add-on that imports a repeated row",
