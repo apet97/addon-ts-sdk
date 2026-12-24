@@ -1517,7 +1517,7 @@ CMD ["node", "${entry}"]
     const image = `${manifest.key}-preview`;
     deploy = [
       `docker build -t ${image} ${previewFolder}`,
-      `docker run --rm -p 8080:8080 -e PUBLIC_BASE_URL=https://<preview-host> -e CLOCKIFY_PARENT_ORIGIN=https://developer.clockify.me -e DEVELOPER_MODE=true -e ADDON_KEY ${variables.map(({ name }) => `-e ${name} `).join("")}${spec.store === "sqlite" ? "-v addon-data:/data -e DATABASE_PATH=/data/addon.sqlite " : spec.store === "postgres" ? "-e DATABASE_URL " : "-e ALLOW_EPHEMERAL_STORAGE=true "}${image}`,
+      `docker run --rm -p 8080:8080 -e PUBLIC_BASE_URL=https://<preview-host> -e CLOCKIFY_PARENT_ORIGIN=https://developer.clockify.me -e DEVELOPER_MODE=true -e ADDON_KEY ${variables.map(({ name }) => `-e ${name} `).join("")}${spec.store === "sqlite" ? `-v ${manifest.key}-data:/data -e DATABASE_PATH=/data/addon.sqlite ` : spec.store === "postgres" ? "-e DATABASE_URL " : "-e ALLOW_EPHEMERAL_STORAGE=true "}${image}`,
       "Then add https://<preview-host>/manifest in the developer workspace's Developer Portal.",
     ];
   }

@@ -761,6 +761,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- The `docker run` command of `--workflow preview` keeps the SQLite file in a volume named after the add-on,
+  `<key>-data`. Each add-on got the volume `addon-data`, so two on one Docker host used one database, and the uninstall
+  of one deleted the customer's rows of the other. An add-on that runs with `addon-data` alone keeps its data there:
+  leave that name in its command.
 - `required-fields-audit` remembers a deleted entry for four days. It forgot one after a day, so the last repeat of an old
   change, which Clockify documents 72 hours after the third, put the deleted entry back on the list. The guides name the
   four documented repeats instead of 24 hours.
