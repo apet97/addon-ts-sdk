@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { parse } from "yaml";
 import { ciSteps } from "./ci-steps.js";
 import { older, packageNode, projectNode } from "../../create-clockify-addon/src/node-version.mjs";
 import { workerNode } from "./node-needs";
@@ -9,7 +10,7 @@ describe("tooling configuration", () => {
   const packageRoot = process.cwd();
   const repoRoot = resolve(packageRoot, "..");
 
-  it("wires the coverage gate and uses Vitest 5 coverage fields", () => {
+  it("wires the coverage gate and keeps Vitest and its coverage package on one version", () => {
     const packageJson = JSON.parse(readFileSync(resolve(packageRoot, "package.json"), "utf8"));
     const rootPackageJson = JSON.parse(readFileSync(resolve(repoRoot, "package.json"), "utf8"));
     const config = readFileSync(resolve(packageRoot, "vitest.config.mts"), "utf8");
@@ -26,7 +27,10 @@ describe("tooling configuration", () => {
       ciVerifySteps.slice(0, ciVerifySteps.indexOf("npm run test:coverage")),
       "Build the SDK before coverage. Without dist the creator loads the SDK source a second time through tsx, and V8 coverage mis-maps both copies.",
     ).toContain("npm run build");
-    expect(packageJson.devDependencies["@vitest/coverage-v8"]).toMatch(/^\^5\./);
+    // The coverage package accepts only the Vitest of its own version.
+    expect(packageJson.devDependencies["@vitest/coverage-v8"]).toBe(
+      packageJson.devDependencies.vitest,
+    );
     expect(config).toContain('provider: "v8"');
     expect(config).toContain('reporter: ["text", "json-summary"]');
     expect(config).toContain('include: ["src/**/*.ts"]');
@@ -120,7 +124,55 @@ describe("tooling configuration", () => {
     }
   });
 
-  it("keeps source tooling on its tested Node and dependency lines", () => {
+  it("groups updates by packages that exist, and Vitest with its coverage package", () => {
+    interface Update {
+      "package-ecosystem": string;
+      directory: string;
+      groups?: Record<string, { patterns: string[]; "update-types"?: string[] }>;
+    }
+    const { updates } = parse(
+      readFileSync(resolve(repoRoot, ".github", "dependabot.yml"), "utf8"),
+    ) as { updates: Update[] };
+    const { workspaces } = JSON.parse(readFileSync(resolve(repoRoot, "package.json"), "utf8")) as {
+      workspaces: string[];
+    };
+    const folders = workspaces.flatMap((entry) =>
+      entry.endsWith("/*")
+        ? readdirSync(resolve(repoRoot, entry.slice(0, -2))).map((name) => entry.replace("*", name))
+        : [entry],
+    );
+    const matches = (pattern: string, name: string) =>
+      pattern.endsWith("*") ? name.startsWith(pattern.slice(0, -1)) : name === pattern;
+    const npm = updates.filter((update) => update["package-ecosystem"] === "npm");
+    expect(npm.map(({ directory }) => directory)).toEqual(["/", "/workers-compat"]);
+    for (const { directory, groups = {} } of npm) {
+      const names = (directory === "/" ? ["", ...folders] : [directory.slice(1)])
+        .map((folder) => resolve(repoRoot, folder, "package.json"))
+        .filter((file) => existsSync(file))
+        .flatMap((file) => {
+          const { dependencies, devDependencies } = JSON.parse(readFileSync(file, "utf8"));
+          return Object.keys({ ...dependencies, ...devDependencies });
+        });
+      for (const [group, { patterns }] of Object.entries(groups))
+        for (const pattern of patterns)
+          expect(
+            names.some((name) => matches(pattern, name)),
+            `${group} of ${directory} names ${pattern}, which no package.json there has`,
+          ).toBe(true);
+    }
+    // Dependabot puts a package into the first group that names it. Without update-types a group takes majors too.
+    const groupOf = (name: string) =>
+      Object.values(npm[0]!.groups!).find(({ patterns }) =>
+        patterns.some((pattern) => matches(pattern, name)),
+      );
+    expect(groupOf("vitest")).toBeDefined();
+    expect(groupOf("@vitest/coverage-v8")).toBe(groupOf("vitest"));
+    expect(groupOf("vitest")).not.toHaveProperty("update-types");
+    const plugin = npm[1]!.groups!["workers-tooling"]!.patterns;
+    expect(plugin).toEqual(expect.arrayContaining(["@cloudflare/vitest-plugin", "vitest"]));
+  });
+
+  it("keeps the Node floor and leaves the majors of TypeScript and the Node types to a person", () => {
     const rootPackageJson = JSON.parse(readFileSync(resolve(repoRoot, "package.json"), "utf8"));
     const sdkPackageJson = JSON.parse(readFileSync(resolve(packageRoot, "package.json"), "utf8"));
     const creatorPackageJson = JSON.parse(
@@ -132,18 +184,6 @@ describe("tooling configuration", () => {
     expect(rootPackageJson.engines?.node).toBe(">=22.13.0");
     expect(sdkPackageJson.engines.node).toBe(">=22.13.0");
     expect(creatorPackageJson.engines.node).toBe(">=22.13.0");
-    expect(sdkPackageJson.devDependencies).toMatchObject({
-      "@arethetypeswrong/cli": "^0.18.5",
-      "@types/node": "^22.20.1",
-      "@vitest/coverage-v8": "^5.1.2",
-      eslint: "^10.17.0",
-      prettier: "^3.10.3",
-      tsx: "^4.23.16",
-      typescript: "^6.0.3",
-      "typescript-eslint": "^8.76.0",
-      vite: "^8.4.4",
-      vitest: "^5.1.2",
-    });
     const minimum = rootPackageJson.engines.node.replace(">=", "").replaceAll(".", "\\.");
     expect(workflow).toMatch(new RegExp(`- node-version: ${minimum}\\s+script: ci:minimum`));
     expect(workflow).toMatch(/- node-version: 24\.x\s+script: ci:sdk/);

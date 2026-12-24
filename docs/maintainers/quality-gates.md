@@ -152,7 +152,7 @@ Green local gates and `release:preflight` show only that a workspace version is 
 
 ## Dependency freshness
 
-`.github/dependabot.yml` checks npm and GitHub Actions weekly. Root npm updates are grouped into SDK-tooling and SDK-runtime pull requests, and root tooling groups accept only minor and patch updates. The `workers-compat` lockfile has its own group. Keep `@types/node` on the Node 22 runtime floor (`^22`) unless the support policy changes. Keep TypeScript on major 6 until its next major has its own review. Dependabot ignores both majors.
+`.github/dependabot.yml` checks npm and GitHub Actions weekly. Root npm updates are grouped into SDK-tooling, Vitest and SDK-runtime pull requests. The tooling group accepts only minor and patch updates. Vitest and its coverage package move together, also to a new major, because the coverage package accepts only the Vitest of its own version. The `workers-compat` lockfile has its own group. Keep `@types/node` on the Node 22 runtime floor (`^22`) unless the support policy changes. Keep TypeScript on major 6 until its next major has its own review. Dependabot ignores both majors.
 
 ## Java parity tests
 
