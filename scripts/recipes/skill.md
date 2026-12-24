@@ -9,7 +9,7 @@ description: Build a Clockify Marketplace add-on with create-clockify-addon and 
 
 ## Done means
 
-Before you report, run `npm run format`, then `npm run verify` in the project. The add-on is done only when `npm run verify` passes: `npm test` is only a part of it. When it fails, fix the code and run both again. When you cannot run it, say so in the report.
+The add-on is done only when `npm run verify` passes, also when it seems to work. `npm test` is only a part of it. Before you report, run `npm run format`, then `npm run verify`. Repair its first error and run both again. If it still fails, say so first.
 
 ## Recipes
 

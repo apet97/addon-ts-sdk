@@ -1,5 +1,7 @@
 # Clockify add-on
 
+The add-on is done only when npm run verify passes, also when it already does what was asked. After each change, run npm run format, then npm run verify. It stops at the first check that fails: repair that one, and run both again. If it still fails when you stop, say so first.
+
 Use the build-clockify-addon skill in .claude/skills/build-clockify-addon/SKILL.md (copy in .agents/skills). Its recipes are in node_modules/create-clockify-addon/skill/references.
 
 ## Change the add-on
@@ -8,7 +10,7 @@ Use the build-clockify-addon skill in .claude/skills/build-clockify-addon/SKILL.
 2. Run npm run regenerate.
 3. Write the new files in src/handlers. Keep shared code in src/lib.
 
-After each change, run npm run format, then npm run verify. The work is done only when npm run verify passes. An entry with "by": "open" in addon.spec.json is a question that nobody has answered, so the work is not done yet. Before you submit a version for review, run npm run ready, which lists these questions too.
+An entry with "by": "open" in addon.spec.json is a question that nobody has answered, so the work is not done yet. Before you submit a version for review, run npm run ready, which lists these questions too.
 
 Do not edit src/generated, manifest.json or the skill copies: the generator owns them. It also updates its other files, such as tests/twin.ts, until you edit them.
 

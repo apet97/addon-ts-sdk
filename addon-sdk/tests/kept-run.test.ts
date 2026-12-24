@@ -65,6 +65,46 @@ beforeEach(() => {
   return () => vi.unstubAllEnvs();
 });
 
+describe("the last lines of npm run verify", () => {
+  const lastLines = async (scripts: Readonly<Record<string, string>>) => {
+    const folder = await projectWith();
+    await write(folder, { "package.json": JSON.stringify({ type: "module", scripts }) });
+    const main = `import { verifyProject } from ${JSON.stringify(
+      import.meta.resolve("../../create-clockify-addon/src/last-verify.mjs"),
+    )}; process.exitCode = await verifyProject(${JSON.stringify(folder)});`;
+    const { status, stdout, stderr } = spawnSync(
+      process.execPath,
+      ["--input-type=module", "--eval", main],
+      { encoding: "utf8" },
+    );
+    return { status, stdout, stderr: stderr.trimEnd().split("\n").at(-1) };
+  };
+  const check = "node -e 0";
+
+  it("say after a failure that the add-on is not done, which check failed and what comes next", async () => {
+    const { status, stderr } = await lastLines({
+      "verify:steps": "npm run typecheck && npm run spec:check && npm run lint",
+      typecheck: check,
+      // Another script inside the check does not change the name of the check.
+      "spec:check": `${check} && npm run lint && exit 1`,
+      lint: check,
+    });
+    expect(status).toBe(1);
+    expect(stderr).toBe(
+      "The add-on is not done: npm run verify failed at spec:check, and no check after it ran. Repair the first error of spec:check, then run npm run format and npm run verify, until it passes.",
+    );
+  });
+
+  it("name no check when none started, and say nothing after a success", async () => {
+    const failed = await lastLines({ "verify:steps": "exit 2" });
+    expect(failed.status).toBe(2);
+    expect(failed.stderr).toContain("The add-on is not done: npm run verify failed.");
+    const passed = await lastLines({ "verify:steps": check });
+    expect(passed.status).toBe(0);
+    expect(passed.stdout + passed.stderr).not.toContain("not done");
+  });
+});
+
 describe("the record of the last green npm run verify", () => {
   it("holds what the invariants test printed, while nothing has changed", async () => {
     const folder = await projectWith();

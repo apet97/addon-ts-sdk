@@ -109,6 +109,10 @@ async function digestOf(directory) {
   return hash.digest("hex");
 }
 
+/** The last line of a red run. Agents read the output through `tail`, and the first error stands far above it. */
+const notDone = (step) =>
+  `The add-on is not done: npm run verify failed${step ? ` at ${step}, and no check after it ran` : ""}. Repair the first error${step ? ` of ${step}` : ""}, then run npm run format and npm run verify, until it passes.`;
+
 /**
  * Run the checks of `npm run verify` and keep what they showed when all passed and no file changed meanwhile. Returns
  * the exit code.
@@ -127,6 +131,9 @@ export async function verifyProject(directory) {
         env: {
           ...process.env,
           NODE_TEST_CONTEXT: undefined,
+          CLOCKIFY_VERIFY_STEP: undefined,
+          // The script that this process belongs to is no check.
+          npm_lifecycle_event: undefined,
           [shownFile]: shown,
           [shownTest]: join(realpathSync(directory), invariantsTest),
           NODE_OPTIONS: [process.env.NODE_OPTIONS, `--import=${keepOutput}`]
@@ -137,15 +144,18 @@ export async function verifyProject(directory) {
       child.once("error", failed);
       child.once("close", (status) => done(status ?? 1));
     });
-    if (code !== 0) return code;
     const lines = await readFile(shown, "utf8").catch(() => "");
-    const parts = Object.assign(
+    const { step, ...parts } = Object.assign(
       {},
       ...lines
         .split("\n")
         .filter(Boolean)
         .map((line) => JSON.parse(line)),
     );
+    if (code !== 0) {
+      console.error(notDone(step));
+      return code;
+    }
     // In the workflow the invariants test skips, because the workflow runs the approved rules itself.
     if (workflowRunsInvariants in process.env) return 0;
     if (before && before === (await stateOf(directory))) {

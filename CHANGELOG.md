@@ -780,6 +780,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- A red `npm run verify` ends with a line that says so: the add-on is not done, which check failed, that no check after it
+  ran, and to repair its first error. The first lines of the generated `AGENTS.md` say when the add-on is done. Agents
+  stopped with a red `verify`, because the first error stood far above the end and nothing said that checks were left out.
 - The recorded answers of `tests/answers.test.ts` show more of a right add-on, so fewer planted bugs need a test of the
   author. A field for a currency gets `USD`, and one for a mail address gets an address, where `example` gave only the
   refusal. An outside service answers a call about one day with the example of that day. For each time zone that a
