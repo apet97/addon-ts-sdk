@@ -1,8 +1,9 @@
 import { emulateAddon } from "@apet97/clockify115-testkit/addon";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { createClockifyAesGcmTokenCodec } from "../src";
-import { defineAddon, HttpError } from "../src/define";
+import { defineAddon, HttpError, type CompiledAddon } from "../src/define";
 import { createSqliteDatabase } from "../src/stores/sqlite";
+import { html } from "../src/ui/blocks";
 import { defineComponent } from "../src/ui/component";
 
 const baseUrl = "https://pages.example";
@@ -39,15 +40,15 @@ const addon = defineAddon({
   }),
 });
 
-async function start(role: "owner" | "member" = "owner") {
+async function start(role: "owner" | "member" = "owner", served: CompiledAddon = addon) {
   const onError = vi.fn();
-  const { manifest } = await addon.compile();
+  const { manifest } = await served.compile();
   const emulator = emulateAddon({
     manifest,
     role,
     handler: (request) => app.fetchHandler(request),
   });
-  const app = await addon.ready({
+  const app = await served.ready({
     db: createSqliteDatabase(":memory:"),
     codec: createClockifyAesGcmTokenCodec(
       await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, [
@@ -121,4 +122,22 @@ it("gives the page script the reason when the page cannot be drawn again", async
     { error: "Clockify did not answer this request. Try again in 30 seconds." },
   ]);
   expect((await emulator.sendFromComponent("/components/bug")).status).toBe(500);
+});
+
+it("lets Clockify frame a page that returns markup without defineComponent", async () => {
+  const handler = () => html`<h1>Hello</h1>`;
+  const { emulator } = await start(
+    "owner",
+    defineAddon({
+      key: "markup",
+      name: "Markup",
+      baseUrl,
+      store: "sqlite",
+      components: (component) => ({ home: component.sidebar({ label: "Home", handler }) }),
+      settings: { kind: "hosted", handler },
+    }),
+  );
+  await emulator.sendLifecycle("INSTALLED");
+  for (const path of ["/components/home", "/settings"])
+    expect(await seen(await emulator.sendComponent(path))).toEqual([200, "Hello", undefined]);
 });

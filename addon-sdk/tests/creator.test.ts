@@ -467,6 +467,20 @@ describe("add-on spec v2", () => {
     ],
     [{ scopes: ["USER_WRITE"] }, "E_SCOPE_UNUSED", "USER_WRITE"],
     [{ actions: { d: {} } }, "E_SPEC_SCHEMA", "actions.d"],
+    [
+      {
+        questions: {
+          early: {
+            question: "How early?",
+            options: { oneHour: "One hour.", two: "Two hours." },
+            choice: "two",
+            by: "open",
+          },
+        },
+      },
+      "E_SPEC_SCHEMA",
+      "options.oneHour — The ID must match ^[a-z][a-z0-9-]*$.",
+    ],
     [{ components: { c: { type: "widget", views: { D: {} } } } }, "E_SPEC_SCHEMA", "views.D"],
     [
       {

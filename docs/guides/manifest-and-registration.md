@@ -61,12 +61,13 @@ Paths match exactly. See [Routing](../../addon-sdk/docs/routing.md) for path rul
 
 ## Failure behavior
 
-| Condition                                 | Result                                                 |
-| ----------------------------------------- | ------------------------------------------------------ |
-| Missing or invalid `PUBLIC_BASE_URL`      | Configuration fails. No production origin is invented. |
-| Schema-invalid base manifest              | `createValidatedClockifyAddon()` throws                |
-| Invalid path or duplicate method and path | Setup throws                                           |
-| Conflicting predeclared descriptor        | Throws, and leaves no partial route or manifest entry  |
+| Condition                                                         | Result                                                 |
+| ----------------------------------------------------------------- | ------------------------------------------------------ |
+| Missing or invalid `PUBLIC_BASE_URL`                              | Configuration fails. No production origin is invented. |
+| Schema-invalid base manifest                                      | `createValidatedClockifyAddon()` throws                |
+| Invalid path, or a second `registerHandler` for a method and path | Setup throws                                           |
+| Another descriptor on a used path                                 | Throws, and leaves no partial route or manifest entry  |
+| An equal descriptor registered again                              | Nothing happens. The first handler stays.              |
 
 Treat a manifest change as an API change: inspect the served JSON, validate it and confirm that the public deployment has every declared route.
 

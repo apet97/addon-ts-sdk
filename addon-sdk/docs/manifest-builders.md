@@ -32,11 +32,12 @@ The builders have helper methods for the schema enums. For version-specific enum
 
 ## What each schema version adds
 
-| Version | Content                                                                                                                                                                                          |
-| ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 1.5     | Webhook events such as `TIME_ENTRY_SPLIT`, lifecycle `STATUS_CHANGED`, component `invoices.action`, a self-hosted settings path (`settings("/iframe/settings")`) and structured settings objects |
-| 1.5.1   | The literal version `"1.5.1"` and the webhook `TIME_OFF_REQUEST_STARTED` (`onTimeOffRequestStarted()`). Use `ClockifyManifest.v1_5_1Builder()` and `generated.v1_5_1`.                           |
-| 1.6     | The 1.5.1 webhook and the component location `timeentries.action.uiblocks` (`timeentriesActionUiblocks()`). Use `ClockifyManifest.v1_6Builder()` and `generated.v1_6`.                           |
+| Version | Content                                                                                                                                                                |
+| ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1.4     | The component `invoices.action`.                                                                                                                                       |
+| 1.5     | Webhook events such as `TIME_ENTRY_SPLIT`, `PROJECT_UPDATED` and `EXPENSE_CREATED`, which 1.4 does not have.                                                           |
+| 1.5.1   | The literal version `"1.5.1"` and the webhook `TIME_OFF_REQUEST_STARTED` (`onTimeOffRequestStarted()`). Use `ClockifyManifest.v1_5_1Builder()` and `generated.v1_5_1`. |
+| 1.6     | The 1.5.1 webhook and the component location `timeentries.action.uiblocks` (`timeentriesActionUiblocks()`). Use `ClockifyManifest.v1_6Builder()` and `generated.v1_6`. |
 
 ## Validation
 

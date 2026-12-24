@@ -58,7 +58,7 @@ if (!entityBase) throw new Error("Installation has no valid entity API base");
 
 - In a job, send writes through `writeOnce`, which also checks the job's lease before each resend.
 - The client cancels a response body before the backoff. A failed or pending cancellation does not delay or replace the retry.
-- `onRetry` receives `{attempt, delayMs}` with `status` or `error`, for metrics. It never changes the retry, even if it throws.
+- `onRetry` receives `{attempt, delayMs}` with `status` or `error`, for metrics. It reports reads only, not the resends of refused writes. It never changes the retry, even if it throws.
 - For pagination, use the entity client and the documented contract of the resource.
 
 ## Prove it

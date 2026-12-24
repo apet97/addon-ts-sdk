@@ -864,6 +864,16 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - SQLite: `db.run` no longer runs inside the transaction of another caller. When two loops of one handler wrote side by
   side and a batch of one failed, a write of the other was rolled back too, although it had been answered. A second
   connection of the process waits for its turn and does not fail with "database is locked".
+- A component or hosted settings page that returns `` html`...` `` shows in Clockify. It was sent with
+  `frame-ancestors 'none'`, so the browser refused to frame it, although the reference lists this answer.
+- `serve` reads the address to listen on from `LISTEN_HOST` (default `127.0.0.1`), and the Dockerfile of
+  `--workflow preview` sets it to `0.0.0.0`. Before, no published port of that container reached the add-on.
+- `writeOnce` calls `beforeResend` also before it sends again a request that never left the add-on, as the production
+  guide says. A job that lost its lease in that pause sent the write.
+- `checkInvariants` gives the drawn week start to the member profile of the installing user, and `users.list` keeps
+  `MONDAY`, as Clockify answers (recorded). A suite failed the job that read `memberProfiles.get` and passed the one that
+  read `users.list`, which is wrong for everybody whose week starts on another day.
+- `E_SPEC_SCHEMA` for a wrong ID prints the pattern of the ID, and the spec reference shows each pattern that differs.
 - A page that cannot show says why. Somebody whose token expired, who is no admin, or whose add-on is not active saw raw
   JSON or an empty frame. A page opened in Clockify now shows one sentence, with the same status. A request of the
   page's script still gets JSON.

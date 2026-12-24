@@ -245,7 +245,7 @@ describe("published distribution docs", () => {
       /legacy\s+`\/adapters` aggregate remains available for package consumers/,
     );
     expect(packageReadme).not.toContain("git+https://github.com/apet97/addon-ts-sdk.git#main");
-    expect(packageReadme).toContain("npm pack --dry-run");
+    expect(packageReadme).toContain("npm pack --ignore-scripts -w @apet97/clockify-addon-sdk");
     expect(packageReadme).toContain("## Fetch and edge runtimes");
     expect(packageReadme).toContain("Hono");
     expect(packageReadme).toContain("handleFetchRequest(addon, request)");

@@ -1529,7 +1529,7 @@ export async function buildPreview({ directory = ".", dryRun = false } = {}) {
       `FROM node:24-slim
 WORKDIR /app
 COPY ${entry} manifest.json ./
-ENV NODE_ENV=production PORT=8080
+ENV NODE_ENV=production PORT=8080 LISTEN_HOST=0.0.0.0
 EXPOSE 8080
 # Set PUBLIC_BASE_URL, CLOCKIFY_PARENT_ORIGIN, DEVELOPER_MODE, ADDON_KEY${variables.map(({ name }) => `, ${name}`).join("")} and ${spec.store === "postgres" ? "DATABASE_URL" : spec.store === "sqlite" ? "DATABASE_PATH (on a volume)" : "ALLOW_EPHEMERAL_STORAGE"} at run time.
 CMD ["node", "${entry}"]

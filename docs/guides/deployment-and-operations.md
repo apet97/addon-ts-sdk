@@ -51,7 +51,7 @@ For PostgreSQL, omit `--external:pg --external:pg-native`, so that the driver is
 
 ## Startup, health and shutdown
 
-The generated Node entry point loads an optional local `.env` when you start it directly. A host can supply the variables in the process environment. `PORT` is a decimal integer in `0..65535`, default `8080`, and startup reports the bound port. `PORT=0` takes a free port.
+The generated Node entry point loads an optional local `.env` when you start it directly. A host can supply the variables in the process environment. `PORT` is a decimal integer in `0..65535`, default `8080`. `PORT=0` takes a free port. The server listens on `127.0.0.1`. In a container, or behind a proxy on another machine, set `LISTEN_HOST=0.0.0.0`.
 
 Probe the running service before you install it:
 
@@ -66,15 +66,15 @@ curl --fail-with-body "${PUBLIC_BASE_URL}/manifest"
 
 ## Failure behavior
 
-| Condition                                                                | Result                                                                                                           |
-| ------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------- |
-| Missing or invalid production `PUBLIC_BASE_URL`                          | Fails closed. It never trusts the request host.                                                                  |
-| Node or Fetch request over the body limit                                | `413`. A malformed declared length gives `400`.                                                                  |
-| Component or lifecycle route without parent origin or installation store | `503`, after successful verification                                                                             |
-| Missing expected webhook token                                           | `401` before the handler                                                                                         |
-| In-memory installation or lease store                                    | State is lost on restart, and instances cannot coordinate. Do not use it in production.                          |
-| Unexpected handler, router or adapter error                              | `500`. Report it through a redacted `onError`.                                                                   |
-| A job that throws                                                        | It ends `failed` with the receipt error `The job failed.`. `onError` gets the error, the job, and the workspace. |
+| Condition                                                                | Result                                                                                                                                                                                       |
+| ------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Missing or invalid production `PUBLIC_BASE_URL`                          | Fails closed. It never trusts the request host.                                                                                                                                              |
+| Node or Fetch request over the body limit                                | `413`. A malformed declared length gives `400`.                                                                                                                                              |
+| Component or lifecycle route without parent origin or installation store | `503`, after successful verification, for a handler that you wire by hand. Without the parent origin, a generated Node project does not start and a Worker answers every request with `503`. |
+| Missing expected webhook token                                           | `401` before the handler                                                                                                                                                                     |
+| In-memory installation or lease store                                    | State is lost on restart, and instances cannot coordinate. Do not use it in production.                                                                                                      |
+| Unexpected handler, router or adapter error                              | `500`. Report it through a redacted `onError`.                                                                                                                                               |
+| A job that throws                                                        | It ends `failed` with the receipt error `The job failed.`. `onError` gets the error, the job, and the workspace.                                                                             |
 
 ## After the first release
 

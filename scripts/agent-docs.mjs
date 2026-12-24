@@ -126,7 +126,12 @@ const specs = {
     jobs: {
       backfill: {
         concurrency: "one-per-workspace",
-        uses: ["workspaces.get", "users.list", "timeEntries.listForUser"],
+        uses: [
+          "workspaces.get",
+          "users.list",
+          "timeEntries.listForUser",
+          "timeEntries.get",
+        ],
       },
     },
     components: {
@@ -305,6 +310,8 @@ const variables = {
   ADDON_KEY_NEW:
     "The next `ADDON_KEY`, only while you change the key: the start saves all stored tokens and secrets with it.",
   PORT: "The listen port. The default is 8080. `0` takes a free port.",
+  LISTEN_HOST:
+    "The address to listen on. The default is `127.0.0.1`. Set `0.0.0.0` in a container, or behind a proxy on another machine.",
   DATABASE_URL: "The PostgreSQL connection URL.",
   DATABASE_PATH: "The SQLite file.",
   ALLOW_EPHEMERAL_STORAGE:
@@ -475,10 +482,8 @@ const sections = [
   ["Spec", schema],
   ["Component", schema.definitions.component],
   ["Webhook", schema.definitions.webhook],
-  [
-    "Action or view",
-    Object.values(schema.definitions.actions.patternProperties)[0],
-  ],
+  ["Action", Object.values(schema.definitions.actions.patternProperties)[0]],
+  ["View", Object.values(schema.definitions.views.patternProperties)[0]],
   ["Link page", Object.values(schema.definitions.links.patternProperties)[0]],
   ["Hosted settings", schema.definitions.hosted],
   ["Managed settings", schema.definitions.managed],
@@ -501,7 +506,8 @@ const firstSections = new Set([
   "Spec",
   "Component",
   "Webhook",
-  "Action or view",
+  "Action",
+  "View",
   "Job",
 ]);
 const specPage = (title) =>
@@ -512,8 +518,8 @@ const sectionLink = (text, title, page) =>
 const linked = {
   component: "Component",
   webhook: "Webhook",
-  actions: "Action or view",
-  views: "Action or view",
+  actions: "Action",
+  views: "View",
   links: "Link page",
   hosted: "Hosted settings",
   managed: "Managed settings",
@@ -537,6 +543,12 @@ const named = {
   header: "text or { title }",
 };
 
+/** The patterns of an ID that the first lines of `spec.md` describe. The name of an input can also start with `_`. */
+const plainIds = [
+  "^[A-Za-z][A-Za-z0-9_-]{0,63}$",
+  "^[A-Za-z_][A-Za-z0-9_-]{0,63}$",
+];
+
 function typeOf(node, page) {
   if (node.$ref) {
     const name = node.$ref.split("/").at(-1);
@@ -557,8 +569,11 @@ function typeOf(node, page) {
   if (node.anyOf)
     return node.anyOf.map((item) => typeOf(item, page)).join(" or ");
   if (node.type === "array") return "list of " + typeOf(node.items, page);
-  if (node.patternProperties)
-    return `map of ${node.propertyNames ? "event" : "ID"} to ${typeOf(Object.values(node.patternProperties)[0], page)}`;
+  if (node.patternProperties) {
+    const [[pattern, value]] = Object.entries(node.patternProperties);
+    const id = plainIds.includes(pattern) ? "ID" : `ID (${code(pattern)})`;
+    return `map of ${node.propertyNames ? "event" : id} to ${typeOf(value, page)}`;
+  }
   if (node.type === "object") {
     const section = sections.find(([, value]) => value === node);
     if (section) return sectionLink("object", section[0], page);
@@ -610,7 +625,7 @@ function specReference() {
   return {
     "spec.md": `# Spec fields
 
-\`addon.spec.json\` has these fields. The schema \`node_modules/create-clockify-addon/addon.spec.schema.json\` holds the same text for editor completion. IDs start with a letter and have up to 64 letters, digits, \`_\` or \`-\`.
+\`addon.spec.json\` has these fields. The schema \`node_modules/create-clockify-addon/addon.spec.schema.json\` holds the same text for editor completion. IDs start with a letter and have up to 64 letters, digits, \`_\` or \`-\`, unless the field shows another pattern.
 
 \`spec-parts.md\` has the webhook event names and the parts that the links below name.
 

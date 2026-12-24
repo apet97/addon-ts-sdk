@@ -1288,15 +1288,15 @@ describe("checkInvariants and the rest of the world", { timeout: 120_000 }, () =
         plan: string;
         currencies: { code: string; isDefault: boolean }[];
       };
-      state: { users: { id: string; settings: { weekStart: string } }[] };
+      state: { memberProfiles: { id: string; weekStart: string }[] };
     };
     const { role, plan, currencies } = clock.environment();
-    const installer = clock.state.users.find((user) => user.id === world.clock.userId)!;
+    const profile = clock.state.memberProfiles.find(({ id }) => id === world.clock.userId)!;
     return {
       role,
       plan,
       currency: currencies.find((currency) => currency.isDefault)!.code,
-      weekStart: installer.settings.weekStart,
+      weekStart: profile.weekStart,
       workspaceWeekStart: (world.clock.settings as { weekStart: string }).weekStart,
       processTimeZone: zoneName(),
     };
@@ -1389,6 +1389,42 @@ describe("checkInvariants and the rest of the world", { timeout: 120_000 }, () =
     expect(values(await worlds(pro), "plan")).toEqual(new Set(["PRO", "TRIAL", "ENTERPRISE"]));
     const enterprise = defineAddon({ ...base, minimalSubscriptionPlan: "ENTERPRISE" });
     expect(values(await worlds(enterprise, { runs: 4 }), "plan")).toEqual(new Set(["ENTERPRISE"]));
+  });
+
+  it("gives the week start to the member profile, while the list of people says MONDAY", async () => {
+    const reader = defineAddon({
+      ...base,
+      actions: (action) => ({
+        tell: action({
+          uses: ["memberProfiles.get", "users.list"],
+          async handler({ clockify, userId }) {
+            const { weekStart } = await clockify.memberProfiles.get({ userId });
+            const people = await clockify.users.list({ "include-roles": false });
+            const listed = people.find(({ id }) => id === userId);
+            return { profile: weekStart, listed: listed?.settings?.weekStart };
+          },
+        }),
+      }),
+    });
+    const seen: unknown[] = [];
+    const report = await checkInvariants({
+      ...bareWorld,
+      addon: reader,
+      invariants: [],
+      steps: [
+        {
+          name: "ask",
+          async run(world) {
+            seen.push(await (await world.action("/actions/tell")).json());
+          },
+        },
+      ],
+      setting: { weekStart: "SATURDAY" },
+      runs: 1,
+      length: 1,
+    });
+    expect(report.failures).toEqual([]);
+    expect(seen).toContainEqual({ profile: "SATURDAY", listed: "MONDAY" });
   });
 
   it("holds a dimension at the value the suite gives", async () => {

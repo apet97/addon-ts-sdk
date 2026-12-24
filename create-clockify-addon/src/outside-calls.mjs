@@ -65,6 +65,7 @@ const insteadOf = {
   ALLOW_LOCAL_REQUEST_ORIGIN: "A handler does not need it.",
   OUTSIDE_LOCAL_ORIGIN:
     "ctx.outside.<id>.fetch and ctx.deliver follow it by themselves.",
+  LISTEN_HOST: "A handler does not need it.",
   PORT: "A handler does not need it.",
 };
 

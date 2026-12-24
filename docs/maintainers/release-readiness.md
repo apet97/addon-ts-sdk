@@ -30,6 +30,7 @@ Run these commands from the repository root:
 
 ```bash
 npm ci
+npm run local:setup
 npm run release:preflight
 npm run release:verify
 ```

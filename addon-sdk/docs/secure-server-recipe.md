@@ -77,13 +77,14 @@ addon.registerVerifiedWebhook(
 );
 ```
 
-The registration takes the expected event and path from the descriptor. For a wrapper with an explicit lookup, pass `getExpectedWebhookAuthToken: createClockifyInstallationWebhookTokenLookup(installationStore, path)`. `verifyClockifyWebhookRequest()` is the lower-level fixed-token API. For a lookup per installation, use `withClockifyVerifiedWebhookRequest()`.
+The registration takes the expected event and path from the descriptor. For a wrapper with an explicit lookup, pass `getExpectedWebhookAuthToken: createClockifyInstallationWebhookTokenLookup(installationStore, path, { baseUrl: manifest.baseUrl })`. `verifyClockifyWebhookRequest()` takes a fixed token or the same lookup, and returns a result object.
 
 ## Make webhook work idempotent
 
 Authentication does not make work idempotent. Inside the verified handler:
 
-- Build a stable key from the verified installation context, the event type and a provider event identifier.
+- Build a stable key from the verified installation context, the event type and an identifier of the change from the body: the record ID for a created or deleted record, the record ID and a digest of the body for an update. Two updates with the same body then count as one.
+- Do not use the `Idempotency-Key` header: it is new for each attempt. Clockify sends no event ID.
 - Omit `owner`, so that each attempt has a unique owner.
 - Use a store with `claimState` to tell completed work from an active attempt.
 

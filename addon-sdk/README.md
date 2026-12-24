@@ -184,14 +184,12 @@ To use unreleased code in another project, pack a tarball from the repository:
 git clone https://github.com/apet97/addon-ts-sdk.git
 cd addon-ts-sdk
 npm ci
+npm run local:setup   # needs Git and Make
+npm run build
+npm pack --ignore-scripts -w @apet97/clockify-addon-sdk
 
-# Check the package and list its contents.
-npm run ci:verify
-npm pack --dry-run -w @apet97/clockify-addon-sdk
-
-cd addon-sdk
-npm pack
-npm install "/absolute/path/to/apet97-clockify-addon-sdk-<version>.tgz"
+cd /path/to/your-project
+npm install "/path/to/addon-ts-sdk/apet97-clockify-addon-sdk-<version>.tgz"
 ```
 
 Do not use the Git URL of the repository root as a dependency. npm then installs the private workspace root, not this package.

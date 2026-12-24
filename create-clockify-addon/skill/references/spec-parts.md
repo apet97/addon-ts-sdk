@@ -15,8 +15,8 @@ The parts of `addon.spec.json` that not every add-on has. `spec.md` has the othe
 - `kind` (`hosted`): The add-on serves the settings page. Required.
 - `path` (URL path): The URL path of the page.
 - `uses` (list of text): The Clockify operations that the handler calls.
-- `actions` ([actions](spec.md#action-or-view)): POST routes that the page calls.
-- `views` ([views](spec.md#action-or-view)): GET routes that the page calls.
+- `actions` ([actions](spec.md#action)): POST routes that the page calls.
+- `views` ([views](spec.md#view)): GET routes that the page calls.
 
 ## Managed settings
 
@@ -85,7 +85,7 @@ The parts of `addon.spec.json` that not every add-on has. `spec.md` has the othe
 - `sends` (list of text): What the add-on sends there, in words for the person who approves it, such as "the name and the hours of each person". Give sends, reads or both.
 - `reads` (list of text): What the add-on reads there, in words. Give an example in answers too.
 - `answers` (object): Example answers of the service, text or JSON, by a part of the path of a call, such as { "/rates": { "EUR": 0.92 } }. The longest part that the path holds counts, and "" is for every other path. The tests, the local host and --ready give them to the add-on, so a handler that reads the service needs one.
-- `variables` (map of ID to [variable](#operator-variable)): The variables that the operator sets for this service, by name, such as MAIL_API_KEY. The add-on refuses to start with a missing or malformed one. A handler reads them in ctx.outside.<id>.variables.
+- `variables` (map of ID (`^[A-Z][A-Z0-9_]{1,63}$`) to [variable](#operator-variable)): The variables that the operator sets for this service, by name, such as MAIL_API_KEY. The add-on refuses to start with a missing or malformed one. A handler reads them in ctx.outside.<id>.variables.
 
 ## Operator variable
 
@@ -107,7 +107,7 @@ The parts of `addon.spec.json` that not every add-on has. `spec.md` has the othe
 ## Question
 
 - `question` (text): The question, as a person asks it. Required.
-- `options` (map of ID to text): What each answer means for the people who use the add-on, by option ID. Required.
+- `options` (map of ID (`^[a-z][a-z0-9-]*$`) to text): What each answer means for the people who use the add-on, by option ID. Required.
 - `choice` (text): The option that the code follows. Required.
 - `by` (`answered`, `defaulted`, `open`): As in a decision. Required.
 - `reason` (text): As in a decision. 1 to 500 characters.

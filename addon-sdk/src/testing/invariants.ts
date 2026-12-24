@@ -528,7 +528,7 @@ export interface CheckInvariantsOptions {
    * Options for the testkit's emulateAddon, such as `seed` or `settings`, or a function of the run's seed and of the
    * run's world (see `setting`) that returns them, for example records dated around `drawn.now`. They are given to
    * the twin after the world, so `role`, `plan`, `currency`, `timeZone` or `now` here replaces the world's, and so do
-   * `settings.weekStart` and the week start of the installing user in `seed.users`. A value in `setting` goes before both.
+   * `settings.weekStart` and the week start of the installing user in `seed.memberProfiles` or `seed.users`. A value in `setting` goes before both.
    * `decisions` defaults to `"model"`: a request no recording covers is answered from the behaviour model's observed
    * outcomes instead of a local 501. Set `decisions: "recorded"` to allow only recorded answers.
    */
@@ -573,8 +573,8 @@ export interface InvariantSetting {
   /** The code of the workspace's default currency: USD, EUR or JPY, which has no decimals. */
   readonly currency: string;
   /**
-   * The installing user's first day of the week (`settings.weekStart` of `users.getCurrentUser`): MONDAY, SUNDAY or
-   * SATURDAY.
+   * The installing user's first day of the week (`settings.weekStart` of `users.getCurrentUser`, `weekStart` of
+   * `memberProfiles.get`): MONDAY, SUNDAY or SATURDAY. `users.list` says MONDAY for everybody.
    */
   readonly weekStart: "MONDAY" | "SUNDAY" | "SATURDAY";
   /**
@@ -1188,7 +1188,6 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     // The add-on and the twin share one clock. A wait moves it at once, and a restart may shift the add-on's.
     const time = await virtualTime(clock);
     const reach = letPeopleWait(clock, time);
-    // The twin has no option for a week start: the installing user's record and the workspace's settings take them.
     // The latest settings, whoever saves them.
     const sendLifecycle = clock.sendLifecycle.bind(clock) as (
       type: string,
@@ -1199,18 +1198,29 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       return sendLifecycle(type, data);
     };
     joinWorkspace(clock.state.users as Record<string, unknown>[], clock.workspaceId);
-    const installer = (clock.state.users as { id: string; settings: { weekStart: string } }[]).find(
-      (user) => user.id === clock.userId,
-    )!;
     const { settings: ownSettings, seed: ownSeed } = (chosen ?? {}) as {
       readonly settings?: { readonly weekStart?: InvariantSetting["weekStart"] };
-      readonly seed?: { readonly users?: readonly { id: string; settings?: typeof ownSettings }[] };
+      readonly seed?: {
+        readonly users?: readonly { id: string; settings?: typeof ownSettings }[];
+        readonly memberProfiles?: readonly ({ id: string } & NonNullable<typeof ownSettings>)[];
+      };
     };
-    const seededStart = ownSeed?.users?.find(({ id }) => id === clock.userId)?.settings?.weekStart;
+    const isInstaller = ({ id }: { readonly id: string }) => id === clock.userId;
+    const seededStart =
+      ownSeed?.memberProfiles?.find(isInstaller)?.weekStart ??
+      ownSeed?.users?.find(isInstaller)?.settings?.weekStart;
     const weekStart = options.setting?.weekStart ?? seededStart ?? drawn.weekStart;
     const workspaceWeekStart =
       options.setting?.workspaceWeekStart ?? ownSettings?.weekStart ?? drawn.workspaceWeekStart;
-    installer.settings = { ...installer.settings, weekStart };
+    // As on Clockify, a person's own is in the member profile and in GET /user,
+    // and the list of people says MONDAY for everybody.
+    const startWeekOn = (day: InvariantSetting["weekStart"]) => {
+      const profiles = clock.state.memberProfiles as { id: string; weekStart?: string }[];
+      const own = profiles.find(isInstaller);
+      if (own) own.weekStart = day;
+      else profiles.push({ id: clock.userId, weekStart: day });
+    };
+    startWeekOn(weekStart);
     (clock.settings as { weekStart: string }).weekStart = workspaceWeekStart;
     // What the twin and the process hold, which is the world above unless the caller's emulator options replaced it.
     const environment = clock.environment();
@@ -1473,7 +1483,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
           held.timeZone = timeZone;
         }
         if (!heldBySuite("weekStart")) {
-          installer.settings = { ...installer.settings, weekStart: first };
+          startWeekOn(first);
           held.weekStart = first;
         }
       },

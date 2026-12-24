@@ -854,7 +854,7 @@ from other sites. The page:
 - lists each operation in a `uses` list with the SDK's evidence for the chosen
   role and plan. The emulator answers from recordings made on a trial
   workspace, so a recorded response keeps its trial plan;
-- shows the readiness checks, without `npm audit`.
+- shows the readiness checks, without `npm audit`, `invariants` and `planted`: run `npm run ready` for these.
 
 The Studio restarts the add-on and reruns the checks after each change in
 `src/`, `addon.spec.json`, `manifest.json`, `package.json`, `wrangler.toml` or

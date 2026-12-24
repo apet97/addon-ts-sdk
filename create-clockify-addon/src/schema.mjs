@@ -142,7 +142,13 @@ function issue(rule, value, path) {
             "A body cannot declare the box that clears a secret. Leave body out of this action: parseForm with the secret field then reads the new secret and the box.",
             item,
           );
-        return invalid("Unknown field or invalid ID.", item);
+        const patterns = Object.keys(rule.patternProperties ?? {});
+        return invalid(
+          patterns.length
+            ? `The ID must match ${patterns.join(" or ")}.`
+            : "Unknown field.",
+          item,
+        );
       }
       const error = issue(shape, field, item);
       if (error) return error;
