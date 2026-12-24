@@ -39,7 +39,8 @@ builds its SDK and testkit there and links them into `node_modules`. A second ru
 Run it again after each `npm ci`, because `npm ci` removes the links. After a `git pull`, run `npm ci`,
 `npm run local:setup` and `npm run build` here, and then `npm run regenerate` in each project. To work
 on both repositories at once, clone `clockify-ts-sdk` next to this checkout, or set `CLOCKIFY_TS_SDK_DIR` to its path:
-`local:setup` then links that checkout and fetches nothing.
+`local:setup` then links that checkout and fetches nothing. After a `git pull` there, run
+`npm run pair:build` before `npm run build`.
 
 `local:new` writes a starter spec and invariants in `../my-addon` and links its `node_modules` to
 this checkout, so never run `npm install` there. Continue with the [quick start](docs/quick-start.md):
