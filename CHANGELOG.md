@@ -476,8 +476,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   longer reads the text of the tests. So a test can call a route through a helper of its own, and a test that only
   sees a refusal shows nothing. The tests run only when a route refused what the check itself sent.
 - `--ready` has the check `links.open` for an add-on with `links`: it opens the links that the add-on made as a person
-  who has only the link, sends the form of the page, and fails one that breaks. It warns about a link page to which
-  the run made no link.
+  who has only the link, sends the form of the page, and fails one that breaks. It also fails a calendar feed in which
+  two events have the same `UID`, so that a calendar app shows one of them, or in which one ends before it starts. It
+  warns about a link page to which the run made no link.
 - `--ready` has the check `names.escaped`. In the emulator, the names of clients, projects, tasks and people and the
   descriptions of time entries end with `&lt;b&gt;` and quotes, and a page or an HTML message that shows a tag there or
   an attribute that ends at a quote fails.
