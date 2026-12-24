@@ -374,7 +374,7 @@ derive the exact sorted set from all handlers. If supplied, it must match.
 | `E_OLDER_TIMERS`                                   | Read `timeEntries.listInProgress` too, and take from it the timers that started before the period. `timeEntriesIn` with `running: true` does not give them. A `// older-timers: <reason>` comment accepts a read where only entries that start in the period matter.                    |
 | `E_START_UNREAD`                                   | Read the answer of `ctx.jobs.start`. An open run refuses the start and can be past the data that changed. A `// start-unread: <reason>` comment accepts a start whose work a later run does anyway.                                                                                     |
 | `E_RAW_CLOCK`                                      | Read the time from `ctx.now()` and pass it to library code. The tests run the add-on on Clockify's clock, not the process's.                                                                                                                                                            |
-| `E_PLANTED_BUG`                                    | Run `npm run answers` when the message says so, then write the check that it names. See [Planted bugs](#planted-bugs).                                                                                                                                                                  |
+| `E_PLANTED_BUG`                                    | Read the answers that the command shows, run it again, then write the check that it names. See [Planted bugs](#planted-bugs).                                                                                                                                                           |
 | `E_PLANTED_UNSTABLE`                               | Give the test fixed data. Its answers differ from run to run and hide the effect of the bug.                                                                                                                                                                                            |
 | `E_PLANTED_NONE`                                   | No test notices any planted bug. Compare an answer with a value that the test works out itself.                                                                                                                                                                                         |
 | `E_PLANTED_TEST`                                   | Run `npm test` and correct this test. If it passes there, it must not read or change the text of `src` (list your own bug in `tests/planted.json`) or need `dist`. Use free ports and own files.                                                                                        |
@@ -476,11 +476,14 @@ action, as the owner and as a member, in a workspace that has the difficult case
 instant of each day, a running timer, a break, time off, a second person and a time zone 14 hours ahead of UTC.
 It asks at 18:30 and at 08:30 of one local day. At 08:30 it is still the day before in UTC, so a figure of
 "today" that the code takes from UTC is about another day there.
+In an add-on with none of these, the test plays the events of the spec and the scheduled jobs instead, and holds
+what the add-on sends to Clockify and to outside services, also after a write that failed.
 Run `npm run answers` when the handlers are written. It records the answers in
 `tests/answers.test.ts.snapshot`. Read them: a recorded answer shows what the code does, not that it is right.
-From then on a changed answer fails `npm test`. Until then the test is skipped, and a missed bug says so. The
-test does not cover webhooks and what jobs do later, and it does not replace `tests/routes.test.ts`, which holds
-the answers that you worked out.
+From then on a changed answer fails `npm test`. Until then the test is skipped. When a bug is missed meanwhile,
+`npm run planted` and `npm run verify` record the answers, show them and fail once, so that you read them. In an
+add-on with pages, the test does not cover webhooks and what jobs do later. It does not replace
+`tests/routes.test.ts`, which holds the answers that you worked out.
 
 `npm run verify` ends with `npm run planted -- --within 60`. After 60 s it stops and prints how many
 of the bugs it tried. That is no warning. Test files that call `checkInvariants` or start a Worker run
@@ -754,6 +757,17 @@ that a tool can read. The checks are:
   shows this for one place in the add-on, not for each. A detailed report is a list
   too.
   An add-on that uses no list with pages skips it.
+- `records.alike`: the add-on keeps two time entries of one person with the same
+  start and end apart, and an event that comes twice adds no record. This check
+  comes only when a job or a webhook that gets time entries makes a record without
+  `ctx.processRow`. The add-on then runs in new workspaces of the emulator: with one
+  entry, with a second one that has the same times but another ID and description,
+  with a second one that starts a minute later, and with the same event twice. It
+  fails when the entry with the same times leads to fewer records than the later
+  one, and when the event that comes twice leads to more records than the first
+  time. One record for each day is no failure, because the later entry adds none
+  either. Two entries that are equal in all but their ID and are taken for one are a
+  warning. `npm run verify` tries the same.
 - `updates.kept`: no update of the add-on changed a field that its body does not
   name. Clockify resets such a field, and its answer does not say so. The check
   compares the record before and after each update, and names the values.
@@ -988,18 +1002,18 @@ everything that a later step would refuse and that needs no generated code. It r
 same checks again, because the proposal does not show each change to the invariants or a migration.
 The findings are:
 
-| Finding                     | What is wrong                                                                                                                                                        |
-| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `E_NOT_READY`               | An operation needs a higher plan than `minimalSubscriptionPlan`, also only for other people's records, the store is `memory`, or the key is the placeholder.         |
-| `E_INVARIANTS_TYPES`        | `workflow/invariants.ts` has a type error.                                                                                                                           |
-| `E_INVARIANTS_LINT`         | `npm run lint` of the project refuses `workflow/invariants.ts`.                                                                                                      |
-| `E_TIME_TEXT`               | `workflow/invariants.ts` compares with `+text` or `Number(text)` of a time, so the rule never fails.                                                                 |
-| `E_INVARIANTS_LOAD`         | `workflow/invariants.ts` does not load.                                                                                                                              |
-| `E_INVARIANTS_SETUP`        | `setup()` of the invariants throws before it needs the add-on, whose handlers do not exist yet.                                                                      |
-| `E_INVARIANTS_IMPORT`       | `workflow/invariants.ts` imports code of the project that the approval does not cover.                                                                               |
-| `E_INVARIANTS_OPTION`       | An option, a fault or `upgrade.from` has an unknown name or a value that the harness or the emulator refuses.                                                        |
-| `E_INVARIANTS_UNKNOWN_PART` | A step calls an action, view, page, webhook or setting that the spec does not have or sends the wrong method, or a fault names an operation that no `uses` list has. |
-| `E_MIGRATION_FAILS`         | A migration fails on an empty database. PostgreSQL migrations run only with `CLOCKIFY_TEST_POSTGRES_URL`.                                                            |
+| Finding                     | What is wrong                                                                                                                                                                                                                                                    |
+| --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `E_NOT_READY`               | An operation needs a higher plan than `minimalSubscriptionPlan`, also only for other people's records, the store is `memory`, or the key is the placeholder. In `--check --strict`, also when the add-on takes one time entry for another one (`records.alike`). |
+| `E_INVARIANTS_TYPES`        | `workflow/invariants.ts` has a type error.                                                                                                                                                                                                                       |
+| `E_INVARIANTS_LINT`         | `npm run lint` of the project refuses `workflow/invariants.ts`.                                                                                                                                                                                                  |
+| `E_TIME_TEXT`               | `workflow/invariants.ts` compares with `+text` or `Number(text)` of a time, so the rule never fails.                                                                                                                                                             |
+| `E_INVARIANTS_LOAD`         | `workflow/invariants.ts` does not load.                                                                                                                                                                                                                          |
+| `E_INVARIANTS_SETUP`        | `setup()` of the invariants throws before it needs the add-on, whose handlers do not exist yet.                                                                                                                                                                  |
+| `E_INVARIANTS_IMPORT`       | `workflow/invariants.ts` imports code of the project that the approval does not cover.                                                                                                                                                                           |
+| `E_INVARIANTS_OPTION`       | An option, a fault or `upgrade.from` has an unknown name or a value that the harness or the emulator refuses.                                                                                                                                                    |
+| `E_INVARIANTS_UNKNOWN_PART` | A step calls an action, view, page, webhook or setting that the spec does not have or sends the wrong method, or a fault names an operation that no `uses` list has.                                                                                             |
+| `E_MIGRATION_FAILS`         | A migration fails on an empty database. PostgreSQL migrations run only with `CLOCKIFY_TEST_POSTGRES_URL`.                                                                                                                                                        |
 
 The check of the steps reads a path, an event or a setting ID as the source shows it: a text, a
 template, a sum of texts, a constant, a property of a constant object, a loop over a constant list or

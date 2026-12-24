@@ -45,7 +45,9 @@ const { nextSteps } = await import("../src/next-steps.mjs");
 const { neverAsked, openLine, openQuestions, whoAnswers } =
   await import("../src/open-questions.mjs");
 const { shownFile, verifyProject } = await import("../src/last-verify.mjs");
-const { complete, plantedCheck, provesMiss } =
+const { lookAlikeCheck } = await import("../src/look-alikes.mjs");
+const { recordAnswers } = await import("../src/planted/record.mjs");
+const { complete, plantedCheck, provesMiss, waitsForAnswers } =
   await import("../src/planted/report.mjs");
 const { stopSignals } = await import("../src/project-tools.mjs");
 const { shapes } = await import("../src/shapes.mjs");
@@ -602,10 +604,16 @@ try {
       within: workflowRunsInvariants in process.env ? undefined : within,
       ...(values.part && { part: { number: Number(number), of: Number(of) } }),
     });
+    // The workflow approves the files of a project, so there the command writes none.
+    const recorded =
+      waitsForAnswers(report) &&
+      !values.json &&
+      !(workflowRunsInvariants in process.env) &&
+      (await recordAnswers(report.directory));
     console.log(
       values.json
         ? JSON.stringify(report, null, 2)
-        : plantedLines(report).join("\n"),
+        : plantedLines({ ...report, ...(recorded && { recorded }) }).join("\n"),
     );
     if (process.env[shownFile] && complete(report) && !report.part)
       appendFileSync(
@@ -698,6 +706,15 @@ try {
       // A warning about the records of other people is a question for --ready.
       if (plan.status === "fail")
         failed.push({ code: "E_NOT_READY", message: `plan: ${plan.message}` });
+      // It runs the add-on, so the code must pass the other checks first.
+      if (scopes && !failed.length)
+        for (const { id, status, message } of await lookAlikeCheck({
+          directory: result.directory,
+          unkeyed: scopes.unkeyed,
+        }))
+          if (status === "fail")
+            failed.push({ code: "E_NOT_READY", message: `${id}: ${message}` });
+          else if (status === "warn") console.log(`note ${id}: ${message}`);
     }
     for (const { code, message } of pending)
       console.log(`pending ${code} ${message}`);

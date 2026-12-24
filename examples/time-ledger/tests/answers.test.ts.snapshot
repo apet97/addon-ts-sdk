@@ -30,7 +30,7 @@ exports[`page /components/ledger 1`] = `
     "body": [
       "Time ledger",
       "Time ledger",
-      "209 finished entries, 149.73 hours in total."
+      "215 finished entries, 157.28 hours in total."
     ]
   },
   "member": {

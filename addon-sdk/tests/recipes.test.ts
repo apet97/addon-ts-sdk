@@ -940,6 +940,44 @@ test("a job that did not run for ten weeks reports both months that ended", asyn
 );
 
 it.concurrent(
+  "exact-time.md acts at an exact time that a person chose, and follows a plan that moves",
+  async () => {
+    const directory = await recipe(
+      "exact",
+      `${imports}
+const START = Date.parse("2026-11-02T09:00:00Z");
+const MINUTE = 60_000;
+test("acts at the planned second, whoever starts the job, and follows a plan that moves", async (t) => {
+  const twin = await startTwin(t, { now: new Date(START).toISOString() });
+  const plan = async (id: string, minutes: number) => {
+    const body = { id, at: new Date(START + minutes * MINUTE).toISOString() };
+    assert.equal((await twin.call("/actions/plan", { method: "POST", body })).status, 200);
+  };
+  const done = async () =>
+    (await twin.db!.run({ sql: "SELECT item_key, value_json FROM clockify_addon_data WHERE collection = 'done' ORDER BY item_key", params: [] }))
+      .map((row) => [row.item_key, Math.round((Date.parse(JSON.parse(String(row.value_json)) as string) - START) / MINUTE * 10) / 10]);
+  /** The scheduler looks every five minutes. */
+  const until = async (minutes: number) => {
+    for (let at = START + 5 * MINUTE; at <= START + minutes * MINUTE; at += 5 * MINUTE)
+      if (at > twin.now()) await twin.runSchedules({ at });
+  };
+  await plan("soon", 3);
+  await plan("later", 62);
+  await plan("moved", 21);
+  await until(15);
+  await plan("moved", 43);
+  await until(60);
+  await twin.advance(5 * MINUTE);
+  assert.deepEqual(await done(), [["later", 62], ["moved", 43], ["soon", 3]]);
+  assert.deepEqual(twin.errors, []);
+});`,
+    );
+    await passes(directory);
+  },
+  timeoutMs,
+);
+
+it.concurrent(
   "stop-timer.md keeps why Clockify does not stop a timer, and stops it once the person completes the entry",
   async () => {
     const directory = await recipe(

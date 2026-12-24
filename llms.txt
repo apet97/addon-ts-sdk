@@ -77,6 +77,7 @@ Values come from the client's behaviour model (`@apet97/clockify115-sdk/behavior
 - [context.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/context.md): What a handler gets in `ctx`
 - [deploy.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/deploy.md): Deploy
 - [emulator.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/emulator.md): Use the emulator: the generated test, records, clock and faults
+- [exact-time.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/exact-time.md): Act at an exact time
 - [import-in-step.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/import-in-step.md): Import from outside, keep in step, and undo
 - [import-job.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/import-job.md): The job that keeps an import in step
 - [incoming-call.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/incoming-call.md): Take a call from another system

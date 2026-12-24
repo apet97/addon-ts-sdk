@@ -78,6 +78,15 @@ const specs = {
       },
     },
   },
+  exact: {
+    actions: {
+      plan: {
+        body: { id: "string", at: "string" },
+        calledBy: "A script of the team.",
+      },
+    },
+    jobs: { watch: { every: "5 minutes" }, act: {} },
+  },
   managed: {
     settings: {
       kind: "managed",

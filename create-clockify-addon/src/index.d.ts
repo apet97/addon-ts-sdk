@@ -718,6 +718,15 @@ export interface ScopeReport {
     readonly again: boolean;
   }[];
   /**
+   * The places where a job or a webhook that gets time entries makes a new record without `ctx.processRow`. The check
+   * `records.alike` tries whether the add-on takes one entry for another one there.
+   */
+  readonly unkeyed: readonly {
+    readonly item: string;
+    readonly operation: string;
+    readonly at: string;
+  }[];
+  /**
    * Each direct time-window call that a `// raw-time-window: <reason>` comment above it accepts, each read of the
    * process's clock that a `// raw-clock: <reason>` comment accepts, each product of hours under
    * `// hours-fraction: <reason>`, each read of a rounded report amount under `// rounded-amount: <reason>`, each
@@ -942,6 +951,8 @@ export interface PlantedReport {
   }[];
   /** True while nobody ran `npm run answers`, so the generated tests/answers.test.ts compares nothing yet. */
   readonly unrecorded: boolean;
+  /** Set by `create-clockify-addon --planted`, which then records the answers: their text, or why there are none. */
+  readonly recorded?: { readonly shown: string } | { readonly failed: string };
   readonly ms: number;
 }
 

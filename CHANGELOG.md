@@ -160,6 +160,12 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   check follows the write through the functions of the project, and says when it cannot. Migration: send a new
   record with `ctx.processRow` and a change with `writeOnce`, in a webhook from a job that the handler starts, or give
   the reason in a `// bare-write: <reason>` comment above the call.
+- `npm run verify` and `--ready` find an add-on that takes one time entry for another one. A webhook or a job that makes a
+  record for an entry often looks first for a record with the same start and end, because deliveries repeat. A person can
+  have two entries at the same times, and then the work for the second one was never written, and every check passed. The
+  new check `records.alike` runs the add-on with such a second entry, with one that starts a minute later, and with the
+  same event twice. It fails when only the entry with the same times is left out, or when the event that comes twice adds
+  a record. It runs only for a job or a webhook that gets entries and makes a record without `ctx.processRow`.
 - The type of the entry that `deliveredEntry` gives has no `tags`, `task`, `project` and `user`. Clockify answers this read
   with their IDs only (49 recorded reads), so a handler that looked for a tag in `entry.tags` compiled, passed every check
   and never did anything. Migration: compare `tagIds`, `taskId`, `projectId` and `userId`, and read `tags.list` to find a
@@ -334,9 +340,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   resolver, so a resolver cannot change what is verified. What the SDK accepts and refuses stays the same.
 - `npm run verify` and `--planted` fail when a run proves that the tests of a project miss a planted bug, with
   `error E_PLANTED_BUG`. Before, they only warned, so a green `verify` said little about the tests. They still pass for a
-  bug that the time limit left out, for one that nobody can decide, and while a test file took no part. The first advice
-  is `npm run answers`, when its answers are not recorded yet. Migration: run it, read the answers, and write the check
-  that each line names.
+  bug that the time limit left out, for one that nobody can decide, and while a test file took no part. When the answers
+  of `tests/answers.test.ts` are not recorded yet, the command records and shows them. Migration: read them, run it
+  again, and write the check that each line names.
 - `npm run verify` runs the new script `verify:steps` and keeps the result of a run that passed. `--ready` then does not
   run the rules and the planted bugs again, while no file of the project and no package of the kit has changed. In doubt
   it runs them. Migration: `npm run regenerate` writes both scripts.
@@ -769,6 +775,21 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- `npm run planted` and `npm run verify` left a step to the author that the kit can do. When a bug is missed and nobody
+  recorded the answers of `tests/answers.test.ts`, the command now records them, shows them and fails once, so that
+  somebody reads them. With `--json` and in `--workflow verify` it writes nothing.
+- An add-on with only webhooks or jobs gets a `tests/answers.test.ts` too. It had none, so an add-on that did the right
+  thing got `E_PLANTED_BUG` until its author wrote a test for each edge of a period. The test plays the events and the
+  jobs and holds what the add-on sends, also after a write that failed.
+- The generated `tests/answers.test.ts` asked for the month `example` when a text field was called `month`, so it held
+  only the refusal, and each bug in the figures was missed. It now picks a month, year, day, time or time zone of its
+  workspace by the last word of the name. `edgeWorkspace` has entries on three days more at its end, for an add-on that
+  reads a little more than its period. Migration: after `npm run regenerate`, run `npm run answers` and read what
+  changed.
+- `npm run planted` missed the bugs `start` and `end` for a period with an edge that is not a whole second, such as
+  23:59:59.999. No entry of Clockify can lie there, so no test could notice them.
+- The message of `E_VARIABLE_UNDECLARED` for a folder or a file of the add-on's own data, such as `DATA_DIR`, says that
+  data belongs in `ctx.storage` or `ctx.db`, which need no variable. The skill has a page about acting at an exact time, `exact-time.md`.
 - `npm run planted` gave `E_PLANTED_UNSTABLE` by chance for an add-on that sends several new records at once, because the
   emulator counts its new IDs and either record could get the first one. The check now names a new record by what the
   add-on sent. A row that stores the ID of the wrong record still counts as an effect.
@@ -2131,6 +2152,8 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   answer with the one that `npm run answers` recorded. It shows a later change of an answer. A person must read the
   recorded answers once, because the test cannot know whether they are right. In code: `edgeWorkspace` and `everyAnswer`
   from `/testing`.
+- `everyEvent` of `/testing` plays the events of an add-on and its scheduled jobs in a workspace and returns what the
+  add-on sent, also when the last write of each change failed the first time.
 - The report of `checkInvariants` names each plan limit that no run reached, also in `unreachedPlanLimits`. An example is
   `billable: true` in `timeEntries.create`, which needs BASIC. `planLimits` in `/testing` lists the limits of operations.
 - `onError` hears of a message of `ctx.deliver` that stopped after its last send to an address of the spec or of the

@@ -14,6 +14,8 @@ const sites = {};
 const seen = new Map();
 let called = false;
 let applied = false;
+/** Whether the add-on read periods at whose edge no entry can start, and one at whose edge an entry can. */
+const edges = { impossible: false, possible: false };
 const users = new Set();
 /** The add-on's ID in the emulator, which is a random one for each run. */
 const addons = new Set();
@@ -27,7 +29,7 @@ if (record)
       JSON.stringify({
         sites,
         called,
-        applied,
+        applied: applied || (edges.impossible && !edges.possible),
         seen: [...seen].map(([what, bodies]) => [
           known(what),
           [...bodies].map(known),
@@ -353,6 +355,13 @@ async function* rawEntries(timeEntries, userId, window) {
 async function* entries({ read, raw, userIds, window, wantsRunning }) {
   const start = Date.parse(window.start);
   const end = Date.parse(window.end);
+  // Clockify keeps a start in whole seconds, so at any other instant the bug has nothing to lose or to take.
+  if (planted.bug === "start" || planted.bug === "end")
+    edges[
+      (planted.bug === "start" ? start : end) % 1_000
+        ? "impossible"
+        : "possible"
+    ] = true;
   switch (planted.bug) {
     case "day":
     case "week":

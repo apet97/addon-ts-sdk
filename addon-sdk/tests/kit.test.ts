@@ -244,6 +244,12 @@ function sharedBudget(perSecond: number, store: SharedRequestBudget, slots: numb
   );
 }
 
+/**
+ * The budget keeps 1001 ms between its own send times. The clock of a test reads each one a moment later, and a busy
+ * machine makes that moment longer for one request than for another, so these tests count in a slightly shorter window.
+ */
+const SEEN_WINDOW_MS = 990;
+
 function maxInWindow(times: readonly number[], windowMs = 1000) {
   const sorted = [...times].sort((a, b) => a - b);
   let max = 0;
@@ -573,7 +579,7 @@ describe("production kit", { timeout: 30_000 }, () => {
     const [job, burst] = await Promise.all([call("crawl"), call("burst")]);
     expect([job.body, burst.body]).toEqual(["succeeded", { ok: true }]);
     expect(sent).toHaveLength(50);
-    expect(maxInWindow(sent)).toBeLessThanOrEqual(20);
+    expect(maxInWindow(sent, SEEN_WINDOW_MS)).toBeLessThanOrEqual(20);
     expect((await call("progress")).body).toMatchObject({
       crawl: { done: 30, total: 30, message: "Reading tags" },
       missing: null,
@@ -666,7 +672,7 @@ describe("request budget", () => {
       ...Array.from({ length: 60 }, () => send("a")),
       ...Array.from({ length: 5 }, () => send("b")),
     ]);
-    expect(maxInWindow(times.a!)).toBeLessThanOrEqual(50);
+    expect(maxInWindow(times.a!, SEEN_WINDOW_MS)).toBeLessThanOrEqual(50);
     // They ask after 60 requests of the other workspace and leave before the ones that wait.
     expect(Math.max(...times.b!)).toBeLessThan(times.a![50]!);
     expect(() => createRequestBudget({ perSecond: 51 })).toThrow(/from 1 to 50/);

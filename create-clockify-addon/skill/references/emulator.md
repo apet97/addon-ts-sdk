@@ -43,11 +43,11 @@ It has `publicKeyPem`, `authToken`, `url`, `backendUrl`, `reportsUrl`, `ptoUrl`,
 - `expenses`: Role mode: the expenses recorded in the workspace.
 - `tasks`: Role mode: the tasks of the workspace, and the workspace record that GET /workspaces/{id} returns.
 - `environment`: A snapshot of the current environment.
+- `plans`: The plans with a modeled quota.
 - `recordedSettings`: Forward with settings when replaying a built-in lock fixture in a predictor.
 - `inject`: Queue a fault on the shared workspace without changing any record.
 - `clearFaults`: Drop the queued faults that match, or every queued fault, and return how many were dropped.
 - `configure`: Switch plan, settings, currencies, time zone, lag, token state or plan gates on the live emulator.
-- `plans`: The plans with a modeled quota.
 - `asRole`: Bind a roster member holding this role, adding one when needed, with the primary caller's settings by default. The emulator's own role takes no other settings or scope.
 - `advance`: Advance the virtual clock and run all due local deliveries in order.
 

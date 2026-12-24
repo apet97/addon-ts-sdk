@@ -8407,6 +8407,7 @@ export type { NewPerson } from "./new-person.js";
 export { planLimits, type PlanLimit } from "./plan-limits.js";
 export { edgeWorkspace, type EdgeWorkspace } from "./edge-workspace.js";
 export { everyAnswer, type AnswerRequest } from "./every-answer.js";
+export { everyEvent, type EventExample } from "./every-event.js";
 export { timeEntryFaults, timeEntrySteps } from "./entry-steps.js";
 export { localD1, localD1Options, type LocalD1Runtime } from "./local-d1.js";
 export { clockedWorker, scheduledWeek, type ScheduledWeek, type ScheduledWeekOptions, } from "./worker-week.js";
@@ -9848,6 +9849,9 @@ export declare const people: {
     readonly owner: "000000000000000000000002";
     readonly member: "0000000000000000000000b2";
 };
+/** The first instant of the day in that zone. */
+export declare const startOfDay: (at: number) => number;
+export declare const iso: (at: number) => string;
 /**
  * A person without entries, and entries of two people around `day` (YYYY-MM-DD), in a time zone 14 hours ahead of UTC. An entry starts at the first
  * instant of every day, in that zone and in UTC, so also at both ends of each day, week and month. All have different
@@ -9875,12 +9879,37 @@ export interface AnswerRequest {
     readonly method: "GET" | "POST" | "PAGE";
     readonly body?: object;
 }
+/** A JSON value without what differs from run to run. */
+export declare const steady: (value: unknown) => unknown;
 /**
  * What the owner and a member of the workspace get for one request, and what the add-on sends to Clockify for it.
  * `start` starts the add-on in `edgeWorkspace`, with the transport that this function gives it. With `jobs`, the add-on's
  * scheduled jobs and its set-up run first, and the jobs that the request starts end before the next one. The generated `tests/answers.test.ts` compares the result with the recorded one.
  */
 export declare function everyAnswer<E extends TwinEmulator>(start: (transport: OpenTwinOptions<E>["transport"]) => Promise<Twin<E>>, { method, body, ...request }: AnswerRequest, { jobs }?: {
+    readonly jobs?: boolean;
+}): Promise<Record<string, unknown>>;
+```
+
+### testing/every-event.d.ts
+
+```ts
+import type { TwinEmulator } from "./emulator.js";
+import type { OpenTwinOptions, Twin } from "./twin.js";
+/** A webhook event of the add-on with an example body, as `webhookExamples` in `src/generated/fixtures.ts` lists it. */
+export interface EventExample {
+    readonly event: string;
+    readonly path: string;
+    readonly payload: object;
+}
+/**
+ * What the add-on sends to Clockify and to outside services by itself: after the changes that its webhooks `events` are
+ * about and, with `jobs`, in its scheduled jobs. `start` starts the add-on in `edgeWorkspace`, with the transport that
+ * this function gives it. All of it happens in a second workspace too, where Clockify fails the last write that each
+ * change causes and then sends the event again. An add-on that finds what it has already done makes the same writes there.
+ * The generated `tests/answers.test.ts` compares the result with the recorded one.
+ */
+export declare function everyEvent<E extends TwinEmulator>(start: (transport: OpenTwinOptions<E>["transport"]) => Promise<Twin<E>>, events: readonly EventExample[], { jobs }?: {
     readonly jobs?: boolean;
 }): Promise<Record<string, unknown>>;
 ```
