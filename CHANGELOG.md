@@ -907,8 +907,8 @@ values`, a place in the generated manifest.
   its last update, and names the commands. It wrote files that the older build refused, with type errors that did not
   name the build.
 - `npm run local:setup` refuses a `clockify-ts-sdk` checkout beside this one that does not contain the pinned commit, and
-  names `npm run pair:build` when no record says that the build of that checkout is current. It said "Ready", and the
-  build then deleted `addon-sdk/dist` and stopped.
+  ends with "Not ready" and `npm run pair:build` when no record says that the build of that checkout is current. It said
+  "Ready", and the build then deleted `addon-sdk/dist` and stopped.
 - The spec in the skill's recipe for hosted settings declares the operations that its handler calls. The copied recipe did
   not compile, and `--check` refused it. The recipe also says where the file is that the handler imports.
 - `--workflow verify` removes the folder of its invariants run also when the signal that stops it arrives while the file in
