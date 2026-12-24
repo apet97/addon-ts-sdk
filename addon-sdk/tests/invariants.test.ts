@@ -24,6 +24,8 @@ import {
 import { bareWorld } from "./bare-world";
 
 const OTHER = "0000000000000000000000c7";
+/** The four repeats of a refused delivery that Clockify documents: the first three as measured, then one after 72 hours. */
+const DOCUMENTED_RETRY_MS = [60_000, 660_000, 1_860_000, 259_200_000];
 const base = {
   key: "invariant-harness",
   name: "Invariant harness",
@@ -957,16 +959,44 @@ describe("checkInvariants and the Clockify twin", { timeout: 60_000 }, () => {
       ...bareWorld,
       addon: recorder(false),
       ...recorded(false),
-      // A sustained outage outlasts the redeliveries, unlike a rate limit. On the measured schedule
-      // (60 s, 11 min, 31 min, then every 31 min for 24 hours) Clockify makes 49 attempts.
-      faults: [{ kind: "server-error", operation: "timeEntries.get", remaining: 49 }],
+      // A sustained outage outlasts the redeliveries, unlike a rate limit. Clockify documents four of them.
+      emulator: { webhookRetryMs: DOCUMENTED_RETRY_MS },
+      faults: [{ kind: "server-error", operation: "timeEntries.get", remaining: 5 }],
       runs: 1,
       length: 1,
     });
     expect(report.ok).toBe(false);
     expect(report.failures[0]?.trace).toContain(
-      "Clockify gave up on NEW_TIME_ENTRY after 49 attempts",
+      "Clockify gave up on NEW_TIME_ENTRY after 5 attempts",
     );
+  });
+
+  it("lets three days pass until the last redelivery brings what an outage of an hour refused", async () => {
+    const waits: number[] = [];
+    const report = await checkInvariants({
+      ...bareWorld,
+      addon: recorder(false),
+      ...recorded(false),
+      emulator: { webhookRetryMs: DOCUMENTED_RETRY_MS },
+      faults: [{ kind: "server-error", operation: "timeEntries.get", remaining: 4 }],
+      settled: [
+        {
+          name: "the time of the last redelivery is over",
+          check(world) {
+            const events = world.clock.events ?? [];
+            world.compared(events.length, "a delivery");
+            for (const attempts of events.map(
+              (event) => event.attempts as readonly { at: number }[],
+            ))
+              waits.push(...attempts.slice(1).map(({ at }, index) => at - attempts[index]!.at));
+          },
+        },
+      ],
+      runs: 1,
+      length: 1,
+    });
+    expect(report.ok, formatInvariantReport(report)).toBe(true);
+    expect(waits).toEqual(DOCUMENTED_RETRY_MS);
   });
 });
 

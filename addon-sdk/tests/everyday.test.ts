@@ -13,6 +13,7 @@ import {
   type CompiledAddon,
 } from "../src/define";
 import { timeEntryUpdate } from "@apet97/clockify115-sdk/updates";
+import { EVERYDAY_FAULTS } from "../src/testing/everyday-faults";
 import {
   checkInvariants,
   defineInvariants,
@@ -587,6 +588,25 @@ describe("the steps, records and faults of every suite", { timeout: 120_000 }, (
     await expect(choose({ "a week passes": { weight: 0 } })).rejects.toThrow(/whole weight from 1/);
     await expect(choose({ "a week passes": {} })).rejects.toThrow(/a weight or a leaveOut reason/);
     await expect(choose({ "one big workspace": { weight: 2 } })).rejects.toThrow(/has no weight/);
+  });
+});
+
+describe("a delivery that the harness holds back", () => {
+  it("comes again as Clockify documents it while the add-on refuses it, the last time after 72 hours", async () => {
+    const waits: number[] = [];
+    const advance = async (ms: number) => void waits.push(ms / 60_000);
+    const late = EVERYDAY_FAULTS.find(({ name }) => name === "a delivery comes late")!;
+    const trouble = late.start({ hit() {}, time: { advance } } as never);
+    let attempts = 0;
+    const refuse = async () => {
+      attempts++;
+      return new Response(null, { status: 503 });
+    };
+    await trouble.deliver!(new Request("https://addon.example/webhooks/entries"), refuse);
+    await trouble.end!();
+    // Ten minutes late, and then the repeats.
+    expect(waits).toEqual([10, 1, 11, 31, 72 * 60]);
+    expect(attempts).toBe(5);
   });
 });
 

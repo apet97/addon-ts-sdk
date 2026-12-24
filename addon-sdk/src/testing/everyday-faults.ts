@@ -10,8 +10,11 @@ const MINUTE = 60_000;
 const HANG_MS = 5 * MINUTE;
 /** More requests than one step makes. */
 const EVERY_REQUEST = 10_000;
-/** The measured pauses of Clockify before it sends a refused delivery again. */
-const REDELIVERY_MS = [1, 11, 31, 31, 31].map((minutes) => minutes * MINUTE);
+/**
+ * The pauses of Clockify before it sends a refused delivery again. The first three are measured. The fourth is documented,
+ * not measured: https://clockify.me/help/administration/api-webhook-settings says four repeats, the last after 72 hours.
+ */
+const REDELIVERY_MS = [1, 11, 31, 72 * 60].map((minutes) => minutes * MINUTE);
 const ID = /[0-9a-f]{24}/g;
 
 export const INVARIANT_PERSON_EDIT = "the add-on keeps what a person changed meanwhile";

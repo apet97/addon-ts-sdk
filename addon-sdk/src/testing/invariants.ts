@@ -457,9 +457,8 @@ export interface CheckInvariantsOptions {
   readonly addon: CompiledAddon;
   /**
    * Rules checked after installation and after every step, once Clockify has made every webhook redelivery the twin
-   * has scheduled (by default the measured gaps of 60 s, 11 min and 31 min after a refused attempt, then every 31 min
-   * as the twin's own choice until the owner-stated 24-hour window after the first attempt closes). A rule with
-   * `immediate` is also checked
+   * has scheduled. Clockify makes four: after the measured gaps of 60 s, 11 min and 31 min, and the last one after a
+   * gap of 72 hours, which its help page documents and no recording shows. A rule with `immediate` is also checked
    * before those redeliveries.
    */
   readonly invariants: readonly AddonInvariant[];

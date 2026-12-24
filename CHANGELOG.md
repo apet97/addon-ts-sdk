@@ -304,6 +304,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Changed
 
+- `checkInvariants` repeats a delivery that it held back as Clockify documents it: after 1, 11 and 31 minutes, and the
+  last time after 72 hours. Before, it repeated it every 31 minutes, so an add-on that was down for two hours got its
+  event within half an hour. In Clockify the event stays missing for about three days, unless a job reads the records
+  again. The first three gaps are measured. The 72 hours come from Clockify's help page, and no recording shows them.
 - `create-clockify-addon` formats with Prettier 3.10.3 (before: 3.10.1), and a new project pins the same version. Both
   versions format the files of the examples the same way.
 - The SDK needs `jose` 6.3.1 or later (before: 6.2.12). It copies the header and the payload that it gives to a key
