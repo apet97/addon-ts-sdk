@@ -740,6 +740,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- The Add-on Studio's texts for passed, failed and uncertain checks, and the reason why an add-on failed, can be read on a
+  computer with a dark theme. Their colors were made for a white page and had a contrast below 4.5:1 on a dark one.
 - The buttons in the rows of a table have different names for a screen reader. Each one was only "Remove", so a person
   could not hear which record it removes. The page script adds the text of the `rowHeader` cell: "Remove Acme". The
   visible text stays, and a table without a `rowHeader` column has the names of before.
