@@ -8,8 +8,10 @@ These pass:
 
 - a call through `timeEntriesIn`; the operation still counts as used
 - `entriesStartingIn` or `entriesInPeriod` from `@apet97/clockify115-sdk/dates`, which give entries of every type and running timers
-- a call whose request is an object literal without `start` and `end`, such as `listForUser({ userId })` or `listAll(ctx.clockify.timeEntries.listForUser, { userId })`
+- a call whose request is an object literal without `start` and `end`, such as `listAll(ctx.clockify.timeEntries.listForUser, { userId })`
 - a call with `// raw-time-window: <reason>` on the line above it; the check prints the reason for the reviewer
+
+A direct call reads only the first page (`E_FIRST_PAGE`), so give the operation to `listAll`.
 
 ## Hours of a day
 

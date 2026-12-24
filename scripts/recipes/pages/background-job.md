@@ -56,7 +56,7 @@ Somebody waits for the answer: a person 25 s for a page, view, action or link, a
 
 In a page or an action, throw `result.error`: the kit answers how much is saved and when to try again.
 
-The SDK keeps a lease on each run. If the process stops, the run is interrupted when its lease expires, and the job can start again. A start that the lease refuses runs once more right after it expires.
+The SDK keeps a lease on each run. If the process stops, the run is interrupted when its lease expires, and the job can start again. On Node, a start that the lease refuses runs once more right after it expires. On a Worker, start the job again: only a job with `every` runs again by itself, at its next period.
 
 To set up the workspace when the add-on is installed, read `installation-job.md`.
 

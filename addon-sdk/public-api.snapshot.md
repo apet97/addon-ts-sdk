@@ -8603,7 +8603,7 @@ export interface InvariantWorld {
     }[]>;
     /** Drop the next deliveries before they reach the add-on, as if Clockify gave up on them. */
     loseWebhooks(count?: number): void;
-    /** Deliver each of the next deliveries twice with the same idempotency key, as a Clockify retry does. */
+    /** Deliver each of the next deliveries twice, each time with its own idempotency key, as a Clockify retry does. */
     repeatWebhooks(count?: number): void;
     /**
      * Send a page action as the installing user, or as another person of the workspace, and return its response. It throws
@@ -14133,7 +14133,7 @@ export interface StartOptions {
     run?(ctx: AddonJobContext): unknown;
 }
 export interface AddonJobs {
-    /** Start the declared job `name` for one subject of this installation. A refusal such as `already-running`, `conflict` or `shutting-down` is returned, not thrown. When another process holds the subject's lease, a start without `expectedRevision` tries once more after that lease expires, if that process never ended its run. */
+    /** Start the declared job `name` for one subject of this installation. A refusal such as `already-running`, `conflict` or `shutting-down` is returned, not thrown. When another process holds the subject's lease, a start without `expectedRevision` tries once more after that lease expires, if that process never ended its run. On D1 it does not. */
     start(name: string, options?: StartOptions): Promise<JobStart<unknown> & {
         readonly subjectId: string;
     }>;

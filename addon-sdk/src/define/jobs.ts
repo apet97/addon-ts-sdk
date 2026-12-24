@@ -131,7 +131,7 @@ export interface StartOptions {
 }
 
 export interface AddonJobs {
-  /** Start the declared job `name` for one subject of this installation. A refusal such as `already-running`, `conflict` or `shutting-down` is returned, not thrown. When another process holds the subject's lease, a start without `expectedRevision` tries once more after that lease expires, if that process never ended its run. */
+  /** Start the declared job `name` for one subject of this installation. A refusal such as `already-running`, `conflict` or `shutting-down` is returned, not thrown. When another process holds the subject's lease, a start without `expectedRevision` tries once more after that lease expires, if that process never ended its run. On D1 it does not. */
   start(
     name: string,
     options?: StartOptions,

@@ -195,7 +195,7 @@ export async function testedRule(directory, spec) {
           id,
           status: "pass",
           message:
-            "Each recorded answer that a test can try has a rule, a step or a test that names what it needs.",
+            "Each recorded answer that this check can judge has a rule, a step or a test that names what it needs.",
         },
   ];
 }

@@ -21,7 +21,8 @@ any code exists. An agent reads
 
 `npx create-clockify-addon ./my-addon --workflow run` does each step that a command can do. It stops at
 the first one that is not done and says what to do next. It never approves or deploys. Add `--json` to a
-step for a report that a tool reads.
+step for a report that a tool reads. From npm, `propose` needs [more packages](../quick-start.md) before
+there is a project.
 
 ## The open questions
 
@@ -139,9 +140,10 @@ under review in version control, for example in a signed commit of the reviewer.
 3. It runs the approved invariants from a runner of its own, after it checks their hash against the
    approval. It runs seeded random steps against the Clockify twin, with its faults and removal. So an
    edited `tests/invariants.test.ts`, verify script or `.npmrc` cannot hide a broken invariant.
-4. It runs the [local host](local-host.md) with `--offline`: it installs, opens and screenshots each
-   page, uninstalls and checks that no data remains. In a sandbox where `sandbox-exec` cannot nest, pass
-   `--no-offline` (`offline: false` from code). The host still refuses non-loopback fetches.
+4. It runs the [local host](local-host.md), on macOS with `--offline`: it installs, opens and
+   screenshots each page, uninstalls and checks that no data remains. In a sandbox where `sandbox-exec`
+   cannot nest, pass `--no-offline` (`offline: false` from code). Then, and on other systems, the host
+   refuses only non-loopback fetches.
 
 The `twin` check fails when the twin refused a request of the add-on with 501, because the offline result
 says nothing about that operation. A passing verify records `workflow/verified.json`, with the approval
