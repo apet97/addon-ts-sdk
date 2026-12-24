@@ -114,7 +114,7 @@
       .warn {
         color: light-dark(#9a6700, #d29922);
       }
-      [aria-selected="true"] {
+      [aria-pressed="true"] {
         font-weight: bold;
       }
     </style>
@@ -146,7 +146,7 @@
       <span id="status" role="status"></span>
     </header>
     <main>
-      <div class="row" id="pages" role="tablist"></div>
+      <div class="row" id="pages"></div>
       <pre id="failure" hidden></pre>
       <p id="page-status" role="status"></p>
       <iframe id="preview" title="Page preview"></iframe>

@@ -740,6 +740,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- A press on a page button of the Add-on Studio keeps the keyboard's focus there. Each press made all buttons again, so the
+  focus was lost. The buttons also no longer call themselves tabs, which they never were for the arrow keys.
 - The Add-on Studio's texts for passed, failed and uncertain checks, and the reason why an add-on failed, can be read on a
   computer with a dark theme. Their colors were made for a white page and had a contrast below 4.5:1 on a dark one.
 - The buttons in the rows of a table have different names for a screen reader. Each one was only "Remove", so a person
