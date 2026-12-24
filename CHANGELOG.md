@@ -768,6 +768,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- The guide about storage says what a wrong `ADDON_KEY` looks like: webhooks answer 401 and jobs fail, and the log names
+  the workspace, while pages and `/healthz` still answer 200. It said that each page answers 500.
 - When Clockify refuses a change because the time is approved or before the lock date, the person reads that, and who can
   help. The answer was "Clockify does not give you access to this. Ask a workspace admin.", which is false for approved
   time: no admin can change it either. `classifyClockifyFailure` gives `forbidden` with the new reasons `approved` and
