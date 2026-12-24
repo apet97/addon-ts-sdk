@@ -150,7 +150,9 @@ function watchOutside(now) {
         await cloneOf(request).text(),
         outsideNow(),
       );
-    return send(request);
+    // A Request holds the signal that it follows only weakly. With the signal itself, the deadline of the add-on still
+    // ends the request after a garbage collection. Otherwise a test clock waits minutes in real time for the answer.
+    return send(request, { signal: init?.signal ?? input.signal });
   };
 }
 

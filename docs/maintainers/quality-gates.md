@@ -90,21 +90,21 @@ For daily SDK work, run `npm run verify:fast` from the root: type-check, generat
 20. **`npm run test:creator:1`**: the first shard of the Vitest projects `creator` and `built`. `creator` holds each test file that uses `create-clockify-addon`, and `addon-sdk/vitest.config.mts` finds them by content. `built` (`addon-sdk/tests/*.built.test.ts`) runs generated projects against the built SDK, so `npm run build` comes first. These tests type-check whole projects and take most of the suite's time. `addon-sdk/tests/by-time.mts` divides the files between the shards by the time that they take. A new test file needs no entry there.
 21. **`npm run test:creator:2`**: the second shard.
 22. **`npm run test:creator:3`**: the third shard.
-23. **`npm run pack:dry-run`**: lists the contents of both packages, without the `prepack` scripts, because `ci:verify` runs those steps itself. The [release record](release-readiness.md#expected-package-shape) has the expected contents.
-24. **`npm run verify:package-lint`**: packs both artifacts with `--ignore-scripts`, then runs `publint --strict` and Are The Types Wrong on each tarball: the Node16 profile for the dual-format SDK, `esm-only` for the creator. Node10 findings do not block, because Node 22 is the oldest version that the packages run on.
-25. **`npm run verify:package-consumer`**: installs the packed SDK into temporary ESM and CJS consumers, runtime and TypeScript. It imports every JavaScript entry point, checks `generated.v1_5`, signs and verifies JWTs through `jose@6` dynamic imports and boots a `/manifest` server. Standalone consumers check the stores, jobs and component UI with `skipLibCheck: false` and no optional peers. When the client is available, a separate consumer links it, compiles both formats and exercises the bridge, the definition and the Node and Worker runtimes.
-26. **`npm run verify:scaffolds`**: see [Scaffold gate](#scaffold-gate).
-27. **`npm run verify:quick-start`**: see [Quick-start gate](#quick-start-gate).
-28. **`npm run verify:examples:1`**: the first tenth of the examples and of the shapes in `create-clockify-addon/shapes`. Each example runs its `npm run verify`: it type-checks, checks that spec, handlers and generated files agree (`spec:check`; `examples/e2e` has no spec), lints, checks formatting and runs its tests. Each example with a spec, and a new project from each shape, then runs `npm run planted` with every planted bug. Each `E_PLANTED` line fails here, also one that is only a warning in a project. `npm run verify:examples` runs all ten parts. `scripts/verify-examples.mjs` finds the projects and divides them by the time that they take, so a new example or shape needs no entry. An example that takes longer than 400 s is several items: its checks, and as many parts of its planted bugs as `scripts/ci-times.json` shows, each with `npm run planted -- --part <number>/<of>`. The script checks two items at once, the planted bugs of each on three cores, and each line of its output begins with the name of the project.
-29. **`npm run verify:examples:2`**: the second part.
-30. **`npm run verify:examples:3`**: the third part.
-31. **`npm run verify:examples:4`**: the fourth part.
-32. **`npm run verify:examples:5`**: the fifth part.
-33. **`npm run verify:examples:6`**: the sixth part.
-34. **`npm run verify:examples:7`**: the seventh part.
-35. **`npm run verify:examples:8`**: the eighth part.
-36. **`npm run verify:examples:9`**: the ninth part.
-37. **`npm run verify:examples:10`**: the tenth part.
+23. **`npm run test:creator:4`**: the fourth shard.
+24. **`npm run pack:dry-run`**: lists the contents of both packages, without the `prepack` scripts, because `ci:verify` runs those steps itself. The [release record](release-readiness.md#expected-package-shape) has the expected contents.
+25. **`npm run verify:package-lint`**: packs both artifacts with `--ignore-scripts`, then runs `publint --strict` and Are The Types Wrong on each tarball: the Node16 profile for the dual-format SDK, `esm-only` for the creator. Node10 findings do not block, because Node 22 is the oldest version that the packages run on.
+26. **`npm run verify:package-consumer`**: installs the packed SDK into temporary ESM and CJS consumers, runtime and TypeScript. It imports every JavaScript entry point, checks `generated.v1_5`, signs and verifies JWTs through `jose@6` dynamic imports and boots a `/manifest` server. Standalone consumers check the stores, jobs and component UI with `skipLibCheck: false` and no optional peers. When the client is available, a separate consumer links it, compiles both formats and exercises the bridge, the definition and the Node and Worker runtimes.
+27. **`npm run verify:scaffolds`**: see [Scaffold gate](#scaffold-gate).
+28. **`npm run verify:quick-start`**: see [Quick-start gate](#quick-start-gate).
+29. **`npm run verify:examples:1`**: the first ninth of the examples and of the shapes in `create-clockify-addon/shapes`. Each example runs its `npm run verify`: it type-checks, checks that spec, handlers and generated files agree (`spec:check`; `examples/e2e` has no spec), lints, checks formatting and runs its tests. Each example with a spec, and a new project from each shape, then runs `npm run planted` with every planted bug. Each `E_PLANTED` line fails here, also one that is only a warning in a project. `npm run verify:examples` runs all nine parts. `scripts/verify-examples.mjs` finds the projects and divides them by the time that they take, so a new example or shape needs no entry. An example that takes longer than 400 s is several items: its checks, and as many parts of its planted bugs as `scripts/ci-times.json` shows, each with `npm run planted -- --part <number>/<of>`. The script checks two items at once, the planted bugs of each on three cores, and each line of its output begins with the name of the project.
+30. **`npm run verify:examples:2`**: the second part.
+31. **`npm run verify:examples:3`**: the third part.
+32. **`npm run verify:examples:4`**: the fourth part.
+33. **`npm run verify:examples:5`**: the fifth part.
+34. **`npm run verify:examples:6`**: the sixth part.
+35. **`npm run verify:examples:7`**: the seventh part.
+36. **`npm run verify:examples:8`**: the eighth part.
+37. **`npm run verify:examples:9`**: the ninth part.
 38. **`npm run verify:formal`**: the bounded models. See [Independent checks](#independent-checks).
 
 ### Scaffold gate
@@ -162,14 +162,14 @@ Run the Java parity tests with `npm test -w @apet97/clockify-addon-sdk -- tests/
 
 GitHub Actions runs `.github/workflows/ci.yml` for pushes to `main` and `codex/**`, pull requests and manual dispatches. Its jobs run at the same time, and each runs one script of `package.json`. `ci:sdk` checks the committed generated files and then builds. The other Node 24.x jobs build first, so `npm run build` and then `npm run <script>` repeats a red job.
 
-| Job                                         | Node    | What it runs                                                                                                     |
-| ------------------------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------- |
-| `ci:sdk`                                    | 24.x    | The static checks, the SDK tests with coverage and the audits                                                    |
-| `test:creator:1` to `test:creator:3`        | 24.x    | One shard of the creator tests each                                                                              |
-| `test:creator:minimum:1` to `:4`            | 22.13.0 | One of four shards of the creator tests each, because they are slower there                                      |
-| `verify:examples:1` to `verify:examples:10` | 24.x    | A tenth of the examples and shapes each, with all planted bugs                                                   |
-| `ci:packages-and-formal`                    | 24.x    | Package contents, lint and consumers, scaffolds, quick starts and the formal checks. Only this job installs TLC. |
-| `ci:minimum`                                | 22.13.0 | `npm run type-check`, then `npm run test:minimum`                                                                |
+| Job                                        | Node    | What it runs                                                                                                     |
+| ------------------------------------------ | ------- | ---------------------------------------------------------------------------------------------------------------- |
+| `ci:sdk`                                   | 24.x    | The static checks, the SDK tests with coverage and the audits                                                    |
+| `test:creator:1` to `test:creator:4`       | 24.x    | One of four shards of the creator tests each                                                                     |
+| `test:creator:minimum:1` to `:4`           | 22.13.0 | The same four shards on the oldest Node                                                                          |
+| `verify:examples:1` to `verify:examples:9` | 24.x    | A ninth of the examples and shapes each, with all planted bugs                                                   |
+| `ci:packages-and-formal`                   | 24.x    | Package contents, lint and consumers, scaffolds, quick starts and the formal checks. Only this job installs TLC. |
+| `ci:minimum`                               | 22.13.0 | `npm run type-check`, then `npm run test:minimum`                                                                |
 
 `ci:verify` runs the steps of the Node 24.x jobs one after the other. The jobs on the oldest Node repeat the tests without workerd, so `ci:verify` leaves `ci:minimum` and `test:creator:minimum:1` to `:4` out. `addon-sdk/tests/ci-workflow.test.ts` fails when a step of `ci:verify` runs in no job or two jobs, or when a build comes before `verify:generated`. It also fails when a test project or shard has no job, or when an example or a shape has no job or two jobs.
 

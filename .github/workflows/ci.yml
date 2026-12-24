@@ -46,6 +46,8 @@ jobs:
           - node-version: 24.x
             script: test:creator:3
           - node-version: 24.x
+            script: test:creator:4
+          - node-version: 24.x
             script: ci:packages-and-formal
           - node-version: 24.x
             script: verify:examples:1
@@ -65,8 +67,6 @@ jobs:
             script: verify:examples:8
           - node-version: 24.x
             script: verify:examples:9
-          - node-version: 24.x
-            script: verify:examples:10
     services:
       postgres:
         image: postgres:16

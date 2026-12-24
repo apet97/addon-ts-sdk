@@ -505,7 +505,8 @@ function stop(child) {
 }
 
 class Trials {
-  children = new Set();
+  /** The test processes, and whether each one is a first run of a file without a bug. */
+  children = new Map();
   ended = false;
   waiting = [];
   copies = 0;
@@ -579,12 +580,15 @@ class Trials {
     return copy;
   }
 
-  /** Run one test file of a copy. Without `whole` it ends at the first test that fails. */
+  /**
+   * Run one test file of a copy. Without `whole` it ends at the first test that fails. `stopFirst` ends the runs that
+   * are `first`.
+   */
   run(copy, test, options) {
     return this.together(1, () => this.start(copy, test, options));
   }
 
-  async start(copy, test, { limit, whole = false } = {}) {
+  async start(copy, test, { limit, whole = false, first = false } = {}) {
     if (this.ended) return { ok: false };
     const record = join(this.scratch, `record-${++this.records}.jsonl`);
     const started = Date.now();
@@ -617,7 +621,7 @@ class Trials {
         stdio: ["ignore", "pipe", "pipe"],
       },
     );
-    this.children.add(child);
+    this.children.set(child, first);
     let output = "";
     let failed = false;
     let late = false;
@@ -676,14 +680,14 @@ class Trials {
     };
   }
 
-  /** End every test that runs now. */
-  stopAll() {
-    for (const child of this.children) stop(child);
+  /** End the first runs of the files that take too long. */
+  stopFirst() {
+    for (const [child, first] of this.children) if (first) stop(child);
   }
 
   close() {
     this.ended = true;
-    this.stopAll();
+    for (const child of this.children.keys()) stop(child);
   }
 
   /** Drop the schemas of the tests that were killed. Nobody can wait for a promise after a signal, so this blocks. */
@@ -712,8 +716,8 @@ async function inTurn(items, workers, work) {
 /** What makes a test file slow by nature: rules that play many records, and a Worker that it builds or starts. */
 const slowByNature = /\bcheckInvariants\b|\bfrom ["'](?:esbuild|miniflare)["']/;
 
-/** The test files in the order in which a run with a time limit starts them: those that are slow by nature last. */
-export async function quickFirst({ directory, tests }) {
+/** The test files: first those that are quick, and then those that are slow by nature. */
+export async function bySpeed({ directory, tests }) {
   const read = (file) =>
     readFile(join(directory, file), "utf8").catch(() => "");
   const slow = new Set();
@@ -726,18 +730,19 @@ export async function quickFirst({ directory, tests }) {
     const texts = [text, ...(await Promise.all(beside))];
     if (texts.some((text) => slowByNature.test(text))) slow.add(test);
   }
-  return [...tests].sort((a, b) => slow.has(a) - slow.has(b));
+  return [
+    tests.filter((test) => !slow.has(test)),
+    tests.filter((test) => slow.has(test)),
+  ];
 }
 
-/** Take the test that finds a bug soonest, by its time and by how often it found one so far. */
-function takeNext(tests, found) {
+/** The test that finds a bug soonest, by its time and by how often it found one so far. */
+function soonest(tests, found) {
   const cost = ({ test, ms }) => {
     const { runs = 0, failures = 0 } = found.get(test) ?? {};
     return (ms * (runs + 2)) / (failures + 1);
   };
-  const next = tests.reduce((a, b) => (cost(b) < cost(a) ? b : a));
-  tests.splice(tests.indexOf(next), 1);
-  return next;
+  return tests.reduce((a, b) => (cost(b) < cost(a) ? b : a));
 }
 
 const same = (a = new Set(), b = new Set()) =>
@@ -908,7 +913,8 @@ async function load(directory) {
  * Plant bugs in a copy of the project, run its tests against each and report the bugs that no test notices.
  *
  * A bug is noticed when a test fails twice on the copy with the bug. Only a test counts that the unchanged copy passes
- * twice at the same time. A bug is missed when its tests pass although the add-on answers, sends or stores something else, or
+ * twice at the same time. The files that are slow by nature run while the quick ones meet the bugs, and meet only the
+ * bugs that no quick file notices. A bug is missed when its tests pass although the add-on answers, sends or stores something else, or
  * when no test brings the add-on into the case that the bug is about. A bug in the add-on's own code that changes
  * nothing that anybody can see is not reported as missed: `unseen` counts these.
  *
@@ -916,7 +922,8 @@ async function load(directory) {
  * `tried` is smaller than `planned`. A test file that has not passed twice when half of the time is over takes no part:
  * `slow` names it, and `onlySlow` the places whose bug only such a file could notice.
  *
- * With `part` (`{ number: 1, of: 2 }`) it tries only this part of the bugs. All parts together try each bug once.
+ * With `part` (`{ number: 1, of: 2 }`) it tries only this part of the bugs. All parts together try each bug once. A slow
+ * file runs twice without a bug in one of the parts. Another part does that only when it needs the file for a bug.
  */
 export async function checkPlantedBugs({
   directory = ".",
@@ -989,7 +996,7 @@ export async function checkPlantedBugs({
   const goOn = () => {
     late =
       half && [...first.values()].some((runs) => runs.every(({ ok }) => ok));
-    if (late) trials.stopAll();
+    if (late) trials.stopFirst();
   };
   const halfTime =
     within !== undefined &&
@@ -1023,130 +1030,104 @@ export async function checkPlantedBugs({
         ),
       ),
     });
-    const alone = (test) => trials.start(probed, test, { whole: true });
-    // The unchanged copy runs each test twice at once. A test that needs a port or much time for itself fails here, and
-    // would also fail beside the runs with a bug. By itself such a test shows whether it runs in a copy at all.
-    const tests =
-      within === undefined ? project.tests : await quickFirst(project);
-    await Promise.all(
-      tests.map((test) =>
-        trials.together(Math.min(2, workers), async () => {
-          const run = async () => (late ? { ok: false } : alone(test));
-          const runs =
-            workers > 1
-              ? await Promise.all([run(), run()])
-              : [await run(), await run()];
-          if (late || trials.ended) return;
-          first.set(test, runs);
-          goOn();
-        }),
-      ),
-    );
-    clearTimeout(halfTime);
-    report.slow = tests.filter((test) => !first.has(test));
+    const alone = async (test, first = false) =>
+      first && late
+        ? { ok: false }
+        : trials.start(probed, test, { whole: true, first });
+    /**
+     * The unchanged copy runs a file twice at once. A test that needs a port or much time for itself fails here, and
+     * would also fail beside the runs with a bug.
+     */
+    const twice = (test, first) =>
+      trials.together(Math.min(2, workers), async () => {
+        const run = () => alone(test, first);
+        return workers > 1
+          ? Promise.all([run(), run()])
+          : [await run(), await run()];
+      });
+    /** The files that can notice a bug: what each one reaches, and its two runs when they were needed. */
     const usable = [];
-    for (const test of tests) {
-      const runs = first.get(test);
-      if (!runs) continue;
-      const [{ ms, sites, seen }, second] = runs;
+    const leaveOut = (test, output, unstable) =>
+      report.skipped.push({ test, output, ...(unstable && { unstable }) });
+    const firstRuns = async (test, pair = true) => {
+      const runs = pair
+        ? await twice(test, true)
+        : [await trials.together(1, () => alone(test, true))];
+      if (late || trials.ended) return;
+      first.set(test, runs);
+      goOn();
       const failed = runs.find(({ ok }) => !ok);
       if (!failed) {
-        const ids = commonIds(seen, second.seen);
-        const shown = (run) => withoutRandomIds(run.seen, ids);
-        usable.push({
-          test,
-          ms,
-          sites,
-          shown,
-          rights: runs.map(shown),
-        });
-        continue;
+        const [{ ms, sites }] = runs;
+        usable.push({ test, ms, sites, ...(pair && { pair: runs }) });
+        return;
       }
-      const single = await alone(test);
-      if (trials.ended) break;
-      report.skipped.push(
-        single.ok
-          ? { test, output: failed.output, unstable: true }
-          : { test, output: single.output },
-      );
+      // By itself such a test shows whether it runs in a copy at all.
+      const single = await trials.together(workers, () => alone(test));
+      if (trials.ended) return;
+      if (single.ok) leaveOut(test, failed.output, true);
+      else leaveOut(test, single.output);
+    };
+    /** The two runs of a file at once, or nothing for a file that does not pass both: it takes no part any more. */
+    const pairOf = async (file) => {
+      const runs = await (file.pair ??= twice(file.test));
+      const failed = runs.find(({ ok }) => !ok);
+      if (!failed) return runs;
+      if (trials.ended || !usable.includes(file)) return;
+      usable.splice(usable.indexOf(file), 1);
+      leaveOut(file.test, failed.output, true);
+    };
+
+    const [quick, slow] = await bySpeed(project);
+    await Promise.all(quick.map((test) => firstRuns(test)));
+    const tooSlow = (tests) => tests.filter((test) => !first.has(test));
+    if (trials.ended) {
+      report.slow = tooSlow([...quick, ...slow]);
+      return finished();
     }
-    if (trials.ended) return finished();
-    if (!usable.length)
-      refuse(
-        "E_PLANTED",
-        "tests",
-        `No test file passes in a copy of the project, so no planted bug can be tried. Make npm test pass first.\n${report.skipped[0]?.output ?? "There is no tests/*.test.ts."}`,
-      );
-    const noTest = report.worker ? "No test in Node" : "No test";
-    const differs = (id) => usable.filter(({ sites }) => sites.get(id));
-    const place = ({ file, line, original }) => ({
-      place: `${file}:${line}`,
-      code: original,
-    });
-    const reached = (how) => usable.some(({ sites }) => how(sites));
-    report.unreached = project.sites
-      .filter(({ id }) => !reached((sites) => sites.has(id)))
-      .map(place);
-    report.untested = project.sites
-      .filter(
-        ({ id }) =>
-          !differs(id).length && reached((sites) => sites.get(id) === false),
-      )
-      .map(place);
-    if (report.slow.length) {
-      // A file that took no part may reach these places.
-      const { unreached, untested } = report;
-      report.onlySlow = [...unreached, ...untested].map(({ place }) => place);
-      report.unreached = report.untested = [];
-    }
-    const differing = project.sites.filter(({ id }) => differs(id).length);
-    const chosen = chooseSites(differing, CODE_BUGS);
-    report.untried = differing
-      .filter((site) => !chosen.includes(site))
-      .map(place);
-    const code = chosen.filter(inPart).map((site) => {
-      const tests = differs(site.id);
-      return {
-        ...codeBug(site, project.sources.get(site.file)),
-        tests,
-        // Nothing is recorded in a Worker, so any other test may run this place there.
-        others: report.worker
-          ? usable.filter((test) => !tests.includes(test))
-          : [],
-      };
-    });
-    const bugs = [
-      ...helpers.filter(inPart),
-      ...code,
-      ...declared.filter(inPart),
-    ];
-    if (!report.slow.length) report.planned = bugs.length;
+    const differs = ({ id }) => usable.some(({ sites }) => sites.get(id));
+    const covered = project.sites.every(differs);
+    const own = slow.filter(
+      (_, at) => !part || at % part.of === part.number - 1,
+    );
+    const others = slow.filter((test) => !own.includes(test));
+    // Without a time limit, all of them start now and the bugs run beside them. With one, most processes are for the bugs.
+    const slowRuns = (async () => {
+      const work = [
+        ...own.map((test) => () => firstRuns(test)),
+        // What only such a file reaches or tests exactly decides about the bugs and the report.
+        ...(covered ? [] : others.map((test) => () => firstRuns(test, false))),
+      ];
+      if (within === undefined) await Promise.all(work.map((run) => run()));
+      else for (const run of work) await run();
+    })();
 
     const found = new Map();
     const unstable = new Set();
-    const tryBug = async (bug) => {
-      if (trials.ended) return;
-      const copy = await trials.copy(bug);
-      const against = (test, ms) =>
-        trials.run(copy, test, {
-          whole: project.whole,
-          limit: ms * SLOWER + GRACE_MS,
-        });
-      const passed = [];
-      // The tests that ran with the bug, and that also fail and pass without a reason in the code.
-      const wavering = [];
-      const left = [...(bug.tests ?? usable)];
-      const others = [...(bug.others ?? [])];
-      while (left.length || others.length) {
-        const { test, ms, shown, rights } = takeNext(
-          left.length ? left : others,
-          found,
+    /** The bugs that no file noticed so far. */
+    const open = [];
+    /** Whether each file has run that takes part. */
+    let all = false;
+    const tryBug = async (trial) => {
+      const { bug, met, passed, wavering } = trial;
+      while (!trials.ended) {
+        const left = usable.filter(({ test }) => !met.has(test));
+        const reaching = left.filter(
+          ({ sites }) => !bug.site || sites.get(bug.site),
         );
+        // Nothing is recorded in a Worker, so any other test may run this place there.
+        const files =
+          reaching.length || !all || !report.worker ? reaching : left;
+        if (!files.length) break;
+        const file = soonest(files, found);
+        const { test } = file;
+        met.add(test);
         if (unstable.has(test)) {
           wavering.push(test);
           continue;
         }
-        const result = await against(test, ms);
+        trial.copy ??= await trials.copy(bug);
+        const result = await against(trial, file);
         if (trials.ended) return;
         const { runs = 0, failures = 0 } = found.get(test) ?? {};
         found.set(test, {
@@ -1154,9 +1135,7 @@ export async function checkPlantedBugs({
           failures: failures + (result.ok ? 0 : 1),
         });
         if (result.ok) {
-          const { called, applied } = result;
-          const wrong = shown(result);
-          passed.push({ test, ms, shown, rights, wrong, called, applied });
+          passed.push({ file, result });
           continue;
         }
         if (!result.loaded && bug.kind === "declared")
@@ -1166,43 +1145,65 @@ export async function checkPlantedBugs({
             `${bug.places[0]} (${bug.bug}): with this bug ${test} does not load, so no test could meet it.\n${result.output}`,
           );
         if (!result.loaded) continue;
-        const again = await against(test, ms);
+        const pair = await pairOf(file);
+        const again = pair && (await against(trial, file));
         if (trials.ended) return;
+        if (!pair) continue;
         if (!again.ok) {
           report.tried++;
           report.noticed++;
-          return removeCopy(copy);
+          return removeCopy(trial.copy);
         }
         wavering.push(test);
         if (unstable.has(test)) continue;
         unstable.add(test);
-        report.skipped.push({
+        leaveOut(
           test,
-          output: `${result.output}\nThe same bug again: the test passed.`,
-          unstable: true,
-        });
+          `${result.output}\nThe same bug again: the test passed.`,
+          true,
+        );
       }
+      if (trials.ended) return;
+      if (all) await judge(trial);
+      else open.push(trial);
+    };
+    const against = ({ copy }, { test, ms }) =>
+      trials.run(copy, test, {
+        whole: project.whole,
+        limit: ms * SLOWER + GRACE_MS,
+      });
+    const noTest = report.worker ? "No test in Node" : "No test";
+    /** Say what it means that no file noticed this bug. */
+    const judge = async (trial) => {
+      const { bug, copy, passed, wavering } = trial;
       const { kind, places, bug: does, check, needs } = bug;
+      const remove = () => copy && removeCopy(copy);
       if (report.slow.length) {
         // A file that took no part may notice it.
         report.onlySlow.push(...places);
-        return removeCopy(copy);
+        return remove();
       }
       const unnoticed = { kind, places, bug: does, check };
-      const met = kind !== "platform" || passed.some(({ applied }) => applied);
+      const applied = passed.some(({ result }) => result.applied);
+      const met = kind !== "platform" || applied;
       let difference;
       let undecided;
-      for (const { test, ms, shown, rights, wrong } of met ? passed : []) {
-        const runs = [[...rights], [wrong]];
+      for (const { file, result } of met ? passed : []) {
+        const pair = await pairOf(file);
+        if (trials.ended) return;
+        if (!pair) continue;
+        const ids = commonIds(pair[0].seen, pair[1].seen);
+        const shown = (run) => withoutRandomIds(run.seen, ids);
+        const runs = [pair.map(shown), [shown(result)]];
         // Most bugs that no test notices show nothing in the first run, so nothing needs a second run.
         let effect = effectOf(...runs);
-        for (let pair = 0; effect && pair < PAIRS; pair++) {
+        for (let more = 0; effect && more < PAIRS; more++) {
           // In turn, so both meet the same load: it decides how many states of a page a test sees until a job ends.
-          const right = await trials.run(probed, test, { whole: true });
-          const wrongAgain = await against(test, ms);
+          const right = await trials.run(probed, file.test, { whole: true });
+          const wrong = await against(trial, file);
           if (trials.ended) return;
           runs[0].push(shown(right));
-          runs[1].push(shown(wrongAgain));
+          runs[1].push(shown(wrong));
           effect = effectOf(...runs);
         }
         difference = effect?.difference;
@@ -1213,7 +1214,7 @@ export async function checkPlantedBugs({
       if (
         kind === "platform" &&
         passed.length &&
-        !passed.some(({ called }) => called)
+        !passed.some(({ result }) => result.called)
       )
         report.missed.push({ ...unnoticed, why: `${noTest} runs this code.` });
       else if (!met && passed.length)
@@ -1233,9 +1234,73 @@ export async function checkPlantedBugs({
             ? unnoticed
             : { ...unnoticed, why: "With it, the add-on does not load." },
         );
-      return removeCopy(copy);
+      return remove();
     };
-    await inTurn(bugs, workers, tryBug);
+
+    const choose = () => chooseSites(project.sites.filter(differs), CODE_BUGS);
+    // With more places than bugs, which places get one depends on what all files reach.
+    const early = covered || project.sites.length <= CODE_BUGS ? choose() : [];
+    const codeBugs = (sites) =>
+      sites
+        .filter(inPart)
+        .map((site) => codeBug(site, project.sources.get(site.file)));
+    const trialsOf = (bugs) =>
+      bugs.map((bug) => ({ bug, met: new Set(), passed: [], wavering: [] }));
+    const soon = trialsOf([
+      ...helpers.filter(inPart),
+      ...codeBugs(early),
+      ...declared.filter(inPart),
+    ]);
+    const soonDone = inTurn(soon, workers, tryBug);
+    // This waits for the slow files alone, so the bugs that need them start while others of these bugs still run.
+    soonDone.catch(() => {});
+    await Promise.all([slowRuns, covered && soonDone]);
+    // A file without a run so far can notice what is left.
+    const missing = covered && open.length ? others : [];
+    if (!late) await Promise.all(missing.map((test) => firstRuns(test)));
+    clearTimeout(halfTime);
+    report.slow = tooSlow([...quick, ...own, ...(covered ? missing : others)]);
+    if (trials.ended) {
+      await soonDone;
+      return finished();
+    }
+    if (!usable.length)
+      refuse(
+        "E_PLANTED",
+        "tests",
+        `No test file passes in a copy of the project, so no planted bug can be tried. Make npm test pass first.\n${report.skipped[0]?.output ?? "There is no tests/*.test.ts."}`,
+      );
+    const place = ({ file, line, original }) => ({
+      place: `${file}:${line}`,
+      code: original,
+    });
+    const reached = (how) => usable.some(({ sites }) => how(sites));
+    report.unreached = project.sites
+      .filter(({ id }) => !reached((sites) => sites.has(id)))
+      .map(place);
+    report.untested = project.sites
+      .filter(
+        (site) =>
+          !differs(site) && reached((sites) => sites.get(site.id) === false),
+      )
+      .map(place);
+    if (report.slow.length) {
+      // A file that took no part may reach these places.
+      const { unreached, untested } = report;
+      report.onlySlow = [...unreached, ...untested].map(({ place }) => place);
+      report.unreached = report.untested = [];
+    }
+    const chosen = choose();
+    report.untried = project.sites
+      .filter((site) => differs(site) && !chosen.includes(site))
+      .map(place);
+    const last = trialsOf(
+      codeBugs(chosen.filter((site) => !early.includes(site))),
+    );
+    if (!report.slow.length) report.planned = soon.length + last.length;
+    // From here on a bug of the first ones that no file notices is judged at once and does not come into `open`.
+    all = true;
+    await Promise.all([soonDone, inTurn([...open, ...last], workers, tryBug)]);
     return finished();
   } finally {
     clearTimeout(timer);
