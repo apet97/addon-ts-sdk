@@ -507,8 +507,12 @@ describe("create-clockify-addon --deploy", { timeout: 300_000 }, () => {
       const text = await readFile(join(directory, "wrangler.toml"), "utf8");
       const table = "\n\n[observability]\nenabled = true\n";
       expect(text.endsWith(table), store).toBe(true);
-      for (const sent of [text, withWorkerVar(text, "PUBLIC_BASE_URL", "https://a.example")])
-        expect(workerConfig(sent, "worker.js"), store).toContain(table);
+      for (const sent of [text, withWorkerVar(text, "PUBLIC_BASE_URL", "https://a.example")]) {
+        const built = workerConfig(sent, "worker.js");
+        expect(built, store).toContain(table);
+        // Wrangler reads no_bundle only above the first table.
+        expect(built.slice(0, built.search(/^\[/m)), store).toContain("\nno_bundle = true\n");
+      }
     }
   });
 
