@@ -486,9 +486,13 @@ async function messages(declared, seen, output, refuse) {
   };
 }
 
-/** The part of a test run's output that names the broken rule, or the text of its first error, or its last lines. */
-function failureText(output) {
-  const text = output.replace(jwt, "[token]");
+/**
+ * The part of a test run's output that names the broken rule, or the text of its first error, or its last lines. An
+ * error that the add-on logged stands before the report of the failed tests, and is no reason for the failure.
+ */
+export function failureText(output) {
+  const all = output.replace(jwt, "[token]");
+  const text = all.slice(Math.max(0, all.lastIndexOf("failing tests:")));
   const rule =
     /Invariant "[^]*?(?=\n\s*Trace:)/.exec(text) ??
     /(?<=\n\s*\w*Error(?: \[\w+\])?: )[^]*?(?=\n\s+at )/.exec(text);

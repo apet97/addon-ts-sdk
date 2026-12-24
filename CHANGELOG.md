@@ -768,6 +768,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- `npm run ready` gives the error of the failed test as the reason why the invariants fail. An error that the add-on
+  logged with `console.error` came first in the output, so a rule that proved nothing was reported as "Request timed
+  out", one of the outages that `checkInvariants` causes on purpose.
 - The documented Express setup gives a feed the text of a Slack command or of a form, and `ctx.request.rawBody` for the
   signature of the sender. `ctx.body` was `undefined` there, and the call still got a 200. An application that has only
   `express.json` needs the second parser and `verify` from the [routing guide](addon-sdk/docs/routing.md#request-body-limits).
