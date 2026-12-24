@@ -210,6 +210,90 @@ describe("Worker runtime", { timeout: 20000 }, () => {
     expect((await runtime.fetch(health(), { ...env, DATA: {} })).status).toBe(503);
   });
 
+  it("delivers an alert that onError sends with waitUntil, after a page and after a scheduled job", async () => {
+    const { manifest } = await defineAddon({
+      ...definition,
+      baseUrl: origin,
+      store: "d1",
+      components: { home: component.sidebar({ label: "Home", handler: () => "ok" }) },
+    }).compile();
+    const emulator = emulateAddon({
+      manifest,
+      async handler(request) {
+        const body = request.body ? await request.text() : undefined;
+        const { method, url } = request;
+        const headers = Object.fromEntries(request.headers);
+        const answer = await mf.dispatchFetch(url, { method, headers, body });
+        return new Response(answer.status === 204 ? null : await answer.text(), {
+          status: answer.status,
+        });
+      },
+    });
+    onTestFinished(() => emulator.close());
+    const bundle = await build({
+      stdin: {
+        contents: `import { env, waitUntil } from "cloudflare:workers";
+          import { formatAddonError } from "./src/index.ts";
+          import { component, defineAddon, job } from "./src/define/index.ts";
+          import { worker } from "./src/runtime/worker.ts";
+          const app = defineAddon({
+            key: "demo", name: "Demo", store: "d1",
+            components: { home: component.sidebar({ label: "Home", handler() { throw new Error("Page down"); } }) },
+            jobs: { nightly: job({ every: "day", run() { throw new Error("Job down"); } }) },
+          });
+          async function alert(error, context) {
+            const line = formatAddonError(error, context);
+            console.error(line);
+            await fetch(env.ALERT_URL, {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ text: line }),
+              signal: AbortSignal.timeout(10_000),
+            });
+          }
+          export default worker(app, {
+            publicKey: ${JSON.stringify(emulator.publicKeyPem)},
+            onError: (error, context) => waitUntil(alert(error, context)),
+          });`,
+        resolveDir: root,
+      },
+      external: ["cloudflare:workers"],
+      format: "esm",
+      platform: "browser",
+      bundle: true,
+      write: false,
+    });
+    const alerts: string[] = [];
+    const mf: Miniflare = new Miniflare(
+      convertV4MiniflareOptions({
+        script: bundle.outputFiles[0].text,
+        modules: true,
+        compatibilityDate: "2026-08-01",
+        d1Databases: { DB: "alerts" },
+        bindings: {
+          ...env,
+          ADDON_KEY: "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
+          ALERT_URL: "https://chat.example/hook",
+        },
+        async outboundService(request) {
+          await new Promise((resolve) => setTimeout(resolve, 500));
+          alerts.push(((await request.json()) as { text: string }).text);
+          return new Response("ok");
+        },
+      }),
+    );
+    onTestFinished(() => mf.dispose());
+    expect((await emulator.sendLifecycle("INSTALLED")).status).toBe(204);
+    expect((await emulator.sendComponent("/components/home")).status).toBe(500);
+    await vi.waitFor(() => expect(alerts).toHaveLength(1), 5000);
+    await (await mf.getWorker()).scheduled({ scheduledTime: new Date(), cron: "* * * * *" });
+    await vi.waitFor(() => expect(alerts).toHaveLength(2), 5000);
+    expect(alerts).toEqual([
+      expect.stringMatching(/router GET \/components\/home: Page down$/),
+      expect.stringMatching(/job nightly in workspace \w+: Job down$/),
+    ]);
+  });
+
   it("attaches job completion to the originating Worker request", async () => {
     const mf = miniflare();
     const DB = await mf.getD1Database("DB");

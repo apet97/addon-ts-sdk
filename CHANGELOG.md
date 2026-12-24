@@ -748,6 +748,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - A button, a form or a page turn says that the add-on is not active in the workspace. The page script said "You do not
   have access to this action.", so people asked for a right that they had. A member who presses a button for admins reads
   "Only an owner or admin of the workspace can use this.", and a page for admins has the same sentence.
+- An `onError` that rejects no longer stops a Node add-on. An alert to a service that was down was an unhandled
+  rejection, which ends the process. Now one redacted line has the error and the reason why `onError` failed. The same
+  line comes when `onError` throws, where nothing was logged before.
 - The step in the `workflow/invariants.ts` that `create-clockify-addon` writes returns when nobody is free. It acted
   as the installing user then.
 - The guide says that a job of the installation runs after `startTwin` has returned, and that `twin.addPerson` sends

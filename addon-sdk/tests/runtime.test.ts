@@ -71,6 +71,29 @@ describe("Node runtime", { timeout: 20000 }, () => {
     runMixedConsumer(dir);
   });
 
+  it("keeps running when the alert that onError sends fails, and logs both errors", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    onTestFinished(() => log.mockRestore());
+    const app = await serve(defineAddon({ ...definition, store: "memory" }), {
+      port: 0,
+      env: { ...local, ALLOW_LOCAL_REQUEST_ORIGIN: "true" },
+      maxBodyBytes: 4,
+      async onError() {
+        throw new TypeError("fetch failed");
+      },
+    });
+    onTestFinished(() => app.close());
+    app.addon.registerHandler("/broken", "GET", () => {
+      throw new Error("Page down");
+    });
+    expect((await fetch(app.url + "/broken")).status).toBe(500);
+    await vi.waitFor(() => expect(log).toHaveBeenCalledOnce());
+    expect(log.mock.lastCall).toEqual([
+      "[clockify-addon] router GET /broken: onError failed for an error [Page down; fetch failed]",
+    ]);
+    expect((await fetch(app.url + "/healthz")).status).toBe(200);
+  });
+
   it("preserves trusted request IDs before the Node runtime dispatches", async () => {
     const app = await serve(defineAddon(definition), {
       env: local,

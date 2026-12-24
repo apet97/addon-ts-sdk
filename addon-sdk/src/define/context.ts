@@ -103,14 +103,14 @@ export type ContextRequest = AddonRequest & {
 
 export function errorReporter(onError: AddonErrorReporter = logAddonError): AddonErrorReporter {
   const own = takesOwnErrors(onError);
-  return (error, { source, request, job, workspaceId }) => {
+  // The result goes back to `reportAddonError`, which hears when an asynchronous reporter fails.
+  return (error, { source, request, job, workspaceId }) =>
     onError(own ? error : redactClockifyError(error), {
       source,
       ...(job !== undefined && { job }),
       ...(workspaceId !== undefined && { workspaceId }),
       ...(request && { request: { method: request.method, path: request.path, headers: {} } }),
     });
-  };
 }
 
 function emptyWorkspace(workspaceId: string) {
