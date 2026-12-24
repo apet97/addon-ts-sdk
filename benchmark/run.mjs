@@ -940,7 +940,8 @@ async function main() {
       join(here, "results", (args["dry-run"] ? "dry-run-" : "") + runId),
   );
   mkdirSync(out, { recursive: true });
-  const workRoot = join(tmpdir(), "clockify-bench", runId);
+  // Each user has a folder: the first one owns it, and on Linux all users share the temp folder.
+  const workRoot = join(tmpdir(), `clockify-bench-${process.getuid()}`, runId);
   mkdirSync(workRoot, { recursive: true });
   const ctx = {
     out,

@@ -82,7 +82,10 @@ function node(postgres, memory, local, installJob) {
         ${memory ? "" : 'codec:tokenCodec(secret),schedule:"manual",'}
       });
       ${postgres ? "cleanup.defer" : "t.after"}(()=>server.close());
-      function dispatch(request:Request): Promise<Response> {return fetch(server.url+request.url.slice(manifest.baseUrl.length),request);}
+      function dispatch(request:Request): Promise<Response> {
+        // On a busy machine the server can close a resting connection as the next request takes it.
+        request.headers.set("connection","close");
+        return fetch(server.url+request.url.slice(manifest.baseUrl.length),request);}
       ${observe}`,
     constants: memory ? "" : "const jobPolls = 500; const pollMs = 10;",
     finished: memory

@@ -15,11 +15,14 @@ const files = [...slow, "a-new-file", "another-new-file"].map(
 const names = (list: readonly TestSpecification[]) =>
   list.map(({ moduleId }) => moduleId.replace(".test.ts", ""));
 
-/** What Vitest asks in the job that runs this part, or all files. */
-const job = (index?: number, count?: number) =>
+/** What Vitest asks in the job that runs this part, or all files. One of them can have failed in the last run. */
+const job = (index?: number, count?: number, failed?: TestSpecification) =>
   new ByTime({
     config: { root: "", ...(count && { shard: { index, count } }) },
-    cache: { getTestSpecificationResult: () => undefined },
+    cache: {
+      getTestSpecificationResult: (file: TestSpecification) =>
+        file === failed ? { failed: true, duration: 1 } : undefined,
+    },
   } as unknown as Vitest);
 
 describe("the parts of the creator tests", () => {
@@ -43,15 +46,23 @@ describe("the parts of the creator tests", () => {
     expect(Math.max(...sums) - Math.min(...sums)).toBeLessThan(time(slow) / 20);
   });
 
-  it("start with their slowest files in CI, as a job without parts does, and elsewhere as Vitest says", async () => {
-    onTestFinished(() => void vi.unstubAllEnvs());
-    const order = (ci: string) => {
+  it.each(["true", ""])(
+    "start with their slowest files, as a job without parts does, with CI=%j",
+    async (ci) => {
+      onTestFinished(() => void vi.unstubAllEnvs());
       vi.stubEnv("CI", ci);
-      return job().sort(files.toReversed());
-    };
-    const seconds = names(await order("true")).map((name) => secondsOf("tests", name));
-    expect(seconds).toEqual(seconds.toSorted((a, b) => b - a));
-    expect(await order("")).toEqual(files.toReversed());
+      const seconds = names(await job().sort(files.toReversed())).map((name) =>
+        secondsOf("tests", name),
+      );
+      expect(seconds).toEqual(seconds.toSorted((a, b) => b - a));
+    },
+  );
+
+  it("start with a file that failed in the last run", async () => {
+    const quick = files.at(-1)!;
+    const sorted = await job(undefined, undefined, quick).sort(files);
+    expect(names(sorted)[0]).toBe(names([quick])[0]);
+    expect(names(sorted)[1]).toBe(names(await job().sort(files))[0]);
   });
 
   it("hold a test that runs the creator only through a helper of the tests", () => {

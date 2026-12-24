@@ -4,11 +4,13 @@ import { expect, it, onTestFinished } from "vitest";
 import {
   createClockifyAesGcmTokenCodec,
   createRotatingClockifyTokenCodec,
+  wrapClockifyInstallationStoreWithEncryption,
   type ClockifyTokenCodec,
 } from "../src/clockify/clockify-installation-store";
 import { action, defineAddon, type AddonInstance } from "../src/define";
 import { serve } from "../src/runtime/node";
 import { worker } from "../src/runtime/worker";
+import { createClockifyStores } from "../src/stores/schema";
 import { sql, type SqlDatabase } from "../src/stores/sql";
 import { createSqliteDatabase } from "../src/stores/sqlite";
 import { countedD1 } from "./counted-d1";
@@ -168,7 +170,37 @@ it("does the same for a codec of your own, changes no row twice, and names what 
   expect(run.errors.join()).not.toMatch(DONE);
 });
 
-it("leaves an installation alone that Clockify removes or renews meanwhile", async () => {
+it("changes every installation, also when they do not fit in one page of the database", async () => {
+  const run = await bench("node");
+  const [first, second] = await Promise.all([newKey(), newKey()].map(codecOf));
+  await run.start({}, first);
+  await run.clock.sendLifecycle("INSTALLED");
+  const opened = (codec: ClockifyTokenCodec) =>
+    wrapClockifyInstallationStoreWithEncryption(createClockifyStores(run.db).installations, codec);
+  const { workspaceId, addonId } = run.clock;
+  const installed = (await opened(first!).load(workspaceId, addonId))!;
+  const others = Array.from({ length: 150 }, (_, index) => `other-${index}`);
+  for (const other of others)
+    await opened(first!).save({ ...installed, workspaceId: other, authToken: `token-${other}` });
+
+  await run.start({}, createRotatingClockifyTokenCodec(second!, first!));
+  expect(run.errors).toEqual([expect.stringMatching(DONE)]);
+  const tokens = await Promise.all(
+    [workspaceId, ...others].map(
+      async (id) => (await opened(second!).load(id, addonId))?.authToken,
+    ),
+  );
+  expect(tokens).toEqual([installed.authToken, ...others.map((other) => `token-${other}`)]);
+});
+
+it.each([
+  ["an installation that Clockify removes", "DELETE FROM clockify_installations", []],
+  [
+    "a token that Clockify renews",
+    "UPDATE clockify_installations SET auth_token = 'renewed', webhooks_json = 'renewed'",
+    [{ auth_token: "renewed", webhooks_json: "renewed" }],
+  ],
+])("leaves %s meanwhile", async (_, meanwhile, left) => {
   const run = await bench("node");
   const [first, second] = await Promise.all([newKey(), newKey()].map(codecOf));
   await run.start({}, first);
@@ -179,12 +211,36 @@ it("leaves an installation alone that Clockify removes or renews meanwhile", asy
     run: (statement) => real.run(statement),
     atomic: async (statements) => {
       if (statements.some((item) => item.sql.startsWith("UPDATE clockify_installations SET auth")))
-        await real.run(sql("DELETE FROM clockify_installations"));
+        await real.run(sql(meanwhile));
       return real.atomic(statements);
     },
   });
   await run.start({}, createRotatingClockifyTokenCodec(second!, first!));
-  expect(await real.run(sql("SELECT * FROM clockify_installations"))).toEqual([]);
+  expect(
+    await real.run(sql("SELECT auth_token, webhooks_json FROM clockify_installations")),
+  ).toEqual(left);
+});
+
+it("leaves a secret that the add-on saves meanwhile", async () => {
+  const run = await bench("node");
+  const [first, second] = await Promise.all([newKey(), newKey()].map(codecOf));
+  await run.start({}, first);
+  await run.clock.sendLifecycle("INSTALLED");
+  await run.act("save");
+  const real = run.db;
+  run.use({
+    ...real,
+    run: (statement) => real.run(statement),
+    atomic: async (statements) => {
+      if (statements.some((item) => item.sql.startsWith("UPDATE clockify_addon_data SET value")))
+        await real.run(sql("UPDATE clockify_addon_data SET value_json = 'saved'"));
+      return real.atomic(statements);
+    },
+  });
+  await run.start({}, createRotatingClockifyTokenCodec(second!, first!));
+  expect(await real.run(sql("SELECT value_json FROM clockify_addon_data"))).toEqual([
+    { value_json: "saved" },
+  ]);
 });
 
 it("refuses a new key of the wrong length", async () => {

@@ -27,13 +27,21 @@ function folder(t) {
   return dir;
 }
 
-async function until(check, what) {
-  for (let tries = 0; tries < 100; tries += 1) {
+async function until(check, what, tries = 100) {
+  for (; tries > 0; tries -= 1) {
     if (check()) return;
     await new Promise((done) => setTimeout(done, 100));
   }
   assert.fail(what);
 }
+
+/** A process that got its signal is still listed for a moment, longer on a busy machine. */
+const noneLeft = (dir) =>
+  until(
+    () => !processesIn(dir).length,
+    "a process is left a second after the kill",
+    10,
+  );
 
 test("a command that times out leaves a child in another process group, and the sweep ends it", async (t) => {
   const dir = folder(t);
@@ -48,7 +56,7 @@ test("a command that times out leaves a child in another process group, and the 
     "the group kill alone leaves the add-on",
   );
   assert.equal(endProcessesIn(dir) > 0, true);
-  assert.deepEqual(processesIn(dir), []);
+  await noneLeft(dir);
 });
 
 test("the last part of an output without end stays, and the runner lives on", async () => {
@@ -112,5 +120,5 @@ runCommand(${JSON.stringify(`${JSON.stringify(process.execPath)} grader.mjs`)}, 
   );
   runner.kill("SIGTERM");
   assert.equal(await exited, 143);
-  assert.deepEqual(processesIn(dir), []);
+  await noneLeft(dir);
 });

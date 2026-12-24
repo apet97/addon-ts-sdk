@@ -768,6 +768,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- The generated `tests/addon.e2e.test.ts` of a Node project passes on a busy machine. It failed with `fetch failed` and
+  `ECONNRESET` when the machine held the test up for more than some seconds: the server had closed the resting
+  connection that the next request took. Each request now has a connection of its own. Run `npm run regenerate`. A test
+  that you edited stays as it is: add `request.headers.set("connection", "close");` to its function `dispatch`.
 - The `docker run` command of `--workflow preview` keeps the SQLite file in a volume named after the add-on,
   `<key>-data`. Each add-on got the volume `addon-data`, so two on one Docker host used one database, and the uninstall
   of one deleted the customer's rows of the other. An add-on that runs with `addon-data` alone keeps its data there:
@@ -1926,6 +1930,8 @@ run local:new`. Before, it named an `npx` command for packages that npm does not
 
 ### Maintainer tools
 
+- `npm test` uses every core and starts the slowest test files first on each machine, not only in CI. A file that failed
+  in the last run still comes first. `VITEST_MAX_WORKERS` limits the cores.
 - The root `Makefile` is gone. Each target was a second name for an npm script, and `addon-sdk-parity` did not run the
   parity tests. Use the npm script: `npm run ci:verify` in place of `make ci-verify`.
 - `npm run harness:serve` writes its receipt to `.local/harness/receipt.json` next to the checkout, beside the token store.

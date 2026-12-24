@@ -83,7 +83,7 @@
         ]
       },
       "kept": {
-        "tests/addon.e2e.test.ts": "38801c95945f2e03"
+        "tests/addon.e2e.test.ts": "9939ea2e88c29dc2"
       }
     }
   },

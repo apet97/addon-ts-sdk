@@ -148,6 +148,9 @@ const inside = [
   "sql(`SELECT text FROM notes WHERE workspace_id = ? AND id = ${String(query.id)}`, [id])",
   "{ sql: `DELETE FROM notes WHERE workspace_id = ? AND id = ${form(ctx.body).id}`, params: [id] }",
   "sql(`INSERT INTO notes (workspace_id, id, text) VALUES (?, ?, '${ctx.params.text.trim()}')`, [id, id])",
+  "sql(`SELECT text FROM notes WHERE workspace_id = ? AND id = ${ctx.params.id}`, [id])",
+  "sql(`SELECT text FROM notes WHERE workspace_id = ? AND id = ${ctx.payload.id}`, [id])",
+  "sql(`SELECT text FROM notes WHERE workspace_id = ? AND id = ${ctx.request.url}`, [id])",
   "sql(steps, [id])",
   "(() => { const sql = `DELETE FROM notes WHERE workspace_id = ? AND id = ${ctx.query.id}`; return { sql, params: [id] }; })()",
 ];
@@ -174,7 +177,7 @@ it("finds a query that has a value of a request in its text", async () => {
     'const ORDERS: Texts = { newest: "id DESC" };',
     "const form = (body: unknown) => body as { id: string };",
     "",
-    "export function all(ctx: { query: Texts; params: Texts; body: unknown }, id: string, order: string) {",
+    "export function all(ctx: { query: Texts; params: Texts; payload: Texts; request: Request; body: unknown }, id: string, order: string) {",
     "  const { query } = ctx;",
     "  const { sort } = ctx.query;",
     '  const ids = ctx.query.ids.split(",");',

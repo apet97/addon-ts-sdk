@@ -79,6 +79,8 @@ test("signed Clockify installation, pages, actions, deliveries and removal", asy
   });
   t.after(() => server.close());
   function dispatch(request: Request): Promise<Response> {
+    // On a busy machine the server can close a resting connection as the next request takes it.
+    request.headers.set("connection", "close");
     return fetch(
       server.url + request.url.slice(manifest.baseUrl.length),
       request,
