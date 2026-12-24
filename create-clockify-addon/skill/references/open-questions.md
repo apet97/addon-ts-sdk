@@ -27,7 +27,7 @@ Write the answers in `addon.spec.json`:
 
 While a question has no entry, the approval refuses with `E_WORKFLOW_UNDECIDED`. An answer is part of the spec, so a changed answer needs a new approval. The generator writes the choices to `src/generated/decisions.ts`. Read them there (`decisions["period.timeZone"]`), and do not write a choice again. `npm run spec:check` reports `E_DECISION_CONTRADICTED` when the code shows another answer. It compares:
 
-- `period.timeZone` with the time zone of `ctx.days`, `dayWindow`, `startOfDayIn`, `localPeriod` and a report request. For `user`, it also accepts the time zone of the viewer, which is right only when the viewer reads their own entries.
+- `period.timeZone` with the time zone of `ctx.days`, `dayWindow`, `startOfDayIn`, `localPeriod` and a report request. The day must not be the date that UTC has now, such as `new Date(ctx.now()).toISOString().slice(0, 10)`: write `dayIn(ctx.now(), timeZone)`. For `user`, it also accepts the time zone of the viewer, which is right only when the viewer reads their own entries.
 - `period.weekStart` with `weekStart` of `localPeriod` (without it, Monday) and of a report request.
 - `period.runningTimers` with the timers that the code reads, and with the clock in place of the end that a timer lacks. It accepts code that skips each timer before it counts, and a `// running-timers: <reason>` comment, as above a warning about a long timer.
 - `period.entryTypes` with the `types` of `timeEntriesIn`. For `work`, code that reads the rows of a detailed report must look at their `type`.

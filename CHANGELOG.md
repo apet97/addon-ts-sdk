@@ -13,8 +13,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   add-on now does not start and says so, and `--deploy` stops before it replaces the Worker. Migration: give the add-on
   its own host name.
 - `--check` and `--ready` find mistakes that they passed before, so a green add-on can fail: see the entries about
-  `E_OUTSIDE_ADDRESS`, `E_CALL_UNFOLLOWED`, `E_PARTIAL_UPDATE`, `E_BARE_WRITE`, `E_FIELD_EMPTY`, `actions.access`,
-  `input.wrong`, `pages.outage` and `pages.viewers` under "Fixed". Each message says what to change.
+  `E_OUTSIDE_ADDRESS`, `E_CALL_UNFOLLOWED`, `E_PARTIAL_UPDATE`, `E_BARE_WRITE`, `E_FIELD_EMPTY`,
+  `E_DECISION_CONTRADICTED`, `actions.access`, `input.wrong`, `pages.outage` and `pages.viewers` under "Fixed". Each
+  message says what to change.
 - `create-clockify-addon` has one generator. The first command of its README made a project without a spec, tests, a scope
   check or `verify`, so whoever took it worked without the checks of this kit. `create-clockify-addon <directory>` alone,
   or with `--runtime`, `--features`, `--schema-version` or `--plan`, now makes nothing and shows the two ways to start:
@@ -777,10 +778,12 @@ values`, a place in the generated manifest.
 - The generated `tests/answers.test.ts` asks at 08:30 of the local day too, when it is still the day before in UTC. It
   asked only at 18:30, when both have the same date. A right `dayIn(ctx.now(), timeZone)` was then stopped with
   `E_PLANTED_BUG`, and a "today" taken from UTC had the same figures as the right one. `edgeWorkspace(day, hour)` takes
-  the hour. Run `npm run answers` once after `npm run regenerate`, and read what is new in the snapshot.
-- `create-clockify-addon --check` reports `E_DECISION_CONTRADICTED` for a day helper that gets the date which UTC has
-  now, such as `localPeriod(new Date(ctx.now()).toISOString().slice(0, 10), { timeZone })`, when the spec records another
+  the hour. Migration: run `npm run answers` once after `npm run regenerate`, and read what is new in the snapshot.
+  Without it `npm test` fails, because the snapshot has no answers for 08:30.
+- `create-clockify-addon --check` refuses the date that UTC has now as the day of a day helper, with
+  `E_DECISION_CONTRADICTED`, such as `localPeriod(new Date(ctx.now()).toISOString().slice(0, 10), { timeZone })`, when the spec records another
   time zone than a fixed one. Far from UTC, a person saw the hours of yesterday or tomorrow for a part of each day.
+  Migration: take the day from `dayIn(ctx.now(), timeZone)`.
 - `--ready` prints each check when it has ended. It printed nothing until all of them had ended, for 6 minutes and more
   in a Worker project with rules, although a failure such as an open question was known after seconds. `--json` still
   prints one report at the end, and `checkAddonReadiness` takes `onCheck`.

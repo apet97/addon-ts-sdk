@@ -962,7 +962,7 @@ records. It judges what the code writes out, and not a value that the code gets 
 
 | Decision                   | What the check looks at                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `period.timeZone`          | The time zone that `ctx.days`, `dayWindow`, `startOfDayIn`, `localPeriod` or a report request gets. `"UTC"` in a request whose bounds are exact instants passes.                                                                                                                                                                                                                                                                          |
+| `period.timeZone`          | The time zone that `ctx.days`, `dayWindow`, `startOfDayIn`, `localPeriod` or a report request gets, and a day that is the date which UTC has now. `"UTC"` in a request whose bounds are exact instants passes.                                                                                                                                                                                                                            |
 | `period.weekStart`         | The `weekStart` of `localPeriod` and of a report request. `localPeriod` without it starts a week on Monday.                                                                                                                                                                                                                                                                                                                               |
 | `period.runningTimers`     | With `skipped`: the clock in place of the end that a timer lacks, also of a row of a projection, unless the code skips the timers before it counts or a `// running-timers: <reason>` comment accepts it. A read with `running: true` in code that never looks for an entry without an end. With `counted`: `timeEntriesIn` without `running: true`, and an add-on that knows time only from reports or from a projection without timers. |
 | `period.entryTypes`        | The `types` of `timeEntriesIn`. With `work` also the rows of a detailed report, when no code looks at their `type`.                                                                                                                                                                                                                                                                                                                       |
@@ -975,10 +975,11 @@ counts for `user`, because on a page of the viewer's own entries both are one pe
 `from` and `through` of `localPeriod` are the same in each zone, so they contradict nothing. One read for
 people in several zones needs a window that is a day longer on each side, and `dayIn` then gives each
 entry its day. Such a window can be in UTC: a `// wide-window: <reason>` comment above it accepts it. The
-proposal lists a risk when `people.viewers` and the access level of a page disagree. The kit cannot check
-the other answers in code; the reviewer and the invariants cover them. So the proposal also lists as a
-risk each answer that no rule and no step of the invariants tries, and `proposeAddon` returns these as
-`untested`. The check `decisions.tested` of `--ready` looks at the project's tests too.
+proposal lists a risk when `people.viewers` and the access level of a page disagree, and `pages.viewers` of
+`--ready` looks at what such a page shows a member. The kit cannot check the other answers in code; the
+reviewer and the invariants cover them. So the proposal also lists as a risk each answer that no rule and no
+step of the invariants tries, and `proposeAddon` returns these as `untested`. The check `decisions.tested`
+of `--ready` looks at the project's tests too.
 `decisionPoints` exports the questions, the rules that raise them and their options.
 
 A correction after the approval costs the reviewer a second approval. So `propose` first checks
