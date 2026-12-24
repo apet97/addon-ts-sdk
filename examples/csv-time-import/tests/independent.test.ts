@@ -217,7 +217,7 @@ test("The same file a second time adds nothing, also for an entry late in the ev
     again.rows.map(({ outcome }) => outcome),
     ["exists", "exists"],
   );
-  await run.action("/actions/start");
+  assert.doesNotMatch(await run.page(), /action="\/actions\/start"/);
   await run.clock.advance(60_000);
   assert.deepEqual(run.clock.state.entries, after);
 });
