@@ -1,7 +1,6 @@
 import type { WebhookEventName } from "@apet97/clockify115-sdk/webhook-events";
 import { describe, expect, it, vi } from "vitest";
 import {
-  action,
   defineAddon,
   job,
   json,
@@ -35,7 +34,16 @@ const outside = {
 } as const;
 type Context = WithOutside<AddonJobContext, typeof outside>;
 
-/** An add-on whose hourly job is `run`. An action starts it once more. */
+/** Send a request to a service from an action, whose context has no type for the services here. */
+const call = (ctx: object, service: string, path: string, method = "GET") =>
+  (ctx as { outside: Record<string, { fetch: typeof fetch }> }).outside[service]!.fetch(path, {
+    method,
+  });
+
+/**
+ * An add-on whose hourly job is `run`. An action starts it once more, one fills a queue in the storage, and one tests the
+ * connection to the service.
+ */
 const hourlyJob = (run: (ctx: Context) => unknown) =>
   defineAddon({
     key: "reminders",
@@ -46,6 +54,42 @@ const hourlyJob = (run: (ctx: Context) => unknown) =>
     jobs: { remind: job({ every: "hour", run: (ctx) => run(ctx as Context) }) },
     actions: (action) => ({
       again: action({ handler: async (ctx) => json(await ctx.jobs.start("remind")) }),
+      fill: action({
+        body: { count: "integer" },
+        async handler(ctx) {
+          for (let index = 0; index < ctx.body.count; index++)
+            await ctx.storage.put("queue", `message-${index}`, { state: "open" });
+          return json({});
+        },
+      }),
+      connect: action({
+        async handler(ctx) {
+          await call(ctx, "chat", "/members");
+          return json({ ok: (await call(ctx, "chat", "/auth.test", "POST")).ok });
+        },
+      }),
+    }),
+  });
+
+/** The same with a second service, to which an action sends a contact after a test of the connection to the first one. */
+const twoServices = (run: (ctx: Context) => unknown) =>
+  defineAddon({
+    key: "reminders",
+    name: "Reminders",
+    baseUrl: "https://reminders.example",
+    outside: {
+      ...outside,
+      crm: { address: { url: "https://crm.example.com/api" }, sends: ["a contact"] },
+    },
+    delivery: { lostAnswer: "send-again" },
+    jobs: { remind: job({ every: "hour", run: (ctx) => run(ctx as Context) }) },
+    actions: (action) => ({
+      contact: action({
+        async handler(ctx) {
+          await call(ctx, "chat", "/auth.test", "POST");
+          return json({ ok: (await call(ctx, "crm", "/", "POST")).ok });
+        },
+      }),
     }),
   });
 
@@ -345,19 +389,7 @@ describe("a refused message", { timeout: 120_000 }, () => {
         },
       };
       return checkInvariants({
-        addon: redefineAddon(addon, {
-          actions: {
-            ...addon.definition.actions,
-            fill: action({
-              body: { count: "integer" },
-              async handler(ctx) {
-                for (let index = 0; index < ctx.body.count; index++)
-                  await ctx.storage.put("queue", `message-${index}`, { state: "open" });
-                return json({});
-              },
-            }),
-          },
-        }),
+        addon,
         ...suite(),
         steps: [twice],
         runs: 3,
@@ -416,11 +448,12 @@ describe("a refused message", { timeout: 120_000 }, () => {
 
   it("fails a suite in which no job sends anything, and takes a reason for it", async () => {
     // The job compares the day with a word that no day has, so it never sends.
-    const addon = hourlyJob(async (ctx) => {
+    const never = async (ctx: Context) => {
       const day = new Date(ctx.now()).toLocaleDateString("en-US", { weekday: "long" });
       if (day !== "monday") return;
       await ctx.deliver("chat", { id: day, to: "messages", body: { day } });
-    });
+    };
+    const addon = hourlyJob(never);
     const report = await checkInvariants({ addon, ...suite([anyRule]) });
     expect(report).toMatchObject({ ok: false, failures: [], untried: ["outside.chat request"] });
     expect(formatInvariantReport(report)).toContain(
@@ -428,62 +461,24 @@ describe("a refused message", { timeout: 120_000 }, () => {
     );
     const untriedWrites = { "outside.chat request": "The rules of this suite are about pages" };
     expect((await checkInvariants({ addon, ...suite([anyRule]), untriedWrites })).ok).toBe(true);
-    // The job still never sends when something else calls the same service.
-    const connects = await checkInvariants({
-      addon: redefineAddon(addon, {
-        actions: {
-          connect: action({
-            async handler(ctx) {
-              const { chat } = (ctx as unknown as Context).outside;
-              await chat.fetch("/members");
-              return json({ ok: (await chat.fetch("/auth.test", { method: "POST" })).ok });
-            },
-          }),
-        },
-      }),
+    const calling = (path: string) => ({
       ...suite([anyRule]),
-      setup: async (world) => void (await world.action("/actions/connect")),
+      setup: async (world: InvariantWorld) => void (await world.action(path)),
     });
+    // The job still never sends when something else calls the same service.
+    const connects = await checkInvariants({ addon, ...calling("/actions/connect") });
     expect(connects).toMatchObject({ ok: false, failures: [], untried: ["outside.chat request"] });
     // Beside a job that sends, a request of an action is what another service gets.
-    const two = defineAddon({
-      ...reminders((send) => send("ana")).definition,
-      outside: {
-        ...outside,
-        crm: { address: { url: "https://crm.example.com/api" }, sends: ["a contact"] },
-      },
-      actions: {
-        contact: action({
-          async handler(ctx) {
-            const services = ctx.outside as Record<string, { fetch: typeof fetch }>;
-            return json({ ok: (await services.crm!.fetch("/", { method: "POST" })).ok });
-          },
-        }),
-      },
-    });
-    const both = await checkInvariants({
-      addon: two,
-      ...suite([anyRule]),
-      setup: async (world) => void (await world.action("/actions/contact")),
-    });
+    const contact = calling("/actions/contact");
+    const sends = twoServices((ctx) =>
+      ctx.deliver("chat", { id: `ana-${ctx.now()}`, to: "messages", body: {} }),
+    );
+    const both = await checkInvariants({ addon: sends, ...contact });
     expect(both.ok, formatInvariantReport(both)).toBe(true);
-    // Whoever says why no job sends needs no reason for the service that got its request. A connection test makes the
-    // reason neither wrong nor needless.
+    // The same holds beside a reason why no job sends. The connection test does not make the reason wrong.
     const excused = await checkInvariants({
-      addon: redefineAddon(two, {
-        jobs: addon.definition.jobs,
-        actions: {
-          contact: action({
-            async handler(ctx) {
-              const { chat, crm } = ctx.outside as Record<string, { fetch: typeof fetch }>;
-              await chat!.fetch("/auth.test", { method: "POST" });
-              return json({ ok: (await crm!.fetch("/", { method: "POST" })).ok });
-            },
-          }),
-        },
-      }),
-      ...suite([anyRule]),
-      setup: async (world) => void (await world.action("/actions/contact")),
+      addon: twoServices(never),
+      ...contact,
       untriedWrites,
     });
     expect(excused.ok, formatInvariantReport(excused)).toBe(true);
