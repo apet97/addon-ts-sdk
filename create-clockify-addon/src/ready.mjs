@@ -356,9 +356,18 @@ export function twinAnswers(output, inferred = []) {
 /** The line that checkInvariants writes when at least one rule held in at least one run. */
 const rulesHeld = /\bcheckInvariants: [1-9]\d* rules? held in [1-9]\d* runs?\./;
 
+/** Node 22 reports as TAP when no terminal reads it. `failureText` reads the reporter that later versions take. */
+export const testArguments = (files) => [
+  "--import",
+  "tsx",
+  "--test",
+  "--test-reporter=spec",
+  ...files,
+];
+
 /** Run test files of the project. */
 const projectTests = (directory, files, timeout, signal, env) =>
-  run(process.execPath, ["--import", "tsx", "--test", ...files], directory, {
+  run(process.execPath, testArguments(files), directory, {
     timeout,
     signal,
     env,

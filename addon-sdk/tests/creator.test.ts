@@ -21,7 +21,7 @@ import schema from "../../create-clockify-addon/addon.spec.schema.json" with { t
 import { compileSpec } from "../../create-clockify-addon/src/compile.mjs";
 import { nodeNotice } from "../../create-clockify-addon/src/node-version.mjs";
 import { validateSpec } from "../../create-clockify-addon/src/schema.mjs";
-import { failureText, withoutRule } from "../../create-clockify-addon/src/ready.mjs";
+import { failureText, testArguments, withoutRule } from "../../create-clockify-addon/src/ready.mjs";
 import { shapes } from "../../create-clockify-addon/src/shapes.mjs";
 import { shapeStart } from "../../create-clockify-addon/src/ways-to-start.mjs";
 import { digest } from "../../create-clockify-addon/src/text.mjs";
@@ -1382,7 +1382,8 @@ export const invariants = defineInvariants({
         });`,
       );
       const { NODE_OPTIONS: _options, NODE_TEST_CONTEXT: _context, ...env } = process.env;
-      const { stdout, stderr } = spawnSync(process.execPath, ["--test", at("rules.test.mjs")], {
+      const words = testArguments([at("rules.test.mjs")]);
+      const { stdout, stderr } = spawnSync(process.execPath, words, {
         encoding: "utf8",
         env,
       });
