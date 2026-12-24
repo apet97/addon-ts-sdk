@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { rm } from "node:fs/promises";
+import { readFile, rm } from "node:fs/promises";
 import { resolve } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
 import { checkAddonReadiness, verifyAddon } from "create-clockify-addon";
@@ -43,8 +43,15 @@ it(
     const { status, stdout } = spawnSync(process.execPath, step, { encoding: "utf8" });
     expect(status, stdout).toBe(1);
     expect(stdout).toMatch(new RegExp(`^error E_PLANTED_BUG .*${missed}`, "m"));
-    // The generated tests can notice it, so the first advice is to use them.
-    expect(stdout).toMatch(/^note Do this first: run npm run answers, /m);
+    // The generated tests can notice it. They had no answers to compare, so the command records them and shows them.
+    const snapshot = resolve(directory, "tests/answers.test.ts.snapshot");
+    const answers = await readFile(snapshot, "utf8");
+    expect(stdout).toContain(answers.trim());
+    expect(stdout).toMatch(/^note Read the answers above, .* Then run npm run verify again\.$/m);
+    const again = spawnSync(process.execPath, step, { encoding: "utf8" });
+    expect(again.status, again.stdout).toBe(0);
+    expect(again.stdout).not.toContain("Read the answers");
+    await rm(snapshot);
     const [ready, verified] = await Promise.all([
       checkAddonReadiness({ directory, audit: false }),
       verifyAddon({ directory, offline: false }),

@@ -942,6 +942,8 @@ export interface PlantedReport {
   }[];
   /** True while nobody ran `npm run answers`, so the generated tests/answers.test.ts compares nothing yet. */
   readonly unrecorded: boolean;
+  /** Set by `create-clockify-addon --planted`, which then records the answers: their text, or why there are none. */
+  readonly recorded?: { readonly shown: string } | { readonly failed: string };
   readonly ms: number;
 }
 
