@@ -14060,7 +14060,8 @@ export interface OutsideVariable {
 }
 /**
  * Whose address an outside service has: `url`, fixed by the author; `variable`, the name of the variable in which the
- * operator sets it; or `typedBy`, the people who type it into the add-on.
+ * operator sets it; or `typedBy`, the people who type it into the add-on. Each is an https address. Only the operator can
+ * also give an http address of the same computer, such as `http://127.0.0.1:4000`.
  */
 export type OutsideAddress = {
     readonly url: string;

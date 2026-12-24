@@ -786,6 +786,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   had one, whatever the test did.
 - `tests/answers.test.ts` asks with an amount in a text field that is named like one, and an action with two days gets two
   different days. The add-on answered both with a refusal, so no planted bug could change the answer.
+- `verify` finds the same planted bugs sooner in an add-on with slow tests. Each bug meets the quick test files first, and
+  a copy ends a request to an outside service at the add-on's own deadline. It waited for up to five minutes of real time.
 - An add-on with only webhooks or jobs gets a `tests/answers.test.ts` too. It had none, so an add-on that did the right
   thing got `E_PLANTED_BUG` until its author wrote a test for each edge of a period. The test plays the events and the
   jobs and holds what the add-on sends, also after a write that failed.
