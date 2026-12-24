@@ -740,6 +740,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- `required-fields-audit` remembers a deleted entry for four days. It forgot one after a day, so the last repeat of an old
+  change, which Clockify documents 72 hours after the third, put the deleted entry back on the list. The guides name the
+  four documented repeats instead of 24 hours.
 - The `migration-kit` example says that an import or a final check is saved and starts by itself within an hour when its
   job cannot start at once. It said that it did not start, with an internal code.
 - The deployment guide answers a customer who asks about one person, names the tables of jobs that can hold data about

@@ -550,6 +550,23 @@ test("a change that Clockify delivers after the deletion does not list the entry
   assert.deepEqual(await app.missing(), []);
 });
 
+test("a change that Clockify delivers three days after the deletion does not list the entry", async (t) => {
+  const app = await start(t, { forceDescription: true });
+  await app.saveBefore(["forceDescription"], "PUT", SEEDED_ENTRY, describe(""));
+  const change = app.clock.events.at(-1)!;
+  assert.equal(change.eventType, "TIME_ENTRY_UPDATED");
+  await app.save("DELETE", SEEDED_ENTRY);
+  // The last repeat comes 72 hours after the one before it, and people save other entries until then.
+  await app.pass(73 * 3_600_000);
+  await app.save("POST", "", describe("Call"));
+  const late = await app.clock.sendWebhook(
+    change.eventType,
+    JSON.parse(change.requestBody),
+  );
+  assert.ok(late.ok);
+  assert.deepEqual(await app.missing(), []);
+});
+
 test("an entry that is deleted while the add-on reads it for an edit is not listed", async (t) => {
   let deleteNow: (() => Promise<void>) | undefined;
   const app = await start(t, undefined, {

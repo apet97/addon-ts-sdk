@@ -13,8 +13,8 @@ import {
 
 /** A list read can trail a webhook. For this long after a webhook reports an entry, the report wins over a backfill read. */
 const WEBHOOK_PRECEDENCE_MS = policy.addon.auditPrecedence;
-/** Clockify sends a refused delivery again for up to 24 hours. A deletion is remembered for as long. */
-const REDELIVERY_MS = 86_400_000;
+/** Clockify documents the last repeat of a refused delivery about 73 hours after the first. A deletion is remembered for longer. */
+const REDELIVERY_MS = 4 * 86_400_000;
 
 export interface AuditedEntry {
   readonly id: string;
