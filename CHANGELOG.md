@@ -230,7 +230,7 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - A `NUMBER` setting takes whole numbers only, unless it has `fractions: true` in the spec or in `number()`. Clockify's
   form accepts any number, and a fraction failed later, in the job that stored it in an integer column. The add-on now
   answers `SETTINGS_UPDATED` with 400 and a message that names the field, and keeps the earlier settings. The `number`
-  field of a form follows the same rule. A default that is not whole does not compile without `fractions`. The proposal
+  field of a form follows the same rule. Without `fractions`, a default that is not whole stops the generator or the start of the add-on. The proposal
   shows "whole numbers only" or "fractions allowed". The generated form of an action allows fractions for a `body`
   field of the type `number`.
 - `create-clockify-addon --check` reports `E_ROUNDED_AMOUNT` for a read of `amount` of a detailed report row, which
@@ -907,6 +907,16 @@ answers`.
   Ctrl+C did not end it. SIGTERM during the start stops the add-on and cloudflared too. An account without a tunnel gets
   the command that makes one, not a `TypeError`. `startAddonTunnel` takes a `signal`, and `stopped` also gives the signal
   that ended the process.
+- The advice of `E_DECISION_CONTRADICTED` for `period.weekStart` and the recipe `local-time.md` take the week start of a
+  person from `memberProfiles.get`. `users.list`, which they named for a job, says `MONDAY` for everybody.
+- A repeated delivery has a new idempotency key, as Clockify sends it. "Send again" in the Studio and `repeatWebhooks` of
+  the invariants kept the old key, so a handler that drops a key that it has seen looked right.
+- `--workflow start` takes `--json`, as the help says.
+- `npm run spec:check` and step 1 of `--workflow verify` refuse a changed `verify:steps`, `format:check` or `planted`
+  again, and regeneration restores them. `verify` starts `verify:steps` from code, which the check did not follow.
+- The recipe `send-message.md` sends every message. Its job read one page of 100 stored messages, and the delivered ones
+  stay in it: an add-on with a message for each of 150 people sent 100, and never the rest. A copy of
+  `src/handlers/jobs.summary.ts` needs the same loop over `next`.
 - A page that cannot show says why. Somebody whose token expired, who is no admin, or whose add-on is not active saw raw
   JSON or an empty frame. A page opened in Clockify now shows one sentence, with the same status. A request of the
   page's script still gets JSON.

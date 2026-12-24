@@ -845,7 +845,7 @@ from other sites. The page:
 - installs, deactivates, activates and deletes the add-on, and saves managed
   settings from a form built from the manifest;
 - sends each webhook example, or your edited payload, and sends it again with
-  the same idempotency key;
+  a new idempotency key, as Clockify does;
 - starts due scheduled jobs, or starts them as if a period had passed;
 - shows each page's answer, the Clockify API calls the add-on made and whether
   the emulator answered each from a recording, the stored installation and

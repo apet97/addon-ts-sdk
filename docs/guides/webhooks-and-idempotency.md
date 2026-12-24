@@ -49,9 +49,10 @@ then runs the handler of each stored one:
   replayed one again.
 
 A SQL acquisition that expires while it waits for the database fails before the handler runs.
-`failedWebhooks` lists each failed delivery once, with the number of attempts and the time of the first
-failure. It leaves the list when a handler answers 2xx, or when a newer delivery of its event replaces it
-before it runs. A 4xx answer to a later attempt or to `replayWebhooks` keeps it. `ctx.receivedAt` is the time of that first failure, or else the time of arrival.
+`failedWebhooks` lists each delivery whose handler threw or answered 5xx, once, with the number of
+attempts and the time of the first failure. It leaves the list when a handler answers 2xx, or when a newer delivery of
+its event replaces it before it runs. A 4xx answer to a later attempt or to `replayWebhooks` keeps it. `ctx.receivedAt`
+is the time of that first failure, or else the time of arrival.
 
 A payload can be old. Read the current record in the handler, also for `TIME_ENTRY_DELETED` and
 `EXPENSE_DELETED`: a person can restore a record before an old deletion arrives.

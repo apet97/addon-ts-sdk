@@ -252,6 +252,7 @@ syncBuiltinESMExports();`;
     const pkg = JSON.parse(await readFile(join(directory, "package.json"), "utf8"));
     // Its output names a refusal, as the project's own tests do.
     pkg.scripts.verify = `echo 'warning E_TWIN_REFUSAL tags.list (GET /tags): from the tests'; echo '${allNoticed}'`;
+    pkg.scripts["verify:steps"] = "echo nothing";
     await writeFile(join(directory, "package.json"), JSON.stringify(pkg));
 
     const result = await verifyAddon({ directory, offline: false });
@@ -260,7 +261,7 @@ syncBuiltinESMExports();`;
     expect(check("verify")?.ok).toBe(true);
     expect(check("planted")?.message).toBe(allNoticed);
     expect(check("scripts")).toMatchObject({ ok: false });
-    expect(check("scripts")?.message).toContain("(verify)");
+    expect(check("scripts")?.message).toContain("(verify, verify:steps)");
     expect(check("invariants")?.ok).toBe(false);
     expect(check("invariants")?.message).toMatch(/is listed with \d+ s, but Clockify has \d+ s/);
     expect(check("twin")?.ok).toBe(false);

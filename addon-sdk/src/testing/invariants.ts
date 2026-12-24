@@ -322,7 +322,7 @@ export interface InvariantWorld {
   runSchedules(): Promise<readonly { readonly job: string; readonly status: string }[]>;
   /** Drop the next deliveries before they reach the add-on, as if Clockify gave up on them. */
   loseWebhooks(count?: number): void;
-  /** Deliver each of the next deliveries twice with the same idempotency key, as a Clockify retry does. */
+  /** Deliver each of the next deliveries twice, each time with its own idempotency key, as a Clockify retry does. */
   repeatWebhooks(count?: number): void;
   /**
    * Send a page action as the installing user, or as another person of the workspace, and return its response. It throws
@@ -1147,7 +1147,9 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
             inbound.repeat--;
             count(faultCounts, "webhook-repeat");
             trace.push(`repeated delivery of ${event}`);
-            await take(cloneOf(request));
+            const again = new Request(cloneOf(request));
+            again.headers.set("idempotency-key", crypto.randomUUID());
+            await take(again);
           }
           return trouble?.deliver ? trouble.deliver(request, take) : take(request);
         });

@@ -5,7 +5,6 @@ const $ = (id) => document.getElementById(id);
 let state;
 let shown;
 let page;
-let deliveryKey;
 
 function rows(table, items, cells) {
   table.replaceChildren(
@@ -128,7 +127,6 @@ function settingsForm(definition, users, saved = {}) {
 function showPayload() {
   const example = state.webhooks[Number($("webhook").value)];
   $("payload").value = example ? JSON.stringify(example.payload, null, 2) : "";
-  deliveryKey = undefined;
   $("again").disabled = true;
 }
 
@@ -142,13 +140,11 @@ async function deliver(again) {
     $("status").textContent = `The payload is not JSON: ${error.message}`;
     return;
   }
-  if (!again) deliveryKey = crypto.randomUUID();
   await post({
     kind: "webhook",
     event: example.event,
     path: example.path,
     payload,
-    idempotencyKey: deliveryKey,
     again,
   });
   $("again").disabled = false;

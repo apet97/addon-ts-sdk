@@ -172,7 +172,6 @@ describe("add-on studio", () => {
         event: example.event,
         path: example.path,
         payload: example.payload,
-        idempotencyKey: "studio-delivery",
       };
       expect(await act(delivery)).toMatchObject({
         body: { label: "NEW_TIME_ENTRY", status: "204" },

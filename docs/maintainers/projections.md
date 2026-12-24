@@ -155,7 +155,8 @@ delivery whose read started before the list and ends after it can still store an
   `docs/api-behavior.md`, lag after a write). So `currentRecord` reads the entry up to five times, with 3.75 seconds of
   waits in all: Clockify waits about 8 seconds for the answer. When `NEW_TIME_ENTRY` or `NEW_TIMER_STARTED` still finds
   nothing, the delivery fails and Clockify sends it again. An entry that is missing 15 seconds after its delivery arrived
-  first is gone. For every other event the entry is gone after the five reads, and for a delete after one.
+  first is gone. For every other event the entry is gone after five reads that answer 404, or after one that answers 400
+  "Time entry doesn't belong to Workspace". For a delete one read decides.
 
 The examples use two more rules that this design drops. Their `version()` text is rule 2. Their 15-minute "a webhook
 row wins over a report row" window exists because they reconcile from a report. The kit reconciles from the entry
@@ -205,9 +206,10 @@ older than the start of the run, the rows that started before the window, and th
 - **A read that Clockify refuses** leaves the rows that it was about as they are. The others get their turn, tombstones
   and old rows go, and the run ends as failed. Its error names the first user or entry that it could not read and how
   many more there were, and has Clockify's error as its cause. The next run begins with the first user.
-- **Clockify does not answer:** eight reads in a row without an answer end the run, so that an outage costs eight
-  requests and not one for each user. The next run goes on at the point. When it meets eight more at the same place, it
-  passes over them, because they can be about these users only and others wait behind them.
+- **Clockify does not answer:** eight reads in a row without an answer end the run. A job sends each read up to six
+  times, so an outage costs about 50 requests, however many users there are. The next run goes on at the point. When it
+  meets eight more at the same place, it passes over them, because they can be about these users only and others wait
+  behind them.
 - **Many missing entries.** One run reads at most 1,000 entries by ID. When more rows are in no list, the run keeps
   them, ends as failed and names their number, and the next run reads the next 1,000. The point keeps that number and the
   number of refused reads, so a run that goes on after another one ends as failed too.
@@ -256,7 +258,7 @@ before the last reconcile.
 | Reconcile from the detailed report | It needs a second parser and the 15-minute rule. It would cost fewer requests. |
 | Amounts for each entry | A role can hide rates. Report totals are the authority. |
 | `tagIds` and custom fields | They need a second table. No example reads them. |
-| A change of `fields` after release | Give the projection a new name. The next reconcile fills its table, and an add-on migration drops the old one with `DROP TABLE IF EXISTS`. An `ALTER TABLE` in an add-on migration fails on a new database, where the kit has already made the table with the new column. |
+| A change of `fields` after release | Give the projection a new name. The next reconcile fills its table, and an add-on migration drops the old one with `DROP TABLE IF EXISTS`. An `ALTER TABLE` in an add-on migration fails on a new database, where the kit has already made the table with the new column. An earlier add-on migration that names the old table, such as an index on it, fails there too: take that migration out of the list in the same release, and do not use its version again. So give statements about this table a migration of their own. |
 | Entries of a person who was removed from the workspace | Not measured: whether `users.list` still names that person. When it does not, no list has the entries. Stored rows stay as last seen, and a migrated row stays while its read by ID finds the entry. A new installation never gets these entries. |
 
 ## The examples, case by case

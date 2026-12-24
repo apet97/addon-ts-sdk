@@ -167,7 +167,7 @@ The [TLC runner](../../../formal/tla.mjs) checks two models. See [Read a TLA+ mo
 
 ## Rules that only tests check
 
-The test files are in `addon-sdk/tests`. The two tables of this skill do not cover each entry of the [unreleased changes](../../../CHANGELOG.md#unreleased). For a rule that is not here, search the tests.
+The test files are in `addon-sdk/tests`. The two tables of this skill do not cover each entry of the [changelog](../../../CHANGELOG.md). For a rule that is not here, search the tests.
 
 | Rule                                                                                                                                                                                                                                                                                                                                                                                                                                                   | Test files                                                     |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------- |

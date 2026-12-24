@@ -27,16 +27,22 @@ const handler: JobHandler<"jobs.summary"> = async (ctx) => {
     await ctx.storage.put("messages", day + "-mail", { service: "mail", text });
   }
   // Every run goes through the messages that are not final, so one that had to wait still arrives.
-  const { items } = await ctx.storage.list<Message>("messages", {
-    after: new Date(ctx.now() - 30 * DAY_MS).toISOString().slice(0, 10),
-  });
+  const open: string[] = [];
+  let after = new Date(ctx.now() - 30 * DAY_MS).toISOString().slice(0, 10);
+  // list gives 100 messages at a time, so read until no more follow.
+  for (;;) {
+    const page = await ctx.storage.list<Message>("messages", { after });
+    for (const { key, value } of page.items)
+      if (!value.result || value.result.status === "waiting") open.push(key);
+    if (!page.next) break;
+    after = page.next;
+  }
   // An error at one message does not stop the others.
-  await forEachRecord(items, async ({ key }) => {
+  await forEachRecord(open, async (key) => {
     // A person can change the message or the address while the job sends, so each send reads both again.
     const message = await ctx.storage.get<Message>("messages", key);
     if (!message) return;
-    const { service, text, result } = message.value;
-    if (result && result.status !== "waiting") return;
+    const { service, text } = message.value;
     const id = "summary-" + key;
     const { MAIL_API_KEY, MAIL_TO } = ctx.outside.mail.variables;
     const address = await ctx.secrets.get("hook");
