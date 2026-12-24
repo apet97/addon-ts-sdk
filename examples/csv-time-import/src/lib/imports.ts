@@ -7,6 +7,7 @@ import {
   type SqlDatabase,
   type SqlStatement,
 } from "@apet97/clockify-addon-sdk/stores/sql";
+import type { Existing } from "./clockify.js";
 import type { Entry, Mapping, ReadRow } from "./rows.js";
 
 const VALUES_PER_ROW = 9;
@@ -268,14 +269,14 @@ export async function recordRow(
   await db.run(rowOutcome(ref, row, outcome, change));
 }
 
-/** Record the rows whose entry is already in Clockify, in one transaction. */
+/** Record the rows that Clockify already has, with the same end or with another one, in one transaction. */
 export async function recordExisting(
   db: SqlDatabase,
   ref: ImportRef,
-  rows: readonly { readonly row: WriteRow; readonly entryId: string }[],
+  rows: readonly { readonly row: WriteRow; readonly found: Existing }[],
 ): Promise<void> {
   if (!rows.length) return;
   await db.atomic(
-    rows.map(({ row, entryId }) => rowOutcome(ref, row, "exists", { entryId })),
+    rows.map(({ row, found }) => rowOutcome(ref, row, found.outcome, found)),
   );
 }

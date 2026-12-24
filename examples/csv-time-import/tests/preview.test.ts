@@ -9,6 +9,7 @@ import { storePreview } from "../src/lib/imports.js";
 import { MAX_ROWS } from "../src/lib/rows.js";
 import {
   csv,
+  entriesNamed,
   HEADER,
   lab,
   MEMBER,
@@ -171,6 +172,7 @@ test("names the problem of each row that cannot be imported", async () => {
       "mock@example.com,,,,Twice,2026-12-02T20:00:00Z,,1:00,",
       "mock@example.com,,,,Twice,2026-12-02 20:00,2026-12-02 21:00,,",
       "mock@example.com,,,,Short row",
+      "mock@example.com,,,,Twice,2026-12-02T20:00:00Z,,1:15,",
     ]),
   );
   assert.deepEqual(problems(preview), {
@@ -188,6 +190,7 @@ test("names the problem of each row that cannot be imported", async () => {
     13: "pending",
     14: "This row repeats row 13.",
     15: "The row has 5 columns. The header has 9.",
+    16: "This row is row 13 with another end. Keep one of them.",
   });
 });
 
@@ -299,6 +302,31 @@ test("skips a row whose entry is already in Clockify", async () => {
     5: "pending",
     6: "pending",
   });
+});
+
+test("does not add a corrected row beside the entry with its old end", async () => {
+  await using run = await lab({ store: "sqlite" });
+  const row = (duration: string, text = "Call") =>
+    `mock@example.com,,,,${text},2026-12-01 09:00,,${duration},`;
+  await previewed(run, csv([row("0:40")]));
+  const first = await run.action("/actions/start");
+  assert.equal(await run.settled(first.importId!), "completed");
+  const preview = await previewed(
+    run,
+    csv([row("0:45"), row("0:45", "Another call")]),
+  );
+  assert.deepEqual(problems(preview), {
+    2: "Clockify has this entry with another end: 2026-12-01T09:40:00Z. Correct the entry in Clockify, because the import does not change it.",
+    3: "pending",
+  });
+  assert.match(preview.message, /^1 rows can be imported, 1 rows are not/);
+  assert.equal((await run.action("/actions/start")).status, "started");
+  assert.equal(await run.settled(preview.importId), "completed");
+  const [call, another] = entriesNamed(run.clock, "Call");
+  assert.partialDeepStrictEqual(call, {
+    timeInterval: { end: "2026-12-01T09:40:00Z" },
+  });
+  assert.equal(another, undefined);
 });
 
 test("reads a time without an offset in the time zone of the user", async () => {

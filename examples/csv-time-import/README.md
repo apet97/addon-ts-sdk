@@ -38,6 +38,7 @@ The first row names the columns: `user`, `project`, `task`, `tags`, `description
 | The entry is over a limit of Clockify, such as 999 hours or 3,000 characters of description | not valid                                                                           |
 | It repeats an earlier row of the file                                                       | not valid                                                                           |
 | Clockify has a finished entry with the same user, start, end, description, project and task | already in Clockify                                                                 |
+| Clockify, or an earlier row of the file, has the same entry with another end                | not valid; correct the entry in Clockify, or keep one row                           |
 | Clockify refuses the write for its rate limit                                               | sent again after a pause; after 10 refusals the import stops and Start continues it |
 | Clockify answers with another error, or the answer is lost                                  | not sent again; the add-on looks for the entry                                      |
 | No row of a page of 20 gets an answer, or each gets a 5xx                                   | the import stops; the rows that were not sent wait, and Start sends them            |
@@ -46,6 +47,9 @@ The first row names the columns: `user`, `project`, `task`, `tags`, `description
 
 An unknown row is never sent again by its own import. To import the unknown rows that Clockify does not have, preview the
 same file again and press Start: the rows that Clockify has stay out.
+
+A row whose start, description, project or task was corrected after an import is another entry for the add-on. Delete the
+old entry in Clockify before you import such a row again.
 
 An entry that was deleted or moved in Clockify after an import is not there any more, so the same file imports it again.
 

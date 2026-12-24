@@ -761,6 +761,12 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- The example csv-time-import and the shape `import` do not import a row whose length was corrected in the file after
+  its import. Clockify accepts entries that overlap, so the corrected row became a second entry at the same start, and
+  the reports and the invoice had both times. The row is now not valid, and its problem names the end that Clockify
+  has. The same holds when such an entry comes between the preview and the start, and for two rows of one file that
+  differ only in their end. An add-on that was made from the shape needs the same change: see `existingEntries` in
+  `src/lib/clockify.ts`.
 - `required-fields-audit` remembers a deleted entry for four days. It forgot one after a day, so the last repeat of an old
   change, which Clockify documents 72 hours after the third, put the deleted entry back on the list. The guides name the
   four documented repeats instead of 24 hours.
