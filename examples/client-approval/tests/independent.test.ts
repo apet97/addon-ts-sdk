@@ -317,9 +317,9 @@ async function start(t: TestContext, entries: readonly Seed[]) {
       assert.ok(request);
       return request;
     },
-    /** The person submits the pending week again: the same request then also holds what ended since. */
     /** The request also holds an expense, as one that names no type can. */
     expense: ({ id }: Approval) => void expensed.add(id),
+    /** The person submits the pending week again: the same request then also holds what ended since. */
     submitAgain({ id }: Approval) {
       covered.delete(id);
     },
@@ -620,9 +620,10 @@ test("A manager decides in Clockify when a request also holds expenses, because 
   await app.open(link);
   app.expense(ben);
   assert.match((await app.decide(link)).text, /not applied in Clockify/);
+  // Every hour has an approver, so the reason must not say that some time has none.
   assert.match(
     await app.status("Ben", "Acme"),
-    /Decision recorded, not applied.*expenses, which no approver sees/i,
+    /Decision recorded, not applied: the request has expenses, or time that no approver checks/,
   );
   assert.equal(ben.status.state, "PENDING");
   assert.deepEqual(app.patches, []);

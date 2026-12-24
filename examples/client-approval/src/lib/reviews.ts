@@ -51,7 +51,7 @@ export const NOT_APPLIED: Readonly<
   Record<Exclude<Outcome, "waiting">, string>
 > = {
   partial:
-    "the timesheet has time that no approver checks: time for no client or for a client without an approver. Or it has expenses, which no approver sees. Approve or reject the request in Clockify.",
+    "the request has expenses, or time that no approver checks: time for no client or for a client without an approver. Approve or reject the request in Clockify.",
   unconfirmed: "Clockify did not confirm it. Check the request in Clockify.",
   forbidden:
     "the add-on has no permission to change approval requests. Approve or reject the request in Clockify.",

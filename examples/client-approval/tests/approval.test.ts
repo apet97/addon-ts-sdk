@@ -74,7 +74,7 @@ for (const store of stores) {
     assert.equal((await it.links()).size, 0);
     assert.match(
       await it.page("/components/reviews"),
-      /Approved by Jane Doe on [^<]+\. Decision recorded, not applied: the timesheet has time that no approver checks: time for no client or for a client without an approver\. Or it has expenses, which no approver sees\. Approve or reject the request in Clockify\. Note: Looks right\./,
+      /Approved by Jane Doe on [^<]+\. Decision recorded, not applied: the request has expenses, or time that no approver checks: time for no client or for a client without an approver\. Approve or reject the request in Clockify\. Note: Looks right\./,
     );
     assert.deepEqual(await it.trail(), {
       prepared: 1,
@@ -306,7 +306,7 @@ for (const store of stores) {
       if (decision === "Reject")
         assert.match(
           await it.page("/components/reviews"),
-          /Decision recorded, not applied: the timesheet has time that no approver checks/,
+          /Decision recorded, not applied: the request has expenses, or time that no approver checks/,
         );
     }
   });
