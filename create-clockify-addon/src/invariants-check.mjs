@@ -409,6 +409,7 @@ function unknownCalls(ts, program, source, plan) {
       return declaration.name?.text;
   };
   const read = sourceReader(ts, checker, source, methodOf);
+  const every = [...parts.routes.map(({ path }) => path), ...parts.pages];
   const has = (list) => (list.length ? list.join(", ") : "none");
   for (const call of read.calls) {
     const { arguments: given } = call;
@@ -417,10 +418,21 @@ function unknownCalls(ts, program, source, plan) {
     const { line } = source.getLineAndCharacterOfPosition(call.getStart());
     const report = (text) => found.push(`${file}:${line + 1} ${text}`);
     const shown = (text) => JSON.stringify(text.replaceAll(any, "…"));
+    /**
+     * The paths that this call takes and that do not fit it. When a condition picks the call, as in a helper for pages
+     * and actions, a path of another part of the spec goes to another call. One that fits nothing is wrong in each.
+     */
+    const unfit = (called, fits) => {
+      const wrong = called.filter((text) => !fits(text));
+      return wrong.length < called.length && read.isChosen(call, given[0])
+        ? wrong.filter((text) => !every.some((path) => reaches(text, path)))
+        : wrong;
+    };
     const missing = (called, list, say) => {
-      for (const text of called)
-        if (!list.some((route) => reaches(text, route)))
-          report(say(shown(text)));
+      for (const text of unfit(called, (text) =>
+        list.some((route) => reaches(text, route)),
+      ))
+        report(say(shown(text)));
     };
     switch (method) {
       case "action":
@@ -435,18 +447,20 @@ function unknownCalls(ts, program, source, plan) {
         const sent = given[1]
           ? read.textsIn(given[1], "method", ["GET"])
           : ["GET"];
-        for (const text of read.texts(given[0])) {
-          const own = parts.routes.filter(({ path }) => reaches(text, path));
+        const ownOf = (text) =>
+          parts.routes.filter(({ path }) => reaches(text, path));
+        // A helper can get the method and the path together, so one method that fits is enough.
+        const takes = ({ method }) =>
+          sent.some((verb) => pattern(verb).test(method));
+        for (const text of unfit(read.texts(given[0]), (text) =>
+          ownOf(text).some(takes),
+        )) {
+          const own = ownOf(text);
           if (!own.length)
             report(
               `calls ${shown(text)}, which is no action or view of the spec. It has: ${has(parts.routes.map(({ path }) => path))}.`,
             );
-          // A helper can get the method and the path together, so one method that fits is enough.
-          else if (
-            !own.some((route) =>
-              sent.some((verb) => pattern(verb).test(route.method)),
-            )
-          )
+          else
             report(
               `sends ${sent.join(" or ")} to ${shown(text)}, which takes only ${own[0].method}. Set method in the options.`,
             );

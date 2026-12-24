@@ -265,8 +265,66 @@ export function sourceReader(ts, checker, source, reads) {
       : typed(node);
   }
 
+  /** The helpers and loops of the file that bind a name of an expression, also through other names. */
+  function binders(node, seen = new Set()) {
+    if (!node || seen.has(node)) return [];
+    seen.add(node);
+    const found = [];
+    if (
+      ts.isIdentifier(node) &&
+      symbolOf(node)?.valueDeclaration?.getSourceFile() === source
+    ) {
+      let declaration = symbolOf(node).valueDeclaration;
+      while (ts.isBindingElement(declaration))
+        declaration = declaration.parent.parent;
+      const loop = declaration.parent?.parent;
+      if (ts.isParameter(declaration)) found.push(declaration.parent);
+      else if (ts.isVariableDeclaration(declaration))
+        if (loop && ts.isForOfStatement(loop)) found.push(loop);
+        else found.push(...binders(declaration.initializer, seen));
+    }
+    node.forEachChild((child) => void found.push(...binders(child, seen)));
+    return found;
+  }
+  /** Whether a statement can end a function or a round of a loop. */
+  const leaves = (node) =>
+    ts.isReturnStatement(node) ||
+    ts.isContinueStatement(node) ||
+    ts.isBreakStatement(node) ||
+    ts.isThrowStatement(node) ||
+    (!ts.isFunctionLike(node) && Boolean(node.forEachChild(leaves)));
+  /**
+   * Whether a call runs only for some of the values of its argument: it stands under a condition inside the helper or
+   * the loop that binds a name of the argument.
+   */
+  function isChosen(call, argument) {
+    const around = new Set(binders(argument));
+    let chosen = false;
+    for (let node = call; node.parent; node = node.parent) {
+      const { parent } = node;
+      if (around.has(node)) return chosen;
+      chosen ||=
+        ((ts.isIfStatement(parent) || ts.isSwitchStatement(parent)) &&
+          node !== parent.expression) ||
+        (ts.isConditionalExpression(parent) && node !== parent.condition) ||
+        (ts.isBinaryExpression(parent) &&
+          node === parent.right &&
+          [
+            ts.SyntaxKind.AmpersandAmpersandToken,
+            ts.SyntaxKind.BarBarToken,
+            ts.SyntaxKind.QuestionQuestionToken,
+          ].includes(parent.operatorToken.kind)) ||
+        (ts.isBlock(parent) &&
+          parent.statements
+            .slice(0, parent.statements.indexOf(node))
+            .some(leaves));
+    }
+    return false;
+  }
+
   return {
     calls,
+    isChosen,
     texts: (node) => [...new Set(texts(node))],
     /** The texts of a property of an object, or `absent` when the object does not have it. */
     textsIn: (node, name, absent = []) => [
