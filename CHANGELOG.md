@@ -780,6 +780,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- `--check` sees a call of Clockify through a value whose type is `any` or a type of the project, such as
+  `interface Context { clockify: any }`. It said `E_OPERATION_UNUSED` about an operation that the code calls, and it did
+  not see an undeclared one. Where it still cannot connect a call with the client, it names the place
+  (`E_CALL_UNFOLLOWED`) and does not say that there is no call.
 - `npm run planted` and `npm run verify` left a step to the author that the kit can do. When a bug is missed and nobody
   recorded the answers of `tests/answers.test.ts`, the command now records them, shows them and fails once, so that
   somebody reads them. With `--json` and in `--workflow verify` it writes nothing.

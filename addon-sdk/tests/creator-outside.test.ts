@@ -171,6 +171,20 @@ export const send = (to: string) => Promise.resolve(to + String(process.env.BOAR
         ["E_OUTSIDE_UNUSED", "outside.mail"],
       ]);
       expect(findings[0]?.message).toContain("a person types the address");
+      expect(findings[1]?.message).toContain("no handler uses it");
+      const hidden = await project(
+        handler(`  const own = (ctx as unknown as { outside: { mail: any } }).outside.mail;
+  await own.fetch("/x");
+  await ctx.outside.hook.fetch(String(await ctx.storage.get("hook")));`),
+        { outside },
+      );
+      const unseen = (await checkAddonScopes({ directory: hidden })).findings;
+      expect(unseen.map(({ code, item }) => [code, item])).toEqual([
+        ["E_OUTSIDE_UNUSED", "outside.mail"],
+      ]);
+      expect(unseen[0]?.message).toContain("names mail");
+      expect(unseen[0]?.message).toContain("the type of the handler's ctx");
+      expect(unseen[0]?.message).not.toContain("no handler uses it");
       const fixed = await project(
         handler('  await ctx.outside.mail.fetch("https://mail.example.com/x");'),
         { outside: { mail: outside.mail } },

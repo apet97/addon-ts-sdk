@@ -453,10 +453,15 @@ function analyse(ts, directory, catalog, library = false) {
               .some(({ name }) => methods.has(name)),
         ),
   );
-  /** Whether a member with this name and type is the client: `clockify` of a context, also when the type has only a shape. */
+  /** Whether a type says nothing about its value: `any` or `unknown`. */
+  const saysNothing = (type) =>
+    Boolean(type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown));
+  /** Whether a member with this name and type is the client: `clockify` of a context, also when the type has only a shape or says nothing. */
   const isNamedClient = (name, type) =>
-    !library && name === "clockify" && shapedResources(type).length > 0;
-  function isWorkspace(node) {
+    !library &&
+    name === "clockify" &&
+    (saysNothing(type) || shapedResources(type).length > 0);
+  function isWorkspace(node, seen = new Set()) {
     const target = bare(ts, node);
     const type = checker.getTypeAtLocation(target);
     if (isWorkspaceType(type)) return true;
@@ -471,6 +476,12 @@ function analyse(ts, directory, catalog, library = false) {
     if (!declaration) return false;
     if (ts.isBindingElement(declaration))
       return isNamedClient(elementName(ts, declaration), type);
+    // The type of a variable can hide the client, as in `const api = ctx.clockify as unknown as Api`.
+    if (!library && ts.isVariableDeclaration(declaration)) {
+      if (!declaration.initializer || seen.has(declaration)) return false;
+      seen.add(declaration);
+      return isWorkspace(declaration.initializer, seen);
+    }
     return (
       ts.isParameter(declaration) && (library || flow.isClient(declaration))
     );
@@ -1130,6 +1141,8 @@ function analyse(ts, directory, catalog, library = false) {
     const unfollowed = new Map();
     /** The names of the resources that go where the walk does not follow them, by the node. */
     const left = new Map();
+    /** The calls that name an operation on a value whose type is `any`, by the node. The value can be the client. */
+    const untyped = new Map();
     flow = resourceFlow(ts, checker, own, (node) => bare(ts, node));
     const outside = [];
     const timing = [];
@@ -1284,6 +1297,16 @@ function analyse(ts, directory, catalog, library = false) {
             direct(`${name}.${key}`, node);
         if (held.unnamed && methods.has(key))
           unfollowed.set(node, `uses ${key} of`);
+        const operation = `${memberName(ts, bare(ts, node.expression))}.${key}`;
+        if (
+          !library &&
+          known.has(operation) &&
+          !held.named.length &&
+          !held.unnamed &&
+          saysNothing(checker.getTypeAtLocation(node))
+        )
+          untyped.set(node, operation);
+        else untyped.delete(node);
         if (ts.isElementAccessExpression(node))
           follow(bare(ts, node.argumentExpression));
       } else if (ts.isElementAccessExpression(node)) {
@@ -1395,6 +1418,10 @@ function analyse(ts, directory, catalog, library = false) {
       left: [...left].flatMap(([node, held]) =>
         held.map(({ name }) => ({ name, at: where(node) })),
       ),
+      untyped: [...untyped].map(([node, operation]) => ({
+        operation,
+        at: where(node),
+      })),
     };
   }
   const decided = decisionReadings({
@@ -1530,6 +1557,7 @@ function readHandler(
     stubs,
     reported,
     services,
+    hidden,
     messages,
     external,
     unkeyed,
@@ -1546,6 +1574,8 @@ function readHandler(
   const unfollowed = new Map();
   /** The first place where each resource goes out of the check's sight. */
   const left = new Map();
+  /** The first place that names each operation on a value whose type is `any`. */
+  const untyped = new Map();
   const raw = [];
   const shown = [];
   const timing = [];
@@ -1574,7 +1604,14 @@ function readHandler(
       });
     // The hook has no uses to add an operation to, so these findings would give the wrong advice.
     const found = clients.size
-      ? { ...reached, calls: [], dynamic: [], unfollowed: [], left: [] }
+      ? {
+          ...reached,
+          calls: [],
+          dynamic: [],
+          unfollowed: [],
+          left: [],
+          untyped: [],
+        }
       : reached;
     for (const { operation, at, may } of found?.calls ?? []) {
       const calls = may ? optional : called;
@@ -1585,6 +1622,8 @@ function readHandler(
       unfollowed.set(at, what);
     for (const { name, at } of found?.left ?? [])
       if (!left.has(name)) left.set(name, at);
+    for (const { operation, at } of found?.untyped ?? [])
+      if (!untyped.has(operation)) untyped.set(operation, at);
     for (const call of found?.raw ?? []) {
       if (reported.has(call.at)) continue;
       reported.add(call.at);
@@ -1611,6 +1650,8 @@ function readHandler(
         }
       }
       if (seen.kind === "package") external.add(seen.name);
+      if (seen.kind === "hidden" && !hidden.has(seen.hidden))
+        hidden.set(seen.hidden, seen.at);
       for (const finding of [
         outsideFinding(id, seen, spec.outside),
         readFinding(id, seen, spec.outside),
@@ -1647,6 +1688,7 @@ function readHandler(
     dynamic,
     unfollowed,
     left,
+    untyped,
     raw,
     shown,
     timing,
@@ -1659,7 +1701,18 @@ function readHandler(
  */
 function callFindings(
   id,
-  { declared, stub, called, dynamic, unfollowed, left, raw, shown, timing },
+  {
+    declared,
+    stub,
+    called,
+    dynamic,
+    unfollowed,
+    left,
+    untyped,
+    raw,
+    shown,
+    timing,
+  },
   { analysis, spec, written, unproven, findings, escapes },
 ) {
   const report = reporter({ findings, escapes });
@@ -1689,9 +1742,18 @@ function callFindings(
     // The stub of a webhook already calls its read, so a stub is unfinished whether or not it calls the operation.
     if (called.has(operation) && !stub) continue;
     const at = left.get(operation.split(".")[0]);
-    if (unfollowed.size || dynamic.size || at) unproven.add(operation);
+    const named = untyped.get(operation);
+    if (unfollowed.size || dynamic.size || at || named) unproven.add(operation);
     if (unfollowed.size || dynamic.size) continue;
-    if (at)
+    if (named)
+      findings.push({
+        code: "E_CALL_UNFOLLOWED",
+        item: id,
+        operation,
+        at: named,
+        message: `${id} names ${operation} at ${named} on a value of type any, so the check cannot see that it is ctx.clockify. Give the value the type of ctx.clockify, for example with the type of the handler's ctx, or pass ctx.clockify to the function itself.`,
+      });
+    else if (at)
       findings.push({
         code: "E_CALL_UNFOLLOWED",
         item: id,
@@ -1863,6 +1925,8 @@ export async function checkAddonScopes(options = {}) {
   /** Operations that a call which the check cannot follow can be. Their scopes are not reported as unused. */
   const unproven = new Set();
   const services = new Set();
+  /** The first place that names each service on an `outside` whose type is not that of `ctx.outside`. */
+  const hidden = new Map();
   /** The jobs that send with `ctx.deliver`, by job and service. */
   const messages = new Map();
   /** The npm packages whose code a handler runs. Nothing here looks inside them. */
@@ -1912,6 +1976,7 @@ export async function checkAddonScopes(options = {}) {
     written,
     reported,
     services,
+    hidden,
     messages,
     external,
     unkeyed,
@@ -1970,7 +2035,9 @@ export async function checkAddonScopes(options = {}) {
         code: "E_OUTSIDE_UNUSED",
         item: `outside.${service}`,
         ...(unwritten && { stub: true }),
-        message: `The spec declares the outside service ${service}, but no handler uses it. Call it with ctx.outside.${service}.fetch(…), send to it with ctx.deliver("${service}", …), or remove it from \`outside\`.`,
+        message: hidden.has(service)
+          ? `The code names ${service} at ${hidden.get(service)} on an \`outside\` with a type of its own, so the check cannot see what it sends. Give it the type of the handler's ctx.`
+          : `The spec declares the outside service ${service}, but no handler uses it. Call it with ctx.outside.${service}.fetch(…), send to it with ctx.deliver("${service}", …), or remove it from \`outside\`.`,
       });
   const pages = plan.slots.filter(({ type }) => type === "Component");
   findings.push(

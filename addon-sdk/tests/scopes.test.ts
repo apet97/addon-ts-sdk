@@ -126,6 +126,84 @@ it(
   timeoutMs,
 );
 
+/** A hook of the ledger that declares `projects.list` and calls it in `code`, which can hide the client from its types. */
+const hiding = (code: string) =>
+  variant(ledger, async (at) => {
+    const spec = JSON.parse(await readFile(at("addon.spec.json"), "utf8"));
+    spec.lifecycle.settingsUpdated = { uses: ["projects.list"] };
+    await writeFile(at("addon.spec.json"), JSON.stringify(spec));
+    await writeFile(
+      at("src/handlers/lifecycle.settingsUpdated.ts"),
+      `import type { LifecycleHandler } from "../generated/handlers.js";
+interface Loose { clockify: any }
+interface Own { projects: { list(request: object): PromiseLike<unknown> } }
+const request = { "page-size": 1 };
+${code}
+export default handler;
+`,
+    );
+  });
+const HOOK = 'const handler: LifecycleHandler<"lifecycle.settingsUpdated"> = async (ctx) => {';
+
+it.each([
+  [
+    "a context whose clockify is any",
+    `const read = (ctx: Loose) => ctx.clockify.projects.list(request);
+${HOOK} await read(ctx); };`,
+  ],
+  [
+    "an unknown context and a variable",
+    `const read = async (ctx: unknown) => {
+  const client = (ctx as Loose).clockify;
+  await client.projects.list(request);
+};
+${HOOK} await read(ctx); };`,
+  ],
+  [
+    "a parameter that is any, behind a context whose clockify is any",
+    `const list = (client: any) => client.projects.list(request);
+const read = (ctx: Loose) => list(ctx.clockify);
+${HOOK} await read(ctx); };`,
+  ],
+  [
+    "a variable with a type of the project",
+    `${HOOK}
+  const own = ctx.clockify as unknown as Own;
+  await own.projects.list(request);
+};`,
+  ],
+])(
+  "sees the call of a declared operation through %s, and one that is not declared",
+  async (_, code) => {
+    const report = await check(await hiding(code));
+    expect(report.findings).toEqual([]);
+    expect(report.slots["lifecycle.settingsUpdated"].calls).toEqual(["projects.list"]);
+    const undeclared = code.replace("projects.list(request)", "tags.list(request)");
+    const other = await check(await hiding(undeclared.replace("Own;", "any;")));
+    expect(other.findings.map(({ code, item }) => `${code} ${item}`)).toContain(
+      "E_CALL_UNDECLARED lifecycle.settingsUpdated",
+    );
+  },
+  timeoutMs,
+);
+
+it(
+  "names the place of a call that it cannot connect with the client, and does not say that there is none",
+  async () => {
+    const report = await check(
+      await hiding(`const read = ({ api }: any) => api.projects.list(request);
+${HOOK} await read({ api: ctx.clockify }); };`),
+    );
+    expect(report.findings.map(({ code, item, operation }) => [code, item, operation])).toEqual([
+      ["E_CALL_UNFOLLOWED", "lifecycle.settingsUpdated", "projects.list"],
+    ]);
+    expect(report.findings[0]!.at).toBe("src/handlers/lifecycle.settingsUpdated.ts:5");
+    expect(report.findings[0]!.message).toContain("ctx.clockify");
+    expect(report.findings[0]!.message).not.toContain("finds no call");
+  },
+  timeoutMs,
+);
+
 it.each([
   ["ctx.clockify", 'await ctx.clockify.tags.list({ "page-size": 1 });'],
   ["a cast", 'await (ctx as any).clockify.tags.list({ "page-size": 1 });'],

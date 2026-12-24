@@ -708,6 +708,12 @@ export function outsideReader({
             : (literals(node.argumentExpression) ?? allOf(typeOf(target))),
         };
       const name = dotted ? node.name.text : textOf(node.argumentExpression);
+      if (
+        name &&
+        ts.isPropertyAccessExpression(target) &&
+        target.name.text === "outside"
+      )
+        return { kind: "hidden", hidden: name };
       return (
         member(
           node,
