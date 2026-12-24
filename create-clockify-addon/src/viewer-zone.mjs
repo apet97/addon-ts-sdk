@@ -12,7 +12,7 @@ export const decisionAdvice = {
   "period.weekStart": {
     monday: 'Pass weekStart: "MONDAY".',
     sunday: 'Pass weekStart: "SUNDAY".',
-    profile: `Take the day from viewerCalendar(ctx.clockify, ctx.claims) of ${sdk}/define, or from the settings of the person in users.list, and pass it as weekStart.`,
+    profile: `Take the day from viewerCalendar(ctx.clockify, ctx.claims) of ${sdk}/define, or in a job or webhook from memberProfiles.get of the person, and pass it as weekStart. users.list says MONDAY for everybody.`,
     workspace:
       "Take the day from workspaceSettings.weekStart of ctx.clockify.workspaces.get(), and pass it as weekStart. Clockify starts a week on Monday when the settings name no day.",
     setting:

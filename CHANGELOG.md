@@ -732,6 +732,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- The advice of `E_DECISION_CONTRADICTED` for `period.weekStart` and the recipe `local-time.md` take the week start of a
+  person from `memberProfiles.get`. `users.list`, which they named for a job, says `MONDAY` for everybody.
 - A repeated delivery has a new idempotency key, as Clockify sends it. "Send again" in the Studio and `repeatWebhooks` of
   the invariants kept the old key, so a handler that drops a key that it has seen looked right.
 - `--workflow start` takes `--json`, as the help says.
