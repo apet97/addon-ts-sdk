@@ -1846,6 +1846,8 @@ run local:new`. Before, it named an `npx` command for packages that npm does not
   changes, and a creator whose range does not accept the SDK. Before, it accepted 1.4.0 with all of them.
 - `ci:sdk` runs `pair:test` and `harness:test`, which no CI job ran. A test fails when a `:test` script of the root is in
   no job. The harness test expects the signed API URL of the developer environment, which has no version.
+- `npm run verify:full` and `verify:quick` run each step with `NO_COLOR`. They set `FORCE_COLOR` to `0`, which TypeScript
+  takes as a wish for colour, so right tests that read its output failed.
 - The lint reports a name in an `.mjs` file that no import and no global of Node gives.
 - `npm run bench:agents:dry-run` fails when the deliberately wrong solution does not start or is not graded completely.
 - Both CI workflows get the Clockify SDK with `npm run local:setup`, as a fresh clone does. The
