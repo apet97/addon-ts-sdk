@@ -1315,7 +1315,8 @@ export interface DeployResult {
  * Deploy a Workers spec project with wrangler to the Worker named in wrangler.toml, then check that its
  * /manifest answers 200 and validates. It refuses (E_DEPLOY) while a decision or a question of the spec is
  * open. Without `force` it runs npm run verify first and refuses when that fails. It creates the D1 database on
- * the first deploy, sets ADDON_KEY as a Worker secret when the Worker has none, and never prints a secret.
+ * the first deploy, sets ADDON_KEY as a Worker secret when the Worker has none, and never prints a secret. It makes
+ * no new ADDON_KEY for a database that has installations.
  */
 export function deployAddon(options?: {
   readonly directory?: string;

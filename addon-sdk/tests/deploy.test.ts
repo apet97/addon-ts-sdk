@@ -16,15 +16,22 @@ const placeholder = "00000000-0000-0000-0000-000000000000";
 const databaseId = "11111111-2222-3333-4444-555555555555";
 
 /**
- * A stand-in wrangler on the project's PATH. It logs each call, knows the D1 database, finds no
- * Worker, and fails the deploy after echoing the secrets file, so the test can see what leaks.
+ * A stand-in wrangler on the project's PATH. It logs each call, knows the D1 database unless databases.json lists
+ * others, finds no Worker, and fails the deploy after echoing the secrets file, so the test can see what leaks. The
+ * database has no table, unless remote.json holds the migrations and installations.json the installations.
  */
 const fakeWrangler = `#!/bin/sh
 dir=$(cd "$(dirname "$0")/../.." && pwd)
 echo "$*" >> "$dir/wrangler.log"
 case "$1 $2" in
-  "d1 info") echo '{"uuid":"${databaseId}","name":"deploy-test"}' ;;
-  "d1 execute") cat "$dir/remote.json" 2>/dev/null || { echo "no such table: clockify_migration_digests" >&2; exit 1; } ;;
+  "d1 list") cat "$dir/databases.json" 2>/dev/null || echo '[{"uuid":"${databaseId}","name":"deploy-test"}]' ;;
+  "d1 create") echo '[[d1_databases]]'; echo 'database_id = "${databaseId}"' ;;
+  "d1 execute")
+    case "$*" in
+      *clockify_installations*) file=installations.json; table=clockify_installations ;;
+      *) file=remote.json; table=clockify_migration_digests ;;
+    esac
+    cat "$dir/$file" 2>/dev/null || { echo "no such table: $table: SQLITE_ERROR [code: 7500]" >&2; exit 1; } ;;
   "secret list") echo "workers.api.error.script_not_found [code: 10007]" >&2; exit 1 ;;
   deploy*)
     while [ $# -gt 0 ]; do
@@ -169,17 +176,85 @@ describe("create-clockify-addon --deploy", { timeout: 300_000 }, () => {
     expect(Buffer.from(seen.ADDON_KEY, "base64")).toHaveLength(32);
     expect(reason).toContain("[secret]");
     expect([reason, ...lines].join("\n")).not.toContain(seen.ADDON_KEY);
+    expect(lines.join("\n")).toContain("This key exists only in the Worker deploy-test");
     // The existing D1 database was found and its ID kept in wrangler.toml.
     expect(await readFile(at("wrangler.toml"), "utf8")).toContain(`database_id = "${databaseId}"`);
     expect((await calls()).split("\n")).toEqual([
-      "d1 info deploy-test --json",
+      "d1 list --json",
       "secret list --name deploy-test --format json",
+      "d1 execute deploy-test --remote --json --command SELECT COUNT(*) AS installations FROM clockify_installations",
       expect.stringMatching(
         /^deploy --config dist\/deploy\/wrangler.toml --secrets-file \S+ --var CLOCKIFY_PARENT_ORIGIN:https:\/\/developer.clockify.me --var DEVELOPER_MODE:true$/,
       ),
     ]);
     // The bundle is built and its config points at it.
     expect(await readFile(at("dist/deploy/wrangler.toml"), "utf8")).toContain('main = "worker.js"');
+  });
+
+  it("makes no new ADDON_KEY for a database whose installations use another one", async () => {
+    const { directory, at, calls } = await project({ verify: "true" });
+    // The Worker of these installations had another name. This checkout still has the placeholder of the database.
+    const wrangler = await readFile(at("wrangler.toml"), "utf8");
+    await writeFile(
+      at("wrangler.toml"),
+      wrangler.replace('name = "deploy-test"', 'name = "renamed"'),
+    );
+    const has = (results: unknown) =>
+      writeFile(at("installations.json"), JSON.stringify([{ results, success: true, meta: {} }]));
+    await has([{ installations: 2 }]);
+    const reason = await refusal(deployAddon({ directory }));
+    expect(reason).toContain(
+      "The D1 database deploy-test has 2 installations, but the Worker renamed has no ADDON_KEY.",
+    );
+    expect(reason).toContain("Nothing was deployed.");
+    // An answer that says nothing about the installations is no reason to believe that there are none.
+    for (const answer of ["Unauthorized", "[]", '[{"results":[]}]']) {
+      await writeFile(at("installations.json"), answer);
+      expect(await refusal(deployAddon({ directory })), answer).toContain(
+        "so nobody knows whether the D1 database deploy-test has installations",
+      );
+    }
+    expect(await calls()).not.toContain("deploy --config");
+
+    await has([{ installations: 0 }]);
+    expect(await refusal(deployAddon({ directory }))).toContain("wrangler deploy failed");
+    await has([{ installations: 2 }]);
+    process.env.ADDON_KEY = Buffer.alloc(32, 7).toString("base64");
+    onTestFinished(() => {
+      delete process.env.ADDON_KEY;
+    });
+    const lines: string[] = [];
+    const deployed = await refusal(deployAddon({ directory, log: (line) => lines.push(line) }));
+    expect(deployed).toContain("wrangler deploy failed");
+    expect(JSON.parse(await readFile(at("secret.seen"), "utf8"))).toEqual({
+      ADDON_KEY: process.env.ADDON_KEY,
+    });
+    expect([deployed, ...lines].join("\n")).not.toContain(process.env.ADDON_KEY);
+    expect(lines.join("\n")).not.toContain("This key exists only in the Worker");
+  });
+
+  it("says that the database it creates has no jurisdiction, and creates none when wrangler.toml has the ID", async () => {
+    const { directory, at, calls } = await project({ verify: "true" });
+    await writeFile(
+      at("databases.json"),
+      JSON.stringify([{ uuid: "other", name: "deploy-test-2" }]),
+    );
+    const lines: string[] = [];
+    const deploy = () => refusal(deployAddon({ directory, log: (line) => lines.push(line) }));
+    await deploy();
+    expect(lines).toContain(
+      `Created the D1 database deploy-test (${databaseId}). It has no jurisdiction, such as the EU, and Cloudflare cannot add one later.`,
+    );
+    expect(await readFile(at("wrangler.toml"), "utf8")).toContain(`database_id = "${databaseId}"`);
+    await rm(at("wrangler.log"));
+    await deploy();
+    expect(await calls()).not.toMatch(/d1 (list|create)/);
+    // Without an answer about the databases, it makes no second one.
+    const text = await readFile(at("wrangler.toml"), "utf8");
+    await writeFile(at("wrangler.toml"), text.replace(databaseId, placeholder));
+    await writeFile(at("databases.json"), "Unauthorized");
+    expect(await deploy()).toContain("wrangler d1 list failed");
+    expect(await calls()).not.toContain("d1 create");
   });
 
   it("refuses an address that the add-on would not start with, before it deploys", async () => {

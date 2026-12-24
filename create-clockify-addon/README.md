@@ -417,7 +417,7 @@ derive the exact sorted set from all handlers. If supplied, it must match.
 refuses while a question of the spec is open. It runs `npm run verify` and
 refuses to deploy when it fails, unless you add `-- --force`. Then it creates the D1 database on the first deploy, applies a
 `migrations/` folder if the project has one, sets `ADDON_KEY` as a Worker secret
-when the Worker has none, takes the secrets and addresses of the services in
+when the Worker has none (it makes no new key for a database that has installations), takes the secrets and addresses of the services in
 `outside` and in `variables` from its environment, deploys with `wrangler deploy` to the Worker named in
 `wrangler.toml`, and checks that the deployed `/manifest` answers 200 and
 validates. It prints the URL to install by URL in Clockify and never prints a

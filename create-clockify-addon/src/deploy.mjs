@@ -11,6 +11,7 @@ import { run } from "./project-tools.mjs";
 import { placeholderKey } from "./spec-rules.mjs";
 import { refuse } from "./schema.mjs";
 import { ownMigrations } from "./stored-tables.mjs";
+import { counted } from "./text.mjs";
 import { bundleAddon, placeholderD1, tail, workerConfig } from "./workflow.mjs";
 import { tomlText, withWorkerVar, workerVar } from "./wrangler-toml.mjs";
 
@@ -18,22 +19,60 @@ const deployFolder = "dist/deploy";
 const developerOrigin = "https://developer.clockify.me";
 const nodeRecipe =
   "npm run deploy deploys Cloudflare Workers projects. For a Node project, follow the Node recipe in docs/guides/deployment-and-operations.md.";
+const encryptionGuide =
+  "https://github.com/apet97/addon-ts-sdk/blob/main/docs/guides/installation-and-storage.md#encryption";
 
 const fail = (reason) => refuse("E_DEPLOY", "deploy", reason);
 
-/** The rows in the output of `wrangler d1 execute --json`, which can start with other lines. */
-function readRows(output) {
+/** The JSON list that a `wrangler` command with --json prints, which can start with other lines, or undefined. */
+function readList({ code, stdout }) {
+  if (code !== 0) return undefined;
   try {
-    const [{ results }] = JSON.parse(output.slice(output.search(/^\[/m)));
-    return Array.isArray(results) ? results : [];
+    return JSON.parse(stdout.slice(stdout.search(/^\[/m)));
   } catch {
-    return [];
+    return undefined;
   }
+}
+
+/** The rows of `wrangler d1 execute --json`, or undefined without a readable answer. */
+function readRows(result) {
+  const rows = readList(result)?.[0]?.results;
+  return Array.isArray(rows) ? rows : undefined;
 }
 
 async function hasMigrations(target) {
   const names = await readdir(join(target, "migrations")).catch(() => []);
   return names.some((name) => name.endsWith(".sql"));
+}
+
+/**
+ * Refuses a new random ADDON_KEY while the database has installations: their tokens are encrypted with the key of
+ * another Worker, or of this one before somebody deleted it, and a new key opens none of them.
+ */
+async function requireNoInstallations({ name, database, query }) {
+  const way = `Nothing was deployed. If ADDON_KEY is in a Worker with another name, put that name back in wrangler.toml. Otherwise give the present key in the environment variable ADDON_KEY.`;
+  if (!database)
+    fail(
+      `The Worker ${name} has no ADDON_KEY, and this command finds no database_name in wrangler.toml, so it cannot tell whether installations use another key. ${way}`,
+    );
+  const found = await query(
+    "SELECT COUNT(*) AS installations FROM clockify_installations",
+  );
+  // The first request of a new add-on makes the table.
+  if (
+    found.code !== 0 &&
+    /no such table: clockify_installations/.test(found.output)
+  )
+    return;
+  const count = readRows(found)?.[0]?.installations;
+  if (!Number.isInteger(count))
+    found.failed(
+      `, so nobody knows whether the D1 database ${database} has installations that use another ADDON_KEY. ${way}`,
+    );
+  if (count)
+    fail(
+      `The D1 database ${database} has ${counted(count, "installation")}, but the Worker ${name} has no ADDON_KEY. A new key cannot open their stored tokens. ${way}`,
+    );
 }
 
 /**
@@ -212,21 +251,17 @@ export async function deployAddon({
 
   // D1: reuse the database named in wrangler.toml, or create it, and keep its ID in wrangler.toml.
   const database = wrangler && tomlText(wrangler, "database_name");
-  if (database && spec.migrations && !wrangler.includes(placeholderD1)) {
-    const found = await wranglerRun(
-      [
-        "d1",
-        "execute",
-        database,
-        "--remote",
-        "--json",
-        "--command",
-        `SELECT version, digest FROM clockify_migration_digests WHERE namespace = 'addon:${manifest.key.replaceAll("'", "''")}'`,
-      ],
+  const query = (sql) =>
+    wranglerRun(
+      ["d1", "execute", database, "--remote", "--json", "--command", sql],
       "wrangler d1 execute",
     );
+  if (database && spec.migrations && !wrangler.includes(placeholderD1)) {
+    const found = await query(
+      `SELECT version, digest FROM clockify_migration_digests WHERE namespace = 'addon:${manifest.key.replaceAll("'", "''")}'`,
+    );
     // Without an answer, as before the first request, the add-on still checks them when it starts.
-    const rows = found.code === 0 ? readRows(found.output) : [];
+    const rows = readRows(found) ?? [];
     const changed = await changedMigration({
       key: manifest.key,
       spec,
@@ -236,13 +271,13 @@ export async function deployAddon({
     if (changed) fail(`${changed} Nothing was deployed.`);
   }
   if (database && wrangler.includes(placeholderD1)) {
-    const info = await wranglerRun(
-      ["d1", "info", database, "--json"],
-      `wrangler d1 info ${database}`,
+    // d1 info would take the placeholder in the file for the ID of the database, and find nothing.
+    const listed = await wranglerRun(
+      ["d1", "list", "--json"],
+      "wrangler d1 list",
     );
-    let id =
-      info.code === 0 &&
-      /"uuid"\s*:\s*"([0-9a-f-]{36})"/.exec(info.output)?.[1];
+    const databases = readList(listed) ?? listed.failed();
+    let id = databases.find((item) => item.name === database)?.uuid;
     if (!id) {
       const created = await wranglerRun(
         ["d1", "create", database],
@@ -252,7 +287,9 @@ export async function deployAddon({
         created.code === 0 &&
         /database_id["\s=:]+"([0-9a-f-]{36})"/.exec(created.output)?.[1];
       if (!id) created.failed();
-      log(`Created the D1 database ${database} (${id}).`);
+      log(
+        `Created the D1 database ${database} (${id}). It has no jurisdiction, such as the EU, and Cloudflare cannot add one later.`,
+      );
     } else log(`Using the D1 database ${database} (${id}).`);
     wrangler = wrangler.replace(placeholderD1, id);
     await writeFile(join(target, "wrangler.toml"), wrangler);
@@ -311,13 +348,19 @@ export async function deployAddon({
         fail,
       });
       if (store !== "memory" && !stored("ADDON_KEY")) {
-        const key = process.env.ADDON_KEY || randomBytes(32).toString("base64");
+        const given = process.env.ADDON_KEY;
+        if (!given) await requireNoInstallations({ name, database, query });
+        const key = given || randomBytes(32).toString("base64");
         if (Buffer.from(key, "base64").length !== 32)
           fail("ADDON_KEY must be 32 random bytes in base64.");
         values.ADDON_KEY = key;
         log(
-          `Setting ADDON_KEY as a Worker secret (${process.env.ADDON_KEY ? "from the environment" : "new random key"}; never printed or saved here).`,
+          `Setting ADDON_KEY as a Worker secret (${given ? "from the environment" : "new random key"}; never printed or saved here).`,
         );
+        if (!given)
+          log(
+            `This key exists only in the Worker ${name}, and nobody can read it there. To hold a copy, change to a key of your own: ${encryptionGuide}`,
+          );
       }
       if (Object.keys(values).length) {
         secrets.push(...Object.values(values));

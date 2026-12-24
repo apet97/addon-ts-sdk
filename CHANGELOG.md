@@ -740,6 +740,12 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- `npm run deploy` makes no new `ADDON_KEY` for a D1 database that has installations. A Worker with a new name, or one
+  that somebody had deleted, got a random key. The add-on then opened no stored token of its customers. The command
+  now stops before the deploy and says how to go on. After it makes a random key, it says that only the Worker has it.
+- `npm run deploy` finds a D1 database that exists while `wrangler.toml` still has the placeholder ID. `wrangler d1 info`
+  took the placeholder for the ID, so the command tried to create the database again and stopped. When it creates one,
+  it now says that the database has no jurisdiction, such as the EU, and that Cloudflare cannot add one later.
 - The step in the `workflow/invariants.ts` that `create-clockify-addon` writes returns when nobody is free. It acted
   as the installing user then.
 - The guide says that a job of the installation runs after `startTwin` has returned, and that `twin.addPerson` sends
