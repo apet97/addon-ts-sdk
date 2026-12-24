@@ -530,8 +530,9 @@ resuming an interrupted job.
   platform key and pinned fingerprint.
 - `verifyClockifyWebhookRequest()`, `verifyClockifyComponentRequest()`,
   `verifyClockifyLifecycleRequest()`, and `verifyClockifyToken()` return typed result objects instead
-  of throwing for normal authentication failures. Raw webhook verification requires exactly one
-  of a stored `expectedWebhookAuthToken` and a `getExpectedWebhookAuthToken` lookup, and nonblank signed `workspaceId` plus `addonId` context.
+  of throwing for normal authentication failures. Raw webhook verification requires
+  either a stored `expectedWebhookAuthToken` or a `getExpectedWebhookAuthToken` lookup, not both, and
+  nonblank signed `workspaceId` plus `addonId` context.
 - `withClockifyVerifiedComponentRequest()`, `withClockifyVerifiedLifecycleRequest()`,
   `withClockifyInstalledLifecycleRequest()`, and `withClockifyVerifiedWebhookRequest()` wrap route
   handlers and return `401 Unauthorized` before application code runs when verification fails. The

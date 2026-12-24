@@ -139,7 +139,7 @@ under review in version control, for example in a signed commit of the reviewer.
 3. It runs the approved invariants from a runner of its own, after it checks their hash against the
    approval. It runs seeded random steps against the Clockify twin, with its faults and removal. So an
    edited `tests/invariants.test.ts`, verify script or `.npmrc` cannot hide a broken invariant.
-4. It runs the [local host](local-host.md) with `--offline`: it installs, requests each page,
+4. It runs the [local host](local-host.md), on macOS with `--offline`: it installs, requests each page,
    delivers each declared webhook, uninstalls and checks that no data remains. It opens no browser: for that, run
    `--host --screenshots <directory>`. In a sandbox where `sandbox-exec` cannot nest, pass
    `--no-offline` (`offline: false` from code). The host still refuses non-loopback fetches.
