@@ -84,11 +84,9 @@ const projects = [
   })),
 ];
 const seconds = ({ name }) => secondsOf("projects", name);
-/** What runs one after another. Each job has `atOnce` of these rows. */
-const rows = divide(projects, parts * atOnce, seconds, ({ name }) => name);
-const mine = rows
-  .filter((_, row) => row % parts === part - 1)
-  .flat()
+/** The work of this job. It runs `atOnce` of these at the same time, the slowest first. */
+const mine = divide(projects, parts, seconds, ({ name }) => name)
+  [part - 1].slice()
   .sort((a, b) => seconds(b) - seconds(a));
 
 /** A new project from a shape, made with the command that a person uses. */
