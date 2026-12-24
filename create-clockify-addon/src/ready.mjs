@@ -603,11 +603,11 @@ export async function checkAddonReadiness(options = {}) {
   const directory = resolve(options.directory ?? ".");
   const checks = [];
   const told = new Set();
-  /** Give each check that has its verdict to `onCheck`. One with `found` waits for the tests of the project. */
-  const tell = () => {
+  /** Give each check that has its verdict to `onCheck`. One with `found` waits for the tests of the project, until the end. */
+  const tell = (ended = false) => {
     for (const check of checks) {
       if (options.signal?.aborted) return;
-      if (check.found || told.has(check)) continue;
+      if ((check.found && !ended) || told.has(check)) continue;
       told.add(check);
       options.onCheck?.(guided(check));
     }
@@ -756,6 +756,7 @@ export async function checkAddonReadiness(options = {}) {
       checks.push(await audit(directory, options.signal)),
     );
   options.signal?.throwIfAborted();
+  tell(true);
   return {
     directory,
     ready: checks.every((check) => check.status !== "fail"),
