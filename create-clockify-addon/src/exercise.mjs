@@ -6,6 +6,7 @@ import { memberAccess } from "./member-access.mjs";
 import { hiddenFailure, shownText, withHidden } from "./outage-pages.mjs";
 import { asks } from "./page-forms.mjs";
 import { oftenCheck, oftenMinutes, pagesCheck } from "./page-load.mjs";
+import { pageViewers } from "./page-viewers.mjs";
 import { pageUse, personIn, recordNames } from "./page-use.mjs";
 import { cloneOf } from "./planted/clone.mjs";
 import { handlerFile } from "./scopes.mjs";
@@ -236,6 +237,9 @@ export function createExercise(options) {
       for (const error of errors.slice(from)) error.expected = true;
     }
   }
+  /** The same for a visit whose time says nothing about the add-on either. */
+  const quietly = async (act) =>
+    (await expecting(() => traffic.withoutTime(act))).value;
   const nameOf = ({ route }) => `${route.method} ${route.path}`;
   const call = ({ route }, { path, query, body, raw }, person) =>
     answered(() =>
@@ -826,8 +830,6 @@ export function createExercise(options) {
    * declares for it.
    */
   async function whileFailing(name, open, { uses = [], mayBreak } = {}) {
-    const quietly = async (act) =>
-      (await expecting(() => traffic.withoutTime(act))).value;
     const asks = ({ calls }) => calls.some(({ operation }) => operation);
     let before = usual.get(name);
     // Since the last visit, a job can have stored what makes the page ask Clockify.
@@ -963,6 +965,23 @@ export function createExercise(options) {
           "This check has no answer for a call of these for a team manager, so they are not shown:",
         passed:
           "A team manager can open each page and view that the owner and a plain member can open.",
+      }),
+    );
+  }
+
+  /** What a plain member sees, when the spec records that only admins may see the result. */
+  async function viewers() {
+    const { viewers: choice } = options;
+    if (!choice) return;
+    const links = plan.slots.filter(({ type }) => type === "Link");
+    checks.push(
+      await pageViewers({
+        choice,
+        links: links.map(({ id }) => id),
+        openAll,
+        quietly,
+        traffic,
+        clock,
       }),
     );
   }
@@ -1373,6 +1392,7 @@ export function createExercise(options) {
       work();
       lists();
       await withRecentWork(managers);
+      await withRecentWork(viewers);
       await wrongInput();
       await withRecentWork(outage);
       const stored = secrets.check();

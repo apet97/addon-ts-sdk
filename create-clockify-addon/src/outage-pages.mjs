@@ -32,7 +32,7 @@ const textOf = async (response) =>
 /** The words, numbers and signs of a text. A time or a random ID keeps its number of them. */
 const wordsOf = (text) => text.match(/\w+|[^\w\s]/g) ?? [];
 /** Whether two texts have the same words, apart from the places of `changing`. */
-const sameWords = (one, other, changing = new Set()) => {
+export const sameWords = (one, other, changing = new Set()) => {
   const [a, b] = [wordsOf(one), wordsOf(other)];
   return (
     a.length === b.length &&
@@ -40,7 +40,7 @@ const sameWords = (one, other, changing = new Set()) => {
   );
 };
 /** The places of the words that differ between two texts, when both have as many words. */
-function changesOf(one, other) {
+export function changesOf(one, other) {
   const [a, b] = [wordsOf(one), wordsOf(other)];
   return new Set(
     a.length === b.length

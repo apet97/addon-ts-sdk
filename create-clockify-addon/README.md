@@ -658,6 +658,12 @@ that a tool can read. The checks are:
 - `components.managers`: each page and view for everyone opens for the owner, a
   member and a team manager. One that answers an error only to the team manager
   fails: such a person reads other records than a plain member.
+- `pages.viewers`: when the answer to `people.viewers` is `admins`, `owner` or
+  `recipients`, the check opens each page and view for everyone as a plain member.
+  One that shows the member rows of time, money or time off together with the name
+  of another person fails. One that shows only the rows or only the name is a
+  warning, because a form for everyone can offer such a choice. A page that tells
+  the member who can use it passes.
 - `links.open`: the check opens the links that the add-on made during the run as a
   person who has only the link, without a login, and fills in and sends the form of
   the page. A link page or a form that answers HTTP 500 fails, and so does a feed

@@ -13,8 +13,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   add-on now does not start and says so, and `--deploy` stops before it replaces the Worker. Migration: give the add-on
   its own host name.
 - `--check` and `--ready` find mistakes that they passed before, so a green add-on can fail: see the entries about
-  `E_OUTSIDE_ADDRESS`, `E_CALL_UNFOLLOWED`, `E_PARTIAL_UPDATE`, `E_BARE_WRITE`, `E_FIELD_EMPTY`, `actions.access` and
-  `input.wrong` under "Fixed". Each message says what to change.
+  `E_OUTSIDE_ADDRESS`, `E_CALL_UNFOLLOWED`, `E_PARTIAL_UPDATE`, `E_BARE_WRITE`, `E_FIELD_EMPTY`, `actions.access`,
+  `input.wrong`, `pages.outage` and `pages.viewers` under "Fixed". Each message says what to change.
 - `create-clockify-addon` has one generator. The first command of its README made a project without a spec, tests, a scope
   check or `verify`, so whoever took it worked without the checks of this kit. `create-clockify-addon <directory>` alone,
   or with `--runtime`, `--features`, `--schema-version` or `--plan`, now makes nothing and shows the two ways to start:
@@ -768,6 +768,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- `--ready` fails a page or a view that shows a plain member the records of other people when the spec answers
+  `people.viewers` with `admins`, `owner` or `recipients`. Only `--workflow propose` compared the two, so whoever worked
+  without a proposal got no word. The new check `pages.viewers` looks at what the page shows the member: a page for
+  everyone that says who can use it passes.
 - `--ready` finds a page that hides the failure of one read after another one succeeded, such as a page that shows 0.00
   hours for each person whose entries it could not read. `pages.outage` let all calls fail together, so the page
   stopped at its first read, and the check said that no page answers as if the workspace had no records. It now lets the

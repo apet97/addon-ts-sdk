@@ -119,6 +119,8 @@ export const readinessGuidance = {
   "components.access": checklist + "#testing-on-multiple-environments",
   "components.managers":
     "local check: a team manager can open what the owner and a member can",
+  "pages.viewers":
+    "local check: a member sees no result that the spec keeps for admins",
   "tests.routes": "local check: a written test checks each view and action",
   "routes.success": "local check: each view and action answers with success",
   "pages.buttons":

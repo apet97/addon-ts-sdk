@@ -54,6 +54,7 @@ async function exercise({
   entries = [],
   rows = [],
   feed,
+  viewers,
 }: {
   slots?: { id: string }[];
   feed?: Answer;
@@ -67,6 +68,8 @@ async function exercise({
   /** The time entries of the workspace, and what Clockify answers to every call. */
   entries?: Entry[];
   rows?: object[] | ((entries: readonly Entry[], now: number) => object[]);
+  /** Who may see the result, as the spec records it. */
+  viewers?: string;
 }) {
   const directory = await mkdtemp(join(tmpdir(), "exercise-"));
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
@@ -90,7 +93,7 @@ async function exercise({
     state: {
       projects: [{ id: project }],
       tags: [{ id: "00000000000000000000aa02" }],
-      users: [{ id: "00000000000000000000aa04", roles: [] }],
+      users: [{ id: "00000000000000000000aa04", name: "Olga", roles: [] }],
       entries,
       approvals: [],
     },
@@ -134,6 +137,7 @@ async function exercise({
     },
     exampleDeliveries,
     addPeople,
+    viewers,
     isWrite: () => false,
     sendRoute: async (path: string, { body, raw, role }: Omit<Sent, "path">) =>
       answer({ path, body, raw, role }, clockify),
@@ -555,6 +559,50 @@ it("fails a page and a view that a team manager cannot open and a plain member c
   );
   // Another check names a page that no member can open.
   expect((await managers(["member", "team_manager"])).status).toBe("pass");
+});
+
+it("fails a page that shows a member the records of others when only admins may see them", async () => {
+  const seen = async (show: Answer, viewers = "admins") =>
+    (
+      await exercise({
+        page: async (sent, clockify) =>
+          new Response(
+            `Request ${crypto.randomUUID()} ${await (await show(sent, clockify)).text()}`,
+          ),
+        rows: [{ name: "Olga" }],
+        viewers,
+      })
+    ).found("pages.viewers");
+  const reads =
+    (operation: string, line: (name: string) => string): Answer =>
+    async (_, clockify) => {
+      const answer = await clockify(`https://api.example/v1/${operation}`);
+      const rows = answer.ok ? ((await answer.json()) as { name: string }[]) : [];
+      return new Response(rows.map(({ name }) => line(name)).join());
+    };
+  const report = reads("reports.summary", (name) => `${name} 7.50`);
+  for (const viewers of ["admins", "owner", "recipients"])
+    expect(await seen(report, viewers), viewers).toMatchObject({
+      status: "fail",
+      message: expect.stringContaining("GET /components/panel (reports.summary)"),
+    });
+  // A page for everyone answers a member, and says there who can use it.
+  const closed: Answer = (sent, clockify) =>
+    sent.role === "member" ? new Response("Ask an admin.") : report(sent, clockify);
+  expect((await seen(closed)).status).toBe("pass");
+  expect((await seen(reads("projects.list", () => "Website"))).status).toBe("pass");
+  // Somebody has to look whether these belong to the result.
+  const own = await seen(reads("timeEntries.listForUser", () => "7.50"));
+  expect(own).toMatchObject({
+    status: "warn",
+    message: expect.stringContaining("(timeEntries.listForUser)"),
+  });
+  const names = await seen(reads("users.list", (name) => `<option>${name}</option>`));
+  expect(names).toMatchObject({
+    status: "warn",
+    message: expect.stringContaining("(the name of another person)"),
+  });
+  expect((await seen(report, "everyone")).status).toBe("skip");
 });
 
 it("tries what only a team manager makes a page read while Clockify fails", async () => {

@@ -480,6 +480,7 @@ export async function main(load, output, again) {
         directory,
         fixtures,
         exampleDeliveries,
+        viewers: spec.decisions?.["people.viewers"]?.choice,
         sends: Object.values(spec.outside ?? {}).some(({ sends }) => sends),
         isWrite: (operation) => findOperation(operation)?.effect !== "read",
         links: {
