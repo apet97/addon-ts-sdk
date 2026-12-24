@@ -69,8 +69,12 @@ const insteadOf = {
   PORT: "A handler does not need it.",
 };
 
-/** Whether a source file works with files, so a variable that it reads can say where the add-on keeps its data. */
-export const usesFiles = (ts, source) =>
+/**
+ * Whether a variable says where the add-on keeps its data: it has the name of a place, and the source file that reads it
+ * works with files. The same file can read the address or the key of a service.
+ */
+export const namesOwnFiles = (ts, source, name = "") =>
+  /(?:^|_)(?:DIR|DIRECTORY|FOLDER|FILE|PATH)$/.test(name) &&
   source.statements.some(
     (statement) =>
       ts.isImportDeclaration(statement) &&

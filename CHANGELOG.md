@@ -782,8 +782,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   changed.
 - `npm run planted` missed the bugs `start` and `end` for a period with an edge that is not a whole second, such as
   23:59:59.999. No entry of Clockify can lie there, so no test could notice them.
-- The message of `E_VARIABLE_UNDECLARED` for a file that also uses `node:fs` says that data belongs in `ctx.storage` or
-  `ctx.db`, which need no variable. The skill has a page about acting at an exact time, `exact-time.md`.
+- The message of `E_VARIABLE_UNDECLARED` for a folder or a file of the add-on's own data, such as `DATA_DIR`, says that
+  data belongs in `ctx.storage` or `ctx.db`, which need no variable. The skill has a page about acting at an exact time, `exact-time.md`.
 - `npm run planted` gave `E_PLANTED_UNSTABLE` by chance for an add-on that sends several new records at once, because the
   emulator counts its new IDs and either record could get the first one. The check now names a new record by what the
   add-on sent. A row that stores the ID of the wrong record still counts as an effect.

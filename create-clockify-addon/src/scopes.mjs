@@ -23,8 +23,8 @@ import { droppedStart, onSchedule } from "./job-starts.mjs";
 import { olderTimers } from "./older-timers.mjs";
 import {
   outsideFinding,
+  namesOwnFiles,
   outsideReader,
-  usesFiles,
   readFinding,
 } from "./outside-calls.mjs";
 import { pageFindings } from "./page-checks.mjs";
@@ -1253,7 +1253,8 @@ function analyse(ts, directory, catalog, library = false) {
           at: where(seen.node ?? node),
           reason: seen.escape && escapeReason(node, seen.escape),
           files:
-            seen.kind === "variable" && usesFiles(ts, node.getSourceFile()),
+            seen.kind === "variable" &&
+            namesOwnFiles(ts, node.getSourceFile(), seen.name),
         });
       // An import runs none of the functions that it names. The code that uses the name does.
       if (ts.isImportDeclaration(node)) return;

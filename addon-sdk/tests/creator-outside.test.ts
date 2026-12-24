@@ -137,7 +137,7 @@ describe("a call outside Clockify that the spec does not declare", () => {
         {},
         `import { writeFileSync } from "node:fs";
 export const save = (text: string) => writeFileSync(\`\${process.env.STATE_FOLDER}/state.json\`, text);
-export const send = (to: string) => Promise.resolve(to);
+export const send = (to: string) => Promise.resolve(to + String(process.env.BOARD_API_KEY));
 `,
       );
       const { findings } = await checkAddonScopes({ directory });
@@ -149,6 +149,9 @@ export const send = (to: string) => Promise.resolve(to);
       expect(about("STATE_FOLDER")).toContain("ctx.db");
       expect(about("STATE_FOLDER")).toContain("`variables`");
       expect(about("MAIL_KEY")).not.toContain("ctx.storage");
+      // The key of a service in the same file.
+      expect(about("BOARD_API_KEY")).not.toContain("ctx.storage");
+      expect(about("BOARD_API_KEY")).toContain("`outside.<id>.variables`");
     },
     timeoutMs,
   );
