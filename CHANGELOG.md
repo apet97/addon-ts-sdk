@@ -768,6 +768,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- A component type or webhook event that an older `schemaVersion` does not have is refused with its place in
+  `addon.spec.json`, the version and the way out. The refusal was `/components/1/type must be equal to one of the allowed
+values`, a place in the generated manifest.
 - `npm run planted`, `npm run verify` and `npm run ready` of a PostgreSQL project leave no schema in the test database.
   At a time limit or a signal they kill the tests that run, and such a test drops nothing, so each `npm run verify` left
   some. The run now notes each schema that its tests make, and drops what is left at its end.

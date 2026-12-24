@@ -149,6 +149,32 @@ describe("the events that a spec must receive", () => {
     ).toContain("set schemaVersion to 1.5 or later");
   });
 
+  it("names the webhook or component whose value an older manifest schema does not have", () => {
+    const refused = (rest: object) => refusal({}, { webhooks: undefined, ...rest });
+    // The first webhook has two events, so the place in the manifest is not the place in the spec.
+    const webhooks = {
+      entries: { events: [...wholeStory] },
+      expenses: { events: "EXPENSE_CREATED" },
+    };
+    const components = {
+      home: { type: "sidebar", label: "Home" },
+      fix: { type: "timeentries.action.uiblocks", label: "Fix" },
+    };
+    expect(refused({ webhooks, schemaVersion: "1.3" })).toMatchObject({
+      code: "E_SPEC_SCHEMA",
+      item: "webhooks.expenses.events",
+      reason: expect.stringContaining("Manifest schema 1.3 does not have EXPENSE_CREATED."),
+    });
+    expect(refused({ components, schemaVersion: "1.5" })).toMatchObject({
+      code: "E_SPEC_SCHEMA",
+      item: "components.fix.type",
+      reason: expect.stringMatching(
+        /1\.5 does not have timeentries\.action\.uiblocks\. Remove schemaVersion/,
+      ),
+    });
+    expect(refused({ webhooks, components })).toBeUndefined();
+  });
+
   it(
     "takes a reason for an event that is left out, shows it in the proposal and refuses one that nothing needs",
     async () => {
