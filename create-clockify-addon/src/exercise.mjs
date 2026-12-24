@@ -3,7 +3,7 @@ import { minutesOf } from "./cron.mjs";
 import { jobsEnded } from "./job-runs.mjs";
 import { linkRequest, newestLinks, openLinks } from "./link-pages.mjs";
 import { memberAccess } from "./member-access.mjs";
-import { hiddenFailure, withHidden } from "./outage-pages.mjs";
+import { hiddenFailure, shownText, withHidden } from "./outage-pages.mjs";
 import { asks } from "./page-forms.mjs";
 import { oftenCheck, oftenMinutes, pagesCheck } from "./page-load.mjs";
 import { pageUse, personIn, recordNames } from "./page-use.mjs";
@@ -47,7 +47,7 @@ const unique = (items) => [...new Set(items)];
 
 /** What a reply says, in a few words. */
 async function reason(response) {
-  const text = await response.text();
+  const text = await shownText(response);
   let said = text;
   try {
     const body = JSON.parse(text);
@@ -56,7 +56,7 @@ async function reason(response) {
     );
     said = body.message ?? body.reason ?? body.error ?? (join(fields) || text);
   } catch {
-    // Not JSON: the text itself is the answer.
+    // Not JSON: the text itself is the answer, for a page the one that a person reads.
   }
   return String(said)
     .replace(token, "[token]")

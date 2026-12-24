@@ -17,15 +17,17 @@ export function withoutRows(answer) {
   );
 }
 
-/** The text that a person reads on a page, or the whole answer of a view. An answer without success has none. */
-async function textOf(response) {
-  if (!response.ok) return undefined;
+/** The text that a person reads on a page, or the whole answer of a view. */
+export async function shownText(response) {
   const body = await cloneOf(response).text();
   if (!response.headers.get("content-type")?.startsWith("text/html"))
     return body;
   const texts = [...partsOf(body)].map(({ text = " " }) => text);
   return texts.join("").replace(/\s+/g, " ").trim();
 }
+/** The same of an answer with success, or undefined. */
+const textOf = async (response) =>
+  response.ok ? shownText(response) : undefined;
 
 /** The words, numbers and signs of a text. A time or a random ID keeps its number of them. */
 const wordsOf = (text) => text.match(/\w+|[^\w\s]/g) ?? [];

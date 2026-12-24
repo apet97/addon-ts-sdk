@@ -33,7 +33,7 @@ function attributesOf(text) {
 /** The tags and texts of a page in their order: `{ start, attributes }`, `{ end }` or `{ text }`. */
 export function* partsOf(html) {
   const tags =
-    /<!--[\s\S]*?-->|<(\/?)([a-z][\w:-]*)((?:[^>=]|=(?!\s*["'])|=\s*"[^"]*"|=\s*'[^']*')*)>/gi;
+    /<!--[\s\S]*?-->|<![a-z][^>]*>|<(\/?)([a-z][\w:-]*)((?:[^>=]|=(?!\s*["'])|=\s*"[^"]*"|=\s*'[^']*')*)>/gi;
   let at = 0;
   for (let found = tags.exec(html); found; found = tags.exec(html)) {
     const [, end, tag, inside] = found;

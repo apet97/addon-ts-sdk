@@ -424,6 +424,15 @@ it("fails a page and a view that a team manager cannot open and a plain member c
   expect(wrong.message).toContain("GET /components/panel (403 Ask a workspace admin.)");
   expect(wrong.message).toContain("GET /views/team (403 Ask a workspace admin.)");
   expect((await managers([])).status).toBe("pass");
+  // The kit answers with a whole document. The report has the words of it, not its tags.
+  const document: Answer = ({ role }) =>
+    new Response(
+      '<!doctype html><html lang="en"><head><style>p { margin: 0 }</style></head><body><h1>No access</h1><p>Ask an admin.</p></body></html>',
+      { status: role === "team_manager" ? 403 : 200, headers: { "content-type": "text/html" } },
+    );
+  expect((await exercise({ page: document })).found("components.managers").message).toContain(
+    "GET /components/panel (403 No access Ask an admin.)",
+  );
   // Another check names a page that no member can open.
   expect((await managers(["member", "team_manager"])).status).toBe("pass");
 });
