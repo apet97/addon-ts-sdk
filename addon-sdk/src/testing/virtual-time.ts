@@ -82,7 +82,8 @@ interface WaitOptions {
   readonly ref?: boolean;
 }
 
-function builtin<T>(name: string): T {
+/** A module of Node, for a file that a Worker can load too. */
+export function builtin<T>(name: string): T {
   const { process } = globalThis as {
     process?: { getBuiltinModule?: (name: string) => unknown };
   };

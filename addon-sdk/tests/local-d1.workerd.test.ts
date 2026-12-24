@@ -1,5 +1,9 @@
+import { once } from "node:events";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { text } from "node:stream/consumers";
 import { convertV4MiniflareOptions, Miniflare } from "miniflare";
-import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeEach, describe, expect, it, onTestFinished } from "vitest";
 import { createD1Database, migrate, sql, type D1DatabaseLike } from "../src/stores/d1";
 import { localD1, localD1Options } from "../src/testing";
 import { projectionRowTests } from "./projection-rows";
@@ -58,12 +62,15 @@ projectionRowTests(async () => createD1Database(localD1(runtime)));
 
 it("makes one request for each query and for each batch, and runs the stores of the kit", async () => {
   let requests = 0;
-  const d1 = localD1({
-    dispatchFetch: (url, init) => {
-      requests++;
-      return runtime.dispatchFetch(url, init);
-    },
-  });
+  const counter = createServer(async (request, response) => {
+    requests++;
+    const answer = await fetch(await runtime.ready, { method: "POST", body: await text(request) });
+    response.end(await answer.text());
+  }).listen(0, "127.0.0.1");
+  onTestFinished(() => void counter.close().closeAllConnections());
+  await once(counter, "listening");
+  const { port } = counter.address() as AddressInfo;
+  const d1 = localD1({ ready: Promise.resolve(new URL(`http://127.0.0.1:${port}`)) });
   await d1.prepare("SELECT ? AS n").bind(1).all();
   expect(requests).toBe(1);
   await d1.batch([d1.prepare("SELECT 1"), d1.prepare("SELECT ?").bind(2)]);

@@ -598,7 +598,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   file; delete it and run `npm run regenerate` to get the new one.
 - `@apet97/clockify-addon-sdk/testing` exports `fillWorkspace` and `exampleDeliveries`, which both use.
 - `checkInvariants` takes about a third of the time in a D1 project. The generated tests and `--ready` open the database
-  with `localD1` of `@apet97/clockify-addon-sdk/testing`, which is new and sends Miniflare one request for each query.
+  with `localD1` of `@apet97/clockify-addon-sdk/testing`, which is new and sends workerd one request for each query,
+  about five times as fast as Miniflare's `dispatchFetch`.
   D1's own limits still apply. Replace the function `database` in an older `tests/invariants.test.ts` to use it.
 - `parseForm` throws `FormError` for an input that is not an object, so an action answers a body without a JSON
   object with 400 instead of 500. It threw a `TypeError`.
