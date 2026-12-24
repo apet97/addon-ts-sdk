@@ -432,6 +432,38 @@ test("a series of every second week that moves by one week makes no second entry
   ]);
 });
 
+for (const [how, rule, day] of [
+  ["has one more meeting", "FREQ=WEEKLY;COUNT=2", "2026-12-14"],
+  ["comes every 6 weeks", "FREQ=WEEKLY;INTERVAL=6", "2027-01-18"],
+  ["comes every 3 months", "FREQ=MONTHLY;INTERVAL=3", "2027-03-07"],
+] as const)
+  test(`the next meeting is a new entry when a series that ${how} cancels the one that waits for the person`, async (t) => {
+    const { loss, transport } = losing("POST");
+    const review = (...more: string[]) =>
+      event(
+        "s@x",
+        "Acme review",
+        "20261207T090000",
+        "20261207T100000",
+        `RRULE:${rule}`,
+        ...more,
+      );
+    const world = await open(t, { calendar: [review()], transport });
+    loss.on = true;
+    await world.accept();
+    loss.on = loss.blind = false;
+    await world.edit({ description: "Acme review with Ann" });
+    world.events = [review("EXDATE:20261207T090000")];
+    assert.deepEqual(notes(await world.page(`day=${day}&span=week`)), [
+      `${day} New entry.`,
+    ]);
+    await world.accept(day);
+    assert.deepEqual(world.times(), [
+      "2026-12-07T09:00 10:00 Acme review with Ann",
+      `${day}T09:00 10:00 Acme review`,
+    ]);
+  });
+
 test("a change that lost its answer is one of the add-on and not of the person", async (t) => {
   const { loss, transport } = losing("PUT");
   const world = await open(t, {

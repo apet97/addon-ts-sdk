@@ -761,6 +761,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- `calendar-import`: the next meeting of a series is a new entry again when the calendar cancelled the one before it,
+  whose entry nobody knows about because the answer of Clockify was lost. For a series that is rare or has one other
+  meeting left, the page said about the next meeting that its entry is uncertain or that it moves, and brought no
+  entry in.
 - A person picks an export by its name in the shape `scheduled-export` to renew its address or to remove it, as in
   data-feeds. They copied a 36-character ID from the table into a field, and the ID of the wrong row stops the nightly
   export of another tool. The forms are there only when an export is, and the answers say export and not feed.

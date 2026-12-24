@@ -292,5 +292,11 @@
     "file": "src/handlers/components.calendar.ts",
     "from": "tasks.get(entry.taskId) ??",
     "to": "tasks.get(entry.start) ??"
+  },
+  {
+    "bug": "an add-on that ties the next meeting of a series to a cancelled one",
+    "file": "src/lib/series.ts",
+    "from": " || isPlanned(part, original)",
+    "to": ""
   }
 ]
