@@ -1767,6 +1767,7 @@ run local:new`. Before, it named an `npx` command for packages that npm does not
   again.
 - `create-clockify-addon --check` reports `E_BARE_WRITE` in the `changed` handler of a projection too. Clockify sends its
   delivery again after an error, as for a webhook, so such an add-on made an expense twice without a word from the check.
+  The same holds for a link with `feed` and `submit`: the system that calls it calls again when it gets no 2xx.
 - `--check` reads a query that the code builds in steps (`let text = "SELECT …"; text += " WHERE workspace_id = ?"`) with
   the steps before its use. It read only the first one, so it refused a right query with `E_ROWS_UNSCOPED`. A query that
   gets its `workspace_id` only in an `if`, or loses it in a later step, is a finding.

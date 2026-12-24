@@ -1782,7 +1782,7 @@ function scopeFindings(
  * nobody reads although an open run can refuse it (`// start-unread: <reason>`), an update that resets what its body
  * leaves out (`// partial-update: <reason>`), a CSV file that the code writes without `csv` (`// raw-csv: <reason>`),
  * a list of which the code reads only the first page
- * (`// first-page: <reason>`), a write of a job or a webhook that Clockify applies again each time that it comes
+ * (`// first-page: <reason>`), a write of a job, a webhook or a feed that Clockify applies again each time that it comes
  * (`// bare-write: <reason>`), and a write that a helper sends again and that the code does not show
  * (`// stale-resend: <reason>`). The result lists the accepted ones as escapes.
  * So is a handler that nobody wrote: it still has the code of the generated stub.

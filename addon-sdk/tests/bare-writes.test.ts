@@ -271,6 +271,50 @@ export default handler;
     expect(await found("await writeOnce(book);")).toEqual([]);
   });
 
+  it("rejects one in the submit of a feed, which another system sends again, and accepts it in a form", async () => {
+    const link = { submit: true, uses: ["expenses.create"] };
+    const directory = await jobAddon(uses, {
+      links: { deals: { ...link, feed: true }, client: { ...link, title: "Your expenses" } },
+    });
+    const found = async (id: string, body: string) => {
+      await writeFile(
+        join(directory, `src/handlers/${id}.ts`),
+        `import { writeOnce } from "@apet97/clockify-addon-sdk/define";
+import type { LinkSubmitHandler } from "../generated/handlers.js";
+void writeOnce;
+const handler: LinkSubmitHandler<"${id}"> = async (ctx) => {
+  const book = () =>
+    ctx.clockify.expenses.create({ userId: "${person}", date: "2026-12-16T00:00:00Z", categoryId: "${policyId}", projectId: "${policyId}", amount: 5 });
+  ${body}
+  return { ok: true };
+};
+export default handler;
+`,
+      );
+      const { findings } = await checkAddonScopes({ directory });
+      return findings.filter(({ code }) => code === "E_BARE_WRITE");
+    };
+    // A person sends the form of a page, and nobody repeats it.
+    expect(await found("links.client.submit", "await book();")).toEqual([]);
+    const at = "src/handlers/links.deals.submit.ts:6";
+    expect(await found("links.deals.submit", "await book();")).toEqual([
+      {
+        code: "E_BARE_WRITE",
+        item: "links.deals",
+        operation: "expenses.create",
+        at,
+        message:
+          `links.deals sends expenses.create at ${at} without writeOnce, and Clockify applies this write again each time that ` +
+          "it comes. The sender calls again when it gets no 2xx, and can send the same call twice, so a lost answer or a later " +
+          "error makes the change twice. Insert a row with a unique key (ON CONFLICT DO NOTHING) and start a job: then a call " +
+          `that comes again, or a second one at the same time, adds no second write. In the job: ${newRecord} This check also ` +
+          "accepts writeOnce in the handler, but that helps only when an answer is lost. If a repeat does no harm here, write " +
+          "a // bare-write: <reason> comment above the line.",
+      },
+    ]);
+    expect(await found("links.deals.submit", "await writeOnce(book);")).toEqual([]);
+  });
+
   it("judges a shared function by what the job does with it, and leaves an action alone", async () => {
     const directory = await jobAddon(uses, {
       actions: { give: { calledBy: "A script of the team.", accessLevel: "ADMINS", uses } },
