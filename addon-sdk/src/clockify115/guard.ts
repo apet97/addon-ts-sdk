@@ -294,6 +294,9 @@ export interface BridgeGuardOptions {
   readonly repeatFence?: () => Promise<void>;
 }
 
+/** The requests of a guard that only read. Some, such as the reports, are a POST, so the method does not tell. */
+export const readRequests = new WeakSet<object>();
+
 const loadOperations = /* @__PURE__ */ once(() => import("@apet97/clockify115-sdk/operations"));
 
 async function isRead(operation: string): Promise<boolean> {
@@ -390,6 +393,7 @@ export function createBridgeGuard({
       path,
       workspaceId,
     );
+    if (!route.write) readRequests.add(request);
     const send = async () => {
       if (route.write) await refuseKnownInput(route.operation, request);
       const record = route.write ? await unnamedRecord(route.operation, request) : undefined;

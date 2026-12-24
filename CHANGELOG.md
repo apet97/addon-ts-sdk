@@ -768,6 +768,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- A page, view, action, link or feed answers after 25 seconds when Clockify accepts a read and never answers it. The
+  frame stayed blank for three minutes, the client's own limit, before the page said that Clockify did not answer. This
+  holds for the reports and other reads that are a POST too. A single read that takes longer than 25 seconds now fails
+  there: start a job for it. A write is not cut off, and neither are the calls of jobs and webhooks.
 - After a crash, the next attempt of Clockify handles the webhook that was running. A delivery kept the turn of its record
   for 60 seconds, but Clockify sends it again after 18 to 61 seconds and then only 11 minutes later. So the data of the
   record stayed old for those minutes, and a newer change of it was accepted and not handled. The turn now lasts 15
