@@ -911,6 +911,8 @@ values`, a place in the generated manifest.
   "Ready", and the build then deleted `addon-sdk/dist` and stopped.
 - The spec in the skill's recipe for hosted settings declares the operations that its handler calls. The copied recipe did
   not compile, and `--check` refused it. The recipe also says where the file is that the handler imports.
+- The planted bugs of a PostgreSQL project name each schema that they could not drop at the end, with the statement that
+  drops it and the reason. They said nothing, and one schema that a session still held kept all the others there too.
 - `--workflow verify` removes the folder of its invariants run also when the signal that stops it arrives while the file in
   that folder is written. It sometimes ended with `ENOTEMPTY` and exit code 1.
 - A Hebrew or Arabic name no longer pulls a number to its other side. In a line such as `<name>, 15 Dec 2026` a
