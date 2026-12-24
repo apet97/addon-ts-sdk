@@ -645,13 +645,24 @@ function analyse(ts, directory, catalog, library = false) {
     return name === "amount" && isReportRow(row) ? name : undefined;
   }
   /**
-   * Whether the code takes `_id` of the same row where `id` is missing: `row._id ?? row.id`, a choice between the two, or
-   * a pattern with both. A comparison or an object that only names `_id` beside it does not.
+   * Whether the code takes `_id` of the same row where `id` is missing: `row._id ?? row.id`, a choice between the two,
+   * `{ id = row._id }`, or a pattern with both. A comparison or an object that only names `_id` beside it does not.
    */
   function takesRealId(node) {
+    /** The text of the row, which a pattern does not name in its elements. */
+    const row = node.expression && bare(ts, node.expression).getText();
+    const reads = (part) =>
+      ts.isConditionalExpression(part)
+        ? reads(part.whenTrue) || reads(part.whenFalse)
+        : (memberName(ts, part) === "_id" &&
+            [undefined, bare(ts, part.expression).getText()].includes(row)) ||
+          Boolean(ts.forEachChild(part, reads));
     if (ts.isBindingElement(node))
-      return node.parent.elements.some(
-        (element) => elementName(ts, element) === "_id",
+      return (
+        Boolean(node.initializer && reads(node.initializer)) ||
+        node.parent.elements.some(
+          (element) => elementName(ts, element) === "_id",
+        )
       );
     const { BarBarToken, QuestionQuestionToken } = ts.SyntaxKind;
     const isPart = (child, { operatorToken, condition }) =>
@@ -661,13 +672,6 @@ function analyse(ts, directory, catalog, library = false) {
     let whole = node;
     while (wraps(ts, whole.parent) || isPart(whole, whole.parent))
       whole = whole.parent;
-    const row = bare(ts, node.expression).getText();
-    const reads = (part) =>
-      ts.isConditionalExpression(part)
-        ? reads(part.whenTrue) || reads(part.whenFalse)
-        : (memberName(ts, part) === "_id" &&
-            bare(ts, part.expression).getText() === row) ||
-          Boolean(ts.forEachChild(part, reads));
     return reads(whole);
   }
   /** The report row whose `id` a node reads, if it does. */

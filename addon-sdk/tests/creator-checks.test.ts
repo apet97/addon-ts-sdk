@@ -282,6 +282,10 @@ export default handler;
       expect(
         await found(`  for (const group of groups) ids.push(group._id ?? group.id, group.name);
   ids.push(groups.map(({ _id, id }) => _id ?? id));
+  ids.push(rows.map((row) => {
+    const { id = row["_id"] } = row;
+    return id;
+  }));
   ids.push(groups.map((group) => String((group._id as unknown) ?? group.id ?? "")));
   ids.push(groups.map((group) => (group._id ? group._id : group.id)));
   const clients = groups.map(({ _id, name }) => ({ id: _id, name }));
