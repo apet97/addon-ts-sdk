@@ -2,9 +2,9 @@ import { bare, memberName } from "./syntax.mjs";
 
 /** The operations that write an expense. Its `amount` is the only money field that Clockify takes in major units. */
 const expenseWrites = ["expenses.create", "expenses.update"];
-/** The functions that give the amount of their argument again. */
+/** The functions that give the amount of one of their arguments again. */
 const sameAmount =
-  /^(?:Number|(?:Number\.)?parseFloat|expenseAmountToWire|round|Math\.(?:ceil|floor|round|trunc))$/;
+  /^(?:Number|(?:Number\.)?parseFloat|expenseAmountToWire|round|Math\.(?:ceil|floor|max|min|round|trunc))$/;
 
 /** What the stub of a handler says below the call of such an operation. */
 export const expenseNote = (operation) =>

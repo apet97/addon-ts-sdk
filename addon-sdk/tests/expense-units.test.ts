@@ -52,6 +52,7 @@ describe("the check of the amount of an expense", { timeout: 300_000 }, () => {
       ],
       [book("Number((allowance * 100).toFixed(0))")],
       [book("+(allowance * 100).toFixed(0)")],
+      [book("Math.max(0, allowance * 100)")],
       // The same mistake through a name, a function of the project, a spread and a write that is sent again.
       [`const cents = Math.round(allowance * 100);\n  ${book("cents")}`],
       [book("inCents(allowance)"), "const inCents = (value: number) => Math.round(value * 100);"],
