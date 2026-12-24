@@ -321,7 +321,9 @@ A column that counts by itself needs its next number set with `setval` afterward
 **To D1:** change `runtime` and `store`, and regenerate. Fill the empty D1 database before the first deploy, and give the deploy your `ADDON_KEY`:
 
 ```bash
-sqlite3 addon.sqlite .dump | grep -vE '^(PRAGMA|BEGIN TRANSACTION|COMMIT)' > dump.sql
+sqlite3 addon.sqlite '.schema --nosys' > dump.sql   # the tables and indexes first, for the foreign keys
+sqlite3 addon.sqlite '.dump --data-only --newlines' |
+  grep -vxE 'PRAGMA foreign_keys=OFF;|BEGIN TRANSACTION;|COMMIT;' >> dump.sql
 wrangler d1 create <database>            # write its ID to wrangler.toml
 wrangler d1 execute <database> --remote --file dump.sql
 ADDON_KEY=<the present key> npm run deploy

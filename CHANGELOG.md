@@ -768,6 +768,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - The deployment guide says how to make a backup, and how to restore one with SQLite after a crash. A copy of the file of
   a running add-on lacks the newest rows or all of them, and a backup put beside the old `addon.sqlite-wal` got the old
   rows back or was malformed.
+- The commands that the deployment guide gives for the move from SQLite to D1 import an add-on with managed settings, and
+  text with line breaks. D1 refused both with an error and imported nothing.
 - `required-fields-audit` remembers a deleted entry for four days. It forgot one after a day, so the last repeat of an old
   change, which Clockify documents 72 hours after the third, put the deleted entry back on the list. The guides name the
   four documented repeats instead of 24 hours.
