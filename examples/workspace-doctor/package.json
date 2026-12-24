@@ -17,7 +17,7 @@
         "tests/addon.e2e.test.ts": "38801c95945f2e03",
         "tests/twin.ts": "b25e89758ac1c946",
         "tests/routes.test.ts": "f912045ca60274e2",
-        "tests/answers.test.ts": "bb1e28291dd5124a",
+        "tests/answers.test.ts": "bcd54644382f42cc",
         "src/handlers/actions.diagnose.ts": "ba227bcc9060be7b",
         "src/handlers/components.doctor.ts": "97cdc6a0c1f8ff82"
       },

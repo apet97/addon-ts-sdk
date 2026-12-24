@@ -89,10 +89,11 @@ const iso = (at: number) => new Date(at).toISOString().replace(".000Z", "Z");
  * A person without entries, and entries of two people around `day` (YYYY-MM-DD), in a time zone 14 hours ahead of UTC. An entry starts at the first
  * instant of every day, in that zone and in UTC, so also at both ends of each day, week and month. All have different
  * lengths, and some lack a description, a project and a tag and are not billable. On `day` there are also a running
- * timer, a break, a holiday and time off. In both zones it is `day` now. From the first Monday on, the owner has
+ * timer, a break, a holiday and time off. It is `hour` o'clock on `day` now, at 18:30 without it. Then it is `day` in UTC
+ * too. Before 14 o'clock it is still the day before there, so an add-on that takes today from UTC shows another day. From the first Monday on, the owner has
  * time off for two halves of a day, twice for hours of one day, and for hours of three days.
  */
-export function edgeWorkspace(day: string): EdgeWorkspace {
+export function edgeWorkspace(day: string, hour = 18.5): EdgeWorkspace {
   const midnight = Date.parse(`${day}T00:00:00Z`) - AHEAD;
   const at = (hours: number) => midnight + hours * HOUR;
   const entries: EdgeEntry[] = [];
@@ -143,9 +144,9 @@ export function edgeWorkspace(day: string): EdgeWorkspace {
   add(at(15.75), 13, { type: "BREAK", billable: false });
   add(at(16.25), 17, { type: "HOLIDAY", billable: false });
   add(at(16.75), 19, { type: "TIME_OFF", billable: false });
-  add(at(17.5), null);
+  add(at(hour - 1), null);
   return {
-    now: iso(at(18.5)),
+    now: iso(at(hour)),
     timeZone: TIME_ZONE,
     seed: {
       users: [idle],

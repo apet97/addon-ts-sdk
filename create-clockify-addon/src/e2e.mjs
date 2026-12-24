@@ -483,6 +483,7 @@ export const recordedAnswers = answersTest + ".snapshot";
 export function answerTests(requests, jobs) {
   return `import {existsSync} from "node:fs";
     import {test, type TestContext} from "node:test";
+    import {isDeepStrictEqual} from "node:util";
     import {edgeWorkspace, everyAnswer, type AnswerRequest} from "@apet97/clockify-addon-sdk/testing";
     import {startTwin} from "./twin.js";
 
@@ -493,8 +494,13 @@ export function answerTests(requests, jobs) {
 
     async function unchanged(t:TestContext, request:AnswerRequest) {
       if (!recorded) return t.skip("no recorded answers: run npm run answers");
-      t.assert.snapshot(await everyAnswer(
-        transport => startTwin(t, {...edgeWorkspace(${JSON.stringify(answerDay)}), transport}), request${jobs ? ", {jobs:true}" : ""}));
+      const answersAt = (hour:number) => everyAnswer(
+        transport => startTwin(t, {...edgeWorkspace(${JSON.stringify(answerDay)}, hour), transport}), request${jobs ? ", {jobs:true}" : ""});
+      const evening = await answersAt(18.5);
+      t.assert.snapshot(evening);
+      // At 08:30 the day is the same there and still the day before in UTC. A figure of "today" must be about the same day.
+      const morning = await answersAt(8.5);
+      t.assert.snapshot(isDeepStrictEqual(morning, evening) ? "the same at 08:30" : {"at 08:30":morning});
     }
 
     ${requests.map(({ name, request }) => `test(${JSON.stringify(name)}, t => unchanged(t, ${JSON.stringify(request)}));`).join("\n")}`;

@@ -19,6 +19,10 @@ exports[`POST /actions/backfill 1`] = `
 }
 `;
 
+exports[`POST /actions/backfill 2`] = `
+"the same at 08:30"
+`;
+
 exports[`page /components/ledger 1`] = `
 {
   "owner": {
@@ -38,4 +42,8 @@ exports[`page /components/ledger 1`] = `
     ]
   }
 }
+`;
+
+exports[`page /components/ledger 2`] = `
+"the same at 08:30"
 `;

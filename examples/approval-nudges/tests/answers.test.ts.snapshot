@@ -15,6 +15,10 @@ exports[`POST /actions/connect 1`] = `
 }
 `;
 
+exports[`POST /actions/connect 2`] = `
+"the same at 08:30"
+`;
+
 exports[`POST /actions/switch 1`] = `
 {
   "owner": {
@@ -33,6 +37,10 @@ exports[`POST /actions/switch 1`] = `
     }
   }
 }
+`;
+
+exports[`POST /actions/switch 2`] = `
+"the same at 08:30"
 `;
 
 exports[`page /components/reminders 1`] = `
@@ -73,6 +81,56 @@ exports[`page /components/reminders 1`] = `
       "Reminders",
       "Only an owner or admin of the workspace can use this."
     ]
+  }
+}
+`;
+
+exports[`page /components/reminders 2`] = `
+{
+  "at 08:30": {
+    "owner": {
+      "status": 200,
+      "body": [
+        "Reminders",
+        "Reminders",
+        "Slack is not connected, so nobody gets a reminder.",
+        "From 9:00 to 12:00 on the person's own clock, the add-on writes in Slack: on Monday to everybody who has not submitted the timesheet of last week, on Wednesday to the managers of open timesheets. Sent this week: 0 on Monday, 0 on Wednesday.",
+        "No reminder this week",
+        "Day",
+        "Person",
+        "Reason",
+        "Monday 2026-06-01",
+        "Mock User",
+        "Not sent to Slack.",
+        "Single people",
+        "Person (required)",
+        "Idle User",
+        "Mock User",
+        "Other User",
+        "Reminders (required)",
+        "[reminders: off]",
+        "off",
+        "on",
+        "Save",
+        "Slack",
+        "Bot token of your Slack app",
+        "Status: not set.",
+        "It begins with xoxb-. The app needs the bot scopes chat:write, users:read and users:read.email.",
+        "Clear the saved secret",
+        "Test and save"
+      ],
+      "sent": [
+        "POST /api/v1/workspaces/000000000000000000000001/time-off/requests {\\"end\\":\\"2026-06-04T23:59:59Z\\",\\"page\\":1,\\"pageSize\\":200,\\"start\\":\\"2026-05-18T00:00:00Z\\",\\"statuses\\":[\\"APPROVED\\"]}"
+      ]
+    },
+    "member": {
+      "status": 403,
+      "body": [
+        "Reminders",
+        "Reminders",
+        "Only an owner or admin of the workspace can use this."
+      ]
+    }
   }
 }
 `;

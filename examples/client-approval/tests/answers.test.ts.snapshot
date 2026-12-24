@@ -15,6 +15,10 @@ exports[`POST /actions/renew 1`] = `
 }
 `;
 
+exports[`POST /actions/renew 2`] = `
+"the same at 08:30"
+`;
+
 exports[`POST /actions/save 1`] = `
 {
   "owner": {
@@ -30,6 +34,10 @@ exports[`POST /actions/save 1`] = `
     }
   }
 }
+`;
+
+exports[`POST /actions/save 2`] = `
+"the same at 08:30"
 `;
 
 exports[`page /components/reviews 1`] = `
@@ -56,6 +64,10 @@ exports[`page /components/reviews 1`] = `
 }
 `;
 
+exports[`page /components/reviews 2`] = `
+"the same at 08:30"
+`;
+
 exports[`page /settings 1`] = `
 {
   "owner": {
@@ -77,4 +89,8 @@ exports[`page /settings 1`] = `
     ]
   }
 }
+`;
+
+exports[`page /settings 2`] = `
+"the same at 08:30"
 `;

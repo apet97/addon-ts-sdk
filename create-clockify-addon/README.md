@@ -474,6 +474,8 @@ file could not take part, it could be the one that notices the bug. Then the lin
 A new project has a test that notices most of these bugs. `tests/answers.test.ts` asks each page, view and
 action, as the owner and as a member, in a workspace that has the difficult cases: an entry at the first
 instant of each day, a running timer, a break, time off, a second person and a time zone 14 hours ahead of UTC.
+It asks at 18:30 and at 08:30 of one local day. At 08:30 it is still the day before in UTC, so a figure of
+"today" that the code takes from UTC is about another day there.
 Run `npm run answers` when the handlers are written. It records the answers in
 `tests/answers.test.ts.snapshot`. Read them: a recorded answer shows what the code does, not that it is right.
 From then on a changed answer fails `npm test`. Until then the test is skipped, and a missed bug says so. The

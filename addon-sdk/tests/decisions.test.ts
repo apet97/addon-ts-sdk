@@ -892,6 +892,32 @@ export default handler;
           `${zoneText} ${choice}`,
         ).toEqual(["E_DECISION_CONTRADICTED"]);
     }
+    // Far from UTC, its date is another day than the viewer's for a part of each day.
+    const today = (day: string, before = "") =>
+      calendar(
+        `localPeriod(${day}, { timeZone, period: "day" })`,
+        `const { timeZone } = await viewerCalendar(ctx.clockify, ctx.claims);${before}`,
+      ).replace(/^/, 'import { dayIn, localPeriod } from "@apet97/clockify115-sdk/dates";\n');
+    for (const source of [
+      today("new Date(ctx.now()).toISOString().slice(0, 10)"),
+      today('new Date(ctx.now()).toISOString().split("T")[0]!'),
+      today(
+        "day",
+        "\n  const now = ctx.now();\n  const day = new Date(now).toISOString().slice(0, 10);",
+      ),
+    ]) {
+      const [wrongDay, ...others] = (await findings(source, zone("viewer"))).filter(uses);
+      expect(others).toEqual([]);
+      expect(wrongDay, source).toMatchObject({ code: "E_DECISION_CONTRADICTED" });
+      expect(wrongDay!.message).toContain("dayIn(ctx.now(), timeZone)");
+    }
+    for (const source of [
+      today("dayIn(ctx.now(), timeZone)"),
+      // The code moved the time first, or takes the date of something else.
+      today("new Date(ctx.now() + 3_600_000).toISOString().slice(0, 10)"),
+      today("new Date(ctx.query.from).toISOString().slice(0, 10)"),
+    ])
+      expect((await findings(source, zone("viewer"))).filter(uses), source).toEqual([]);
     // This page shows the viewer's own entries, so the viewer's zone is the one of the person who logged the time.
     expect((await findings(right, zone("user"))).filter(uses)).toEqual([]);
     const [notLogger, ...more] = await findings(named, zone("user"));

@@ -768,6 +768,13 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- The generated `tests/answers.test.ts` asks at 08:30 of the local day too, when it is still the day before in UTC. It
+  asked only at 18:30, when both have the same date. A right `dayIn(ctx.now(), timeZone)` was then stopped with
+  `E_PLANTED_BUG`, and a "today" taken from UTC had the same figures as the right one. `edgeWorkspace(day, hour)` takes
+  the hour. Run `npm run answers` once after `npm run regenerate`, and read what is new in the snapshot.
+- `create-clockify-addon --check` reports `E_DECISION_CONTRADICTED` for a day helper that gets the date which UTC has
+  now, such as `localPeriod(new Date(ctx.now()).toISOString().slice(0, 10), { timeZone })`, when the spec records another
+  time zone than a fixed one. Far from UTC, a person saw the hours of yesterday or tomorrow for a part of each day.
 - `--ready` prints each check when it has ended. It printed nothing until all of them had ended, for 6 minutes and more
   in a Worker project with rules, although a failure such as an open question was known after seconds. `--json` still
   prints one report at the end, and `checkAddonReadiness` takes `onCheck`.

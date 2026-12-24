@@ -15,6 +15,10 @@ exports[`POST /actions/accept 1`] = `
 }
 `;
 
+exports[`POST /actions/accept 2`] = `
+"the same at 08:30"
+`;
+
 exports[`POST /actions/addRule 1`] = `
 {
   "owner": {
@@ -34,6 +38,10 @@ exports[`POST /actions/addRule 1`] = `
     }
   }
 }
+`;
+
+exports[`POST /actions/addRule 2`] = `
+"the same at 08:30"
 `;
 
 exports[`POST /actions/addRule with every field 1`] = `
@@ -57,6 +65,10 @@ exports[`POST /actions/addRule with every field 1`] = `
 }
 `;
 
+exports[`POST /actions/addRule with every field 2`] = `
+"the same at 08:30"
+`;
+
 exports[`POST /actions/choose 1`] = `
 {
   "owner": {
@@ -72,6 +84,10 @@ exports[`POST /actions/choose 1`] = `
     }
   }
 }
+`;
+
+exports[`POST /actions/choose 2`] = `
+"the same at 08:30"
 `;
 
 exports[`POST /actions/connect 1`] = `
@@ -91,6 +107,10 @@ exports[`POST /actions/connect 1`] = `
 }
 `;
 
+exports[`POST /actions/connect 2`] = `
+"the same at 08:30"
+`;
+
 exports[`POST /actions/removeRule 1`] = `
 {
   "owner": {
@@ -106,6 +126,10 @@ exports[`POST /actions/removeRule 1`] = `
     }
   }
 }
+`;
+
+exports[`POST /actions/removeRule 2`] = `
+"the same at 08:30"
 `;
 
 exports[`page /components/calendar 1`] = `
@@ -167,4 +191,8 @@ exports[`page /components/calendar 1`] = `
     ]
   }
 }
+`;
+
+exports[`page /components/calendar 2`] = `
+"the same at 08:30"
 `;

@@ -15,6 +15,10 @@ exports[`POST /actions/remove 1`] = `
 }
 `;
 
+exports[`POST /actions/remove 2`] = `
+"the same at 08:30"
+`;
+
 exports[`POST /actions/save 1`] = `
 {
   "owner": {
@@ -34,6 +38,10 @@ exports[`POST /actions/save 1`] = `
 }
 `;
 
+exports[`POST /actions/save 2`] = `
+"the same at 08:30"
+`;
+
 exports[`POST /actions/use 1`] = `
 {
   "owner": {
@@ -49,6 +57,10 @@ exports[`POST /actions/use 1`] = `
     }
   }
 }
+`;
+
+exports[`POST /actions/use 2`] = `
+"the same at 08:30"
 `;
 
 exports[`page /components/rates 1`] = `
@@ -88,6 +100,49 @@ exports[`page /components/rates 1`] = `
       "Client rates",
       "Only an owner or admin of the workspace can use this."
     ]
+  }
+}
+`;
+
+exports[`page /components/rates 2`] = `
+{
+  "at 08:30": {
+    "owner": {
+      "status": 200,
+      "body": [
+        "Client rates",
+        "Client rates",
+        "Last comparison with the projects: 1 Jun 2026, 09:30.",
+        "Refresh",
+        "Client (required)",
+        "[client: 000000000000000000000d01]",
+        "Mock Client (USD)",
+        "Person (required)",
+        "[person: everybody]",
+        "Everybody",
+        "Idle User",
+        "Mock User",
+        "Other User",
+        "Hourly rate (required)",
+        "[rate: 0]",
+        "Counts from (required)",
+        "The rate changes billable time from this day on, also time that is on an invoice or waits for approval. On a project that came from another client, it counts from the move at the earliest. A person&#39;s own rate comes before the one for everybody, and with task rates switched on, a task&#39;s own rate comes before both.",
+        "[since: 2026-06-01]",
+        "Save rate",
+        "No client has a rate yet.",
+        "No rate that a person set differs from the client&#39;s rate.",
+        "Every rate is where it belongs.",
+        "The add-on changed nothing in Clockify yet."
+      ]
+    },
+    "member": {
+      "status": 403,
+      "body": [
+        "Client rates",
+        "Client rates",
+        "Only an owner or admin of the workspace can use this."
+      ]
+    }
   }
 }
 `;

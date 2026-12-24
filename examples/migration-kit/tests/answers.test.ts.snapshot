@@ -16,6 +16,10 @@ exports[`POST /actions/close 1`] = `
 }
 `;
 
+exports[`POST /actions/close 2`] = `
+"the same at 08:30"
+`;
+
 exports[`POST /actions/mapping 1`] = `
 {
   "owner": {
@@ -33,6 +37,10 @@ exports[`POST /actions/mapping 1`] = `
     }
   }
 }
+`;
+
+exports[`POST /actions/mapping 2`] = `
+"the same at 08:30"
 `;
 
 exports[`POST /actions/preview 1`] = `
@@ -54,6 +62,10 @@ exports[`POST /actions/preview 1`] = `
 }
 `;
 
+exports[`POST /actions/preview 2`] = `
+"the same at 08:30"
+`;
+
 exports[`POST /actions/read 1`] = `
 {
   "owner": {
@@ -71,6 +83,10 @@ exports[`POST /actions/read 1`] = `
     }
   }
 }
+`;
+
+exports[`POST /actions/read 2`] = `
+"the same at 08:30"
 `;
 
 exports[`POST /actions/reconcile 1`] = `
@@ -92,6 +108,10 @@ exports[`POST /actions/reconcile 1`] = `
 }
 `;
 
+exports[`POST /actions/reconcile 2`] = `
+"the same at 08:30"
+`;
+
 exports[`POST /actions/start 1`] = `
 {
   "owner": {
@@ -109,6 +129,10 @@ exports[`POST /actions/start 1`] = `
     }
   }
 }
+`;
+
+exports[`POST /actions/start 2`] = `
+"the same at 08:30"
 `;
 
 exports[`page /components/migrate 1`] = `
@@ -147,4 +171,8 @@ exports[`page /components/migrate 1`] = `
     ]
   }
 }
+`;
+
+exports[`page /components/migrate 2`] = `
+"the same at 08:30"
 `;
