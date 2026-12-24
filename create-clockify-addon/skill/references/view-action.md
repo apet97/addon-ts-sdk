@@ -27,12 +27,12 @@ Let the SDK check the request. Do not parse it in the handler.
 
 Clockify itself protects this time, so an add-on that changes or deletes entries needs no check of its own before the click:
 
-- In an approved week, an update by anybody and a deletion by the member get a 403 with code 4005. Before the lock date, a change by anybody but the owner and the admins gets a 403 with code 1003.
+- In an approved week, an update and a deletion get a 403 with code 4005, also for the owner. Before the lock date, a change by anybody but the owner and the admins gets a 403 with code 1003.
 - Send the change, and let the error pass, or throw `result.error` of `writeOnce`. The kit answers that the time is approved or locked, and who can help. For your own text, `classifyClockifyFailure(error)` from `@apet97/clockify-addon-sdk/clockify115` gives `{ kind: "forbidden", reason: "approved" }` or `"locked"`.
-- Do not read `approvals.list` for this. A member may not, it needs the plan STANDARD, and a copy that a job keeps is old.
+- Do not read `approvals.list` before a person's change. A member may not, it needs the plan STANDARD, and a copy that a job keeps is old.
 - `isLocked` of an entry shows a locked one before the click. No field shows an approved one, so a page cannot leave out its button.
 - A week that is only submitted can still be changed.
-- Nobody has measured whether Clockify refuses the owner's deletion of an approved entry. An add-on that deletes entries for others, or in a job, reads `approvals.list` first.
+- These refusals were measured with API keys, not with the tokens of an add-on. So a job that changes or deletes entries reads `approvals.list` first.
 - For a rule, a step of `checkInvariants` makes such time: `await world.approve(userId, at)` approves the person's week with that instant, and `world.lock(until)` sets the lock date. Both return `false` where the world cannot have it, such as on the plan FREE. Setting `isLocked` of an entry changes nothing.
 
 ## Read and write Clockify
