@@ -184,26 +184,36 @@ describe("what a suite gives its worlds", { timeout: 120_000 }, () => {
   });
 
   it.each([
-    ["Europe/Belgrade", "setting"],
-    ["Europe/Belgrade", "emulator"],
-    ["Australia/Sydney", "setting"],
-  ])("starts near a Monday or a clock change of the zone it holds: %s in %s", async (zone, at) => {
-    const offset = (instant: number) => {
-      const wall = new Date(instant).toLocaleString("sv-SE", { timeZone: zone });
-      return Date.parse(`${wall.replace(" ", "T")}Z`) - Math.floor(instant / 1_000) * 1_000;
-    };
-    const near = { monday: 0, change: 0, neither: 0 };
-    for (const { now, timeZone } of await settings({ [at]: { timeZone: zone }, runs: 20 })) {
-      expect(timeZone).toBe(zone);
-      const start = Date.parse(now);
-      const monday = Math.abs(((start - 4 * DAY + 3.5 * DAY) % (7 * DAY)) - 3.5 * DAY) <= 3 * HOUR;
-      const change = offset(start - 3 * HOUR - 60_000) !== offset(start + 3 * HOUR);
-      near[change ? "change" : monday ? "monday" : "neither"]++;
-    }
-    expect(near.neither).toBe(0);
-    expect(near.monday).toBeGreaterThan(0);
-    expect(near.change).toBeGreaterThan(0);
-  });
+    ["Europe/Belgrade", "setting", {}],
+    ["Europe/Belgrade", "emulator", {}],
+    ["Australia/Sydney", "setting", {}],
+    // The emulator takes its own option after the world.
+    ["Australia/Sydney", "emulator", { setting: { timeZone: "America/New_York" } }],
+  ])(
+    "starts near a Monday or a clock change of the zone it holds: %s in %s",
+    async (zone, at, more) => {
+      const offset = (instant: number) => {
+        const wall = new Date(instant).toLocaleString("sv-SE", { timeZone: zone });
+        return Date.parse(`${wall.replace(" ", "T")}Z`) - Math.floor(instant / 1_000) * 1_000;
+      };
+      const near = { monday: 0, change: 0, neither: 0 };
+      for (const { now, timeZone } of await settings({
+        ...more,
+        [at]: { timeZone: zone },
+        runs: 20,
+      })) {
+        expect(timeZone).toBe(zone);
+        const start = Date.parse(now);
+        const monday =
+          Math.abs(((start - 4 * DAY + 3.5 * DAY) % (7 * DAY)) - 3.5 * DAY) <= 3 * HOUR;
+        const change = offset(start - 3 * HOUR - 60_000) !== offset(start + 3 * HOUR);
+        near[change ? "change" : monday ? "monday" : "neither"]++;
+      }
+      expect(near.neither).toBe(0);
+      expect(near.monday).toBeGreaterThan(0);
+      expect(near.change).toBeGreaterThan(0);
+    },
+  );
 
   it("calls the reporter of `env` with each error of the add-on", async () => {
     const broken = defineAddon({
