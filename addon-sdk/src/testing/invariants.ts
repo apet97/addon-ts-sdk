@@ -821,6 +821,18 @@ function setting(
 const zoneName = (timeZone?: string) =>
   new Intl.DateTimeFormat("en-GB", { timeZone }).resolvedOptions().timeZone;
 
+/** Refuse a zone that the clock does not know, with words that say what to give. */
+function checkZone(timeZone: string) {
+  try {
+    zoneName(timeZone);
+  } catch (cause) {
+    throw new TypeError(
+      `Use an IANA timeZone such as Europe/Belgrade, not ${JSON.stringify(timeZone)}.`,
+      { cause },
+    );
+  }
+}
+
 /**
  * Put the process in a time zone, where the runtime lets a running process change it: Node's main thread does, a
  * worker thread and other runtimes do not. Returns the zone the process then has and how to restore the earlier one.
@@ -976,6 +988,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     (typeof options.emulator === "object" && typeof options.emulator.timeZone === "string"
       ? options.emulator.timeZone
       : undefined);
+  if (heldZone !== undefined) checkZone(heldZone);
   const weekStarts = WEEK_STARTS.filter((day) => day !== "SUNDAY" || !usesApprovals(facts));
   const worldOf = (seed: number): InvariantSetting => ({
     ...setting(seed, minimalPlan, weekStarts, heldZone),

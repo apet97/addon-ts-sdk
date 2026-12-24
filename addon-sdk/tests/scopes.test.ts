@@ -101,7 +101,11 @@ it(
   async () => {
     const directory = await variant(ledger, async (at) => {
       const spec = JSON.parse(await readFile(at("addon.spec.json"), "utf8"));
-      spec.lifecycle.settingsUpdated.uses = ["projects.list"];
+      spec.lifecycle.settingsUpdated = { uses: ["projects.list"] };
+      await writeFile(
+        at("src/handlers/lifecycle.settingsUpdated.ts"),
+        'import type { LifecycleHandler } from "../generated/handlers.js";\nconst handler: LifecycleHandler<"lifecycle.settingsUpdated"> = async () => {};\nexport default handler;\n',
+      );
       await writeFile(at("addon.spec.json"), JSON.stringify(spec));
       await edit(
         at("src/handlers/lifecycle.statusChanged.ts"),

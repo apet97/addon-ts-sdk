@@ -1,6 +1,8 @@
 import { spawnSync } from "node:child_process";
-import { readFile, writeFile } from "node:fs/promises";
-import { beforeEach, expect, it, vi } from "vitest";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
+import { beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { checkAddonReadiness } from "../../create-clockify-addon/src/index.mjs";
 import { verifyProject } from "../../create-clockify-addon/src/last-verify.mjs";
 import {
@@ -52,14 +54,19 @@ async function verified() {
   });
   await writeFile(at(auditPage), auditHandler());
   await writeFile(at("tests/invariants.test.ts"), rules(true));
-  const pkg = JSON.parse(await readFile(at("package.json"), "utf8")) as {
-    scripts: Record<string, string>;
-  };
-  // The two steps whose result the record keeps.
-  pkg.scripts["verify:steps"] =
-    `node --import tsx --test tests/invariants.test.ts && node ${creator} --planted`;
-  await writeFile(at("package.json"), JSON.stringify(pkg));
+  // Verify runs only the two steps whose result the record keeps. The script in package.json stays the generated one,
+  // because --ready refuses another.
+  const bin = await mkdtemp(join(tmpdir(), "kept-ready-npm-"));
+  onTestFinished(() => rm(bin, { recursive: true, force: true }));
+  await writeFile(
+    join(bin, "npm"),
+    `#!/bin/sh\nnode --import tsx --test tests/invariants.test.ts && node ${creator} --planted\n`,
+    { mode: 0o755 },
+  );
+  const path = process.env.PATH ?? "";
+  vi.stubEnv("PATH", bin + delimiter + path);
   expect(await verifyProject(directory)).toBe(0);
+  vi.stubEnv("PATH", path);
   const checks = async (options = {}) => {
     const report = await checkAddonReadiness({ directory, audit: false, ...options });
     return (id: string) => report.checks.find((check) => check.id === id);

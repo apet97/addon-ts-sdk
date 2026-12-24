@@ -510,6 +510,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   does the same again, or when it has not ended after 20 runs. The check also runs the schedules at the hours of
   a week, first at one hour of each day, because a job can have more to do on one weekday. After 30 seconds it starts no
   other hour, and it says how many of the 168 it saw.
+- `watchUpdates` no longer reports a lost `assigneeId` when the update of a task names `assigneeIds`: both fields say who works
+  on the task.
 - `jobs.people` of `--ready` starts a stopped job that starts over again at the same hour a week later. Before, it came on
   another day, so a job with too much work on one day of the week passed.
 - `jobs.people` of `--ready` warns about a job of a Worker that fits with 300 people and does not end with 2,000: the kit

@@ -179,13 +179,15 @@ export const invariants = defineInvariants({
     const answer = await next(request);
     const change = changes.get(world.clock);
     if (!change || !request.url.endsWith("/reports/detailed")) return answer;
-    const { timeentries = [] } = (await answer.clone().json()) as {
+    const body = await answer.text();
+    const { timeentries = [] } = JSON.parse(body) as {
       timeentries?: readonly unknown[];
     };
-    if (timeentries.length < PAGE) return answer;
-    changes.delete(world.clock);
-    await change();
-    return answer;
+    if (timeentries.length >= PAGE) {
+      changes.delete(world.clock);
+      await change();
+    }
+    return new Response(body, answer);
   },
   invariants: [
     {

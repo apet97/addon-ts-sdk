@@ -1780,7 +1780,8 @@ describe("each default by itself", { timeout: 120_000 }, () => {
           async run(ctx) {
             const day = new Date(ctx.now()).toISOString().slice(0, 10);
             const period = { start: `${day}T00:00:00Z`, end: `${day}T23:59:59Z` };
-            const [project] = await listAll(ctx.clockify.projects.list, {});
+            // Clockify plans no work on an archived project.
+            const [project] = await listAll(ctx.clockify.projects.list, { archived: false });
             const people = await listAll(ctx.clockify.users.list, {
               status: "ACTIVE",
               "include-roles": false,

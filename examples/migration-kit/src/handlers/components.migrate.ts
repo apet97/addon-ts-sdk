@@ -148,8 +148,9 @@ const handler: ComponentHandler<"components.migrate"> = async (ctx) => {
     if (skippedCount)
       body.push(
         table({
-          caption: `Rows that the read left out: ${skippedCount} (the first ${MAX_LEFT_OUT})`,
+          caption: `Rows that the read left out: ${skippedCount}`,
           rows: skipped.slice(0, MAX_LEFT_OUT),
+          total: skippedCount,
           key: (row) => row.id + row.reason,
           empty: "",
           columns: LEFT_OUT_COLUMNS,

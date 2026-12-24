@@ -161,6 +161,12 @@ const byId = (items: readonly Json[]) =>
     items.map((item) => [Object.entries(item).find(([key]) => key.endsWith("Id"))?.[1], item]),
   );
 
+/** A task says who works on it in both fields, so a body that names one names the other. */
+const sameField: Readonly<Record<string, string>> = {
+  assigneeId: "assigneeIds",
+  assigneeIds: "assigneeId",
+};
+
 /**
  * The fields that differ between two states of a record and that the body does not name. A list in the body is the whole
  * list, so an item that it leaves out is removed on purpose. An item that it names can lose a field, such as the rate of
@@ -170,7 +176,10 @@ function unnamed(was: Json, is: Json, sent: Json, path = ""): Change[] {
   return [...new Set([...Object.keys(was), ...Object.keys(is)])].flatMap((key) => {
     const [before, after, named] = [was[key], is[key], sent[key]];
     if (isSame(before, after)) return [];
-    if (named === undefined) return [{ field: path + key, was: before, is: after }];
+    if (named === undefined)
+      return sent[sameField[key] ?? key] === undefined
+        ? [{ field: path + key, was: before, is: after }]
+        : [];
     if (isRecord(before) && isRecord(after) && isRecord(named))
       return unnamed(before, after, named, `${path}${key}.`);
     if (isRecords(before) && isRecords(after) && isRecords(named)) {

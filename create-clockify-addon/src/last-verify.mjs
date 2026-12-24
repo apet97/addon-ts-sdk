@@ -101,7 +101,8 @@ async function digestOf(directory) {
     if (folder)
       for (const file of await filesBelow(
         folder,
-        /(?:^|\/)(?:node_modules|\.git)$/,
+        // A hidden folder is no code of a package: in a checkout of the kit, other tests write there.
+        /(?:^|\/)(?:node_modules|\.[^/]+)$/,
       ))
         add(file, await readFile(join(folder, file)));
   }
