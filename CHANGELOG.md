@@ -1421,6 +1421,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   one call in any order, and a reason can go on in the next line.
 - `npm run regenerate` after a change of `store` also moves `tests/invariants.test.ts` to the new store, or names it when
   you changed it. Before, it kept the test of the old store, and `npm test` failed.
+- For PostgreSQL, the proposal and `E_ROWS_UNSCOPED` of `--check` read the columns of `CREATE TABLE x AS SELECT …` from the
+  query, as for SQLite. A copy with `SELECT *` has the `workspace_id` of its source, and a query on it without the
+  workspace is a finding.
 
 ### Maintainer tools
 

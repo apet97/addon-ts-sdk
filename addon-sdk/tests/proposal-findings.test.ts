@@ -889,6 +889,50 @@ export const invariants = defineInvariants({
     expect(read("postgres")).toEqual(read("sqlite"));
   });
 
+  it("reads the columns of a table that a query makes, for PostgreSQL as SQLite gives them", () => {
+    const base = [
+      "CREATE TABLE goals (workspace_id TEXT NOT NULL, id TEXT NOT NULL)",
+      "CREATE TABLE rates (code TEXT, rate REAL)",
+    ];
+    for (const [query, scoped] of [
+      ["SELECT * FROM goals", true],
+      ["SELECT * FROM goals WHERE id <> ''", true],
+      ["SELECT g.* FROM rates r JOIN goals AS g ON g.id = r.code", true],
+      ["SELECT r.* FROM rates r JOIN goals AS g ON g.id = r.code", false],
+      ["SELECT * FROM rates, goals", true],
+      ["SELECT * FROM rates", false],
+      ["SELECT workspace_id, count(*) AS n FROM goals GROUP BY workspace_id", true],
+      ["SELECT g.id AS workspace_id FROM goals g", true],
+      ["SELECT id FROM goals WHERE workspace_id <> ''", false],
+      ["SELECT workspace_id AS tenant, id FROM goals", false],
+      ["SELECT count(*) AS n FROM goals", false],
+      ["SELECT code, (SELECT max(workspace_id) FROM goals) AS one FROM rates", false],
+      ["SELECT * FROM (SELECT * FROM goals) g", true],
+      ["SELECT * FROM (SELECT id FROM goals) g", false],
+      ["WITH g AS (SELECT * FROM goals), r AS (SELECT id FROM g) SELECT * FROM g", true],
+      ["WITH g AS (SELECT * FROM goals), r AS (SELECT id FROM g) SELECT * FROM r", false],
+      ["SELECT code FROM rates UNION SELECT workspace_id FROM goals", false],
+    ] as const) {
+      const statements = [...base, `CREATE TABLE made AS ${query}`];
+      const read = (store: string) =>
+        storedTables({ ...spec, store, migrations: [{ version: 1, statements }] }, "SELECT 1").get(
+          "made",
+        );
+      expect([read("sqlite"), read("postgres")], query).toEqual([scoped, scoped]);
+    }
+    for (const [statement, scoped] of [
+      ["CREATE TABLE made AS TABLE goals", true],
+      ["CREATE TABLE made AS (SELECT * FROM goals) WITH NO DATA", true],
+      ["CREATE TABLE made WITH (fillfactor = 70) AS SELECT * FROM goals", true],
+      ["CREATE TABLE made (LIKE goals INCLUDING ALL)", true],
+      ["CREATE TABLE made (tenant, id) AS SELECT * FROM goals", false],
+    ] as const) {
+      const migrations = [{ version: 1, statements: [...base, statement] }];
+      const read = storedTables({ ...spec, store: "postgres", migrations }, "SELECT 1");
+      expect(read.get("made"), statement).toBe(scoped);
+    }
+  });
+
   it("runs the statements of the add-on's own store", async () => {
     const stored = (store: string, runtime: string, text: string) => ({
       ...spec,
