@@ -825,9 +825,18 @@ async function send(form, id) {
   }
   return act(path, body, accept);
 }
+/** The buttons of a form in a table row all have the same text, so their names also say which row it is. */
+function nameButtons(form) {
+  const row = form.closest("tr");
+  if (!row) return;
+  const header = [...row.querySelectorAll("th[scope=row]")].map((cell) => cell.textContent.trim()).join(" ");
+  for (const button of form.querySelectorAll("button"))
+    if (header && !button.textContent.includes(header)) button.setAttribute("aria-label", button.textContent + " " + header);
+}
 function enhance(scope, seen = new Map()) {
   for (const form of scope.querySelectorAll("form[data-addon-form]")) {
     const id = form.getAttribute("id");
+    nameButtons(form);
     if (running.has(id)) wait(form);
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
@@ -952,6 +961,7 @@ output[data-outcome="failed"],[data-error]{color:light-dark(#c62828,#ef9a9a);fon
 output:empty{margin:0}
 [data-notice]{position:sticky;bottom:0;background:light-dark(#fff,#1e2226)}
 [data-notice]:not(:empty){padding:8px 0}
+:root:has([data-notice]:not(:empty)){scroll-padding-bottom:11em}
 [data-options]{max-height:16em;overflow:auto}
 form{margin:0 0 20px}
 td form,li form{display:inline-block;margin:0}
@@ -966,7 +976,6 @@ input:not([type="checkbox"],[type="radio"]),select,textarea{box-sizing:border-bo
 table{border-collapse:collapse;width:100%}
 caption{padding:0 0 4px;font-weight:500;text-align:start}
 th,td{padding:4px 8px;border-bottom:1px solid light-dark(#ddd,#3a3f44);text-align:start;vertical-align:top;max-width:min(24em,60vw)}
-:root:has([data-notice]:not(:empty)){scroll-padding-bottom:11em}
 td button{margin-top:0}
 nav{display:flex;flex-wrap:wrap;align-items:center;gap:0 8px}
 `;

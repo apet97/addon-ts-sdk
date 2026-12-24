@@ -740,6 +740,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- The buttons in the rows of a table have different names for a screen reader. Each one was only "Remove", so a person
+  could not hear which record it removes. The page script adds the text of the `rowHeader` cell: "Remove Acme". The
+  visible text stays, and a table without a `rowHeader` column has the names of before.
 - When the answer to an action is lost, a page says that the action may be done already and asks the person to check the
   result first. It said "try again", which could make a second record. The same text shows for a 502, 504 or 520 to 524
   of a proxy without a message. A page read that is lost still says "try again".

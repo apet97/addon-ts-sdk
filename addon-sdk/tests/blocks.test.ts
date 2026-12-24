@@ -178,8 +178,7 @@ class FakeElement {
     return node === this || this.descendants().includes(node);
   }
   closest(selector: string): FakeElement | null {
-    if (selector === "nav" && this.tagName === "NAV") return this;
-    return this.parent?.closest(selector) ?? null;
+    return matcher(selector)(this) ? this : (this.parent?.closest(selector) ?? null);
   }
   get firstElementChild() {
     return this.children[0];
@@ -1262,6 +1261,58 @@ describe("UI block requests", () => {
     );
     await page.root.querySelector("nav")!.children.at(-1)!.dispatch("click");
     expect(notice()).toBe("The add-on did not answer. Check the connection and try again.");
+  });
+
+  it("names the button of a table row by the row, so that no two buttons sound the same", async () => {
+    const rows = ["Acme", "Beta", "2026-12-07"];
+    const { page, field } = pageOf(() => [
+      table({
+        caption: "Rules",
+        rows,
+        key: String,
+        empty: "None",
+        columns: [
+          { label: "Name", value: (row) => html`<b>${row}</b>`, rowHeader: true },
+          {
+            label: "Change",
+            value: (row) =>
+              form({
+                id: `change-${row}`,
+                action: "/actions/change",
+                fields: [],
+                submit: row.startsWith("2026") ? `Approve ${row}` : "Remove",
+              }),
+          },
+        ],
+      }),
+      table({
+        caption: "Rows without a header",
+        rows: ["x"],
+        key: String,
+        empty: "None",
+        columns: [
+          {
+            label: "Change",
+            value: () => form({ id: "bare", action: "/actions/x", fields: [], submit: "Stop" }),
+          },
+        ],
+      }),
+      form({ id: "add", action: "/actions/add", fields: [], submit: "Add" }),
+    ]);
+    const buttons = () =>
+      page.root
+        .querySelectorAll("button[type=submit]")
+        .map((button) => [button.textContent, button.getAttribute("aria-label")]);
+    const named = [
+      ["Approve 2026-12-07", null],
+      ["Remove", "Remove Acme"],
+      ["Remove", "Remove Beta"],
+      ["Stop", null],
+      ["Add", null],
+    ];
+    expect(buttons()).toEqual(named);
+    await field("add").dispatch("submit");
+    expect(buttons()).toEqual(named);
   });
 
   it("gives typed text back only to the form of the same record", async () => {
