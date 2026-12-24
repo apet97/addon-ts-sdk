@@ -1105,7 +1105,7 @@ export async function checkPlantedBugs({
     const found = new Map();
     const unstable = new Set();
     /** The bugs that no file noticed so far. */
-    let open = [];
+    const open = [];
     /** Whether each file has run that takes part. */
     let all = false;
     const tryBug = async (trial) => {
@@ -1251,14 +1251,19 @@ export async function checkPlantedBugs({
       ...codeBugs(early),
       ...declared.filter(inPart),
     ]);
-    await inTurn(soon, workers, tryBug);
-    await slowRuns;
+    const soonDone = inTurn(soon, workers, tryBug);
+    // This waits for the slow files alone, so the bugs that need them start while others of these bugs still run.
+    soonDone.catch(() => {});
+    await Promise.all([slowRuns, covered && soonDone]);
     // A file without a run so far can notice what is left.
     const missing = covered && open.length ? others : [];
     if (!late) await Promise.all(missing.map((test) => firstRuns(test)));
     clearTimeout(halfTime);
     report.slow = tooSlow([...quick, ...own, ...(covered ? missing : others)]);
-    if (trials.ended) return finished();
+    if (trials.ended) {
+      await soonDone;
+      return finished();
+    }
     if (!usable.length)
       refuse(
         "E_PLANTED",
@@ -1289,15 +1294,13 @@ export async function checkPlantedBugs({
     report.untried = project.sites
       .filter((site) => differs(site) && !chosen.includes(site))
       .map(place);
-    const rest = [
-      ...open,
-      ...trialsOf(codeBugs(chosen.filter((site) => !early.includes(site)))),
-    ];
-    if (!report.slow.length)
-      report.planned = soon.length + rest.length - open.length;
-    open = [];
+    const last = trialsOf(
+      codeBugs(chosen.filter((site) => !early.includes(site))),
+    );
+    if (!report.slow.length) report.planned = soon.length + last.length;
+    // From here on a bug of the first ones that no file notices is judged at once and does not come into `open`.
     all = true;
-    await inTurn(rest, workers, tryBug);
+    await Promise.all([soonDone, inTurn([...open, ...last], workers, tryBug)]);
     return finished();
   } finally {
     clearTimeout(timer);
