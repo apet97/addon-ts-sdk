@@ -29,8 +29,8 @@ function report(diagnosis: Diagnosis) {
   const cited = new Map(diagnosis.evidence.map((item) => [item.id, item]));
   return html`<section aria-label="Latest diagnosis">
     <h2>
-      Latest diagnosis: ${diagnosis.subject.name}, ${diagnosis.window.from} to
-      ${diagnosis.window.to}
+      Latest diagnosis: ${diagnosis.window.from} to ${diagnosis.window.to},
+      ${diagnosis.subject.name}
     </h2>
     ${list({
       label: "Causes",

@@ -761,6 +761,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- A Hebrew or Arabic name no longer pulls a number to its other side. In a line such as `<name>, 15 Dec 2026` a
+  browser shows the 15 left of the name and the month right of it. The name now comes after the numbers in the entries
+  of the shape `bulk-fix`, the result and the heading of workspace-doctor, the alerts of budget-alerts, and the links
+  and the audit trail of client-approval.
 - Three examples show words in place of a bare ID when a record is gone: `required-fields-audit` for a person who left
   the workspace, `client-rates` for such a person and for a client that was deleted before the next comparison, and
   `approval-payroll` for a person of whom its settings have no name. `checkInvariants` fails a page that shows such an

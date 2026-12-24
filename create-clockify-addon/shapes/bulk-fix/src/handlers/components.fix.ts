@@ -62,12 +62,13 @@ const handler: ComponentHandler<"components.fix"> = async (ctx) => {
     timeStyle: "short",
     timeZone,
   });
-  // The list and the last fix name an entry with the same words.
+  // The list and the last fix name an entry with the same words. The name is the last of them, because a browser moves a
+  // number that follows a Hebrew or Arabic name to its other side.
   const label = ({ userId, start, milliseconds }: Shown) =>
     [
-      names.get(userId) ?? "Someone who left the workspace",
       time.format(Date.parse(start)),
       `${(milliseconds / HOUR_MS).toFixed(2)} h`,
+      names.get(userId) ?? "Someone who left the workspace",
     ].join(", ");
   const labels = new Map<string, string>();
   for await (const entry of timeEntriesIn(

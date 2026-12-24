@@ -371,7 +371,7 @@ async function start(t: TestContext, entries: readonly Seed[]) {
     /** The links that the tab offers, as "person/client". */
     async links() {
       const fields = (await tab()).matchAll(
-        /<label for="links-[^"]+">([^:<]+): [^<]*<\/label><p[^>]*>For ([^,]+),.*?value="([^"]+)"/gs,
+        /<label for="links-[^"]+">([^:<]+): [^<]*<\/label><p[^>]*>[^<]*, for ([^.]+)\. It works.*?value="([^"]+)"/gs,
       );
       return Object.fromEntries(
         [...fields].map(([, client, name, link]) => [

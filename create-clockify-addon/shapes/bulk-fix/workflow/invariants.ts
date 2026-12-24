@@ -137,7 +137,7 @@ const keep = (entry: InvariantEntry) => {
   });
 };
 
-/** How the page names an entry: the person, the start in the time zone of the admin and the hours. */
+/** How the page names an entry: the start in the time zone of the admin, the hours and the person. */
 function named(world: InvariantWorld, kept: string) {
   const { userId, start, end } = JSON.parse(kept) as {
     userId: string;
@@ -150,7 +150,7 @@ function named(world: InvariantWorld, kept: string) {
     timeStyle: "short",
     timeZone: world.setting.timeZone,
   });
-  return `${personName(users, userId)}, ${time.format(start)}, ${((end - start) / HOUR).toFixed(2)} h`;
+  return `${time.format(start)}, ${((end - start) / HOUR).toFixed(2)} h, ${personName(users, userId)}`;
 }
 
 async function ownerDeletes(world: InvariantWorld, { id }: InvariantEntry) {

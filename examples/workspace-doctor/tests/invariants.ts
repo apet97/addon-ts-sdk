@@ -628,10 +628,10 @@ export function doctorInvariants(
             if (JSON.stringify(d.window) !== JSON.stringify(window))
               return `window ${JSON.stringify(d.window)}`;
             const opening = d.findings.length
-              ? `${d.findings.length} likely cause${d.findings.length === 1 ? "" : "s"}.`
-              : "the records the doctor read show none of the causes it checks.";
+              ? `${d.findings.length} likely cause${d.findings.length === 1 ? "" : "s"} for Sam Subject.`
+              : "the records the doctor read for Sam Subject show none of the causes it checks.";
             const answerText = [
-              `For Sam Subject, ${days.heading} (${ZONE}): ${opening}`,
+              `${days.heading} (${ZONE}): ${opening}`,
               ...d.findings.map(
                 (f) => `${f.title}. ${f.explanation} ${f.next}`,
               ),
@@ -719,7 +719,7 @@ export function doctorInvariants(
             latest.evidence.map((item) => [item.id, item.text]),
           );
           const shown = [
-            `Latest diagnosis: ${latest.subject.name}, ${latest.window.from} to ${latest.window.to}`,
+            `Latest diagnosis: ${latest.window.from} to ${latest.window.to}, ${latest.subject.name}`,
             ...latest.findings.map(
               (f) =>
                 `${f.title}. ${f.explanation} ${f.next} Evidence: ${f.evidence.map((id) => cited.get(id)).join(" ")}`,

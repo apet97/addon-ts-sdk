@@ -111,7 +111,7 @@ for (const store of stores) {
     );
     const page = await it.page("/components/reviews");
     assert.deepEqual(
-      [...page.matchAll(/<li>[^<]+?: (Acme|Beta), [^<]+?: ([^<]+)<\/li>/g)].map(
+      [...page.matchAll(/<li>[^<]+?, (Acme|Beta), [^<:]+: ([^<]+)<\/li>/g)].map(
         ([, client, said]) => `${client}: ${said}`,
       ),
       [
@@ -184,7 +184,7 @@ for (const store of stores) {
     );
     assert.match(
       waiting,
-      /Acme, Other User, [^:<]+: Approved by 1 of 2 clients; waiting for: Beta\./,
+      /Acme, Other User: Approved by 1 of 2 clients; waiting for: Beta\./,
     );
     await it.resubmit();
     assert.deepEqual(await it.phases(), [
