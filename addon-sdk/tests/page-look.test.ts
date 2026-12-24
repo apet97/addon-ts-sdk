@@ -45,6 +45,7 @@ const addon = defineAddon({
             html`<h2>${LONG}</h2>`,
             form({ id: "settings", action: "/actions/save", fields, submit: "Save", values: {} }),
             list({ label: "Names", items: [LONG], key: String, value: String, empty: "None" }),
+            form({ id: "rotate", action: "/actions/rotate", fields: [], submit: "Rotate" }),
             table({
               caption: "Projects",
               rows: [LONG, "Ana"],
@@ -81,12 +82,23 @@ const addon = defineAddon({
     }),
   },
   actions: {
+    rotate: action({
+      handler: () => ({ message: `New address: https://${LONG}.example/${LONG}` }),
+    }),
     save: action({ handler: (ctx) => void parseForm(fields, ctx.body) }),
   },
 });
 
 const wide = "document.documentElement.scrollWidth - document.documentElement.clientWidth";
 const tableHides = `(() => { const region = document.querySelector('[role=region]'); return region.scrollWidth - region.clientWidth; })()`;
+/** The controls that the result bar covers completely when they get the focus at the lower edge of the frame. */
+const behindTheBar = `[...document.querySelectorAll('button, input, select, [tabindex="0"]')].filter((control) => {
+  document.activeElement.blur();
+  scrollTo(0, scrollY + control.getBoundingClientRect().bottom - innerHeight);
+  control.focus();
+  const [box, bar] = [control, document.querySelector('[data-notice]')].map((element) => element.getBoundingClientRect());
+  return box.top >= bar.top && box.bottom <= bar.bottom;
+}).map((control) => control.outerHTML)`;
 /** The WCAG contrast of the color of an element, or of a part of it, on the background of the page. */
 const contrast = (selector: string, part = "") => `(() => {
   const light = (color) => {
@@ -125,6 +137,13 @@ it("keeps its text in a narrow page, marks a wrong field and says that it loads"
         ),
       )
       .toBeGreaterThanOrEqual(16);
+  });
+  await use(320, "DEFAULT", async (page) => {
+    await page.click("#rotate button");
+    await page.waitFor(
+      "document.querySelector('[data-notice]').textContent.startsWith('New address')",
+    );
+    expect.soft(await page.evaluate(behindTheBar)).toEqual([]);
   });
   await use(720, "DARK", async (page) => {
     // One long name does not push the button at the end of each row out of the table.

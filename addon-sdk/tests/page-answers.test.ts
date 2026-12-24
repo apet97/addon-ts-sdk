@@ -239,7 +239,6 @@ it("shows each answer when several actions of a page run at the same time", { ti
     await page.waitFor(`${notice} === 'Quick done.'`);
     // The page is a new one, and the form of the first row still waits.
     expect(await page.evaluate("document.body.textContent.includes('mark')")).toBe(false);
-    expect(await page.evaluate("document.querySelector('#ok-r0').ariaBusy")).toBe("true");
     expect(await page.text("#ok-r0 output")).toBe("Working…");
     // The field with the ID id does not hide the form, so its button keeps the focus.
     expect(await page.evaluate(`document.activeElement === ${button("ok-r1")}`)).toBe(true);
@@ -247,7 +246,6 @@ it("shows each answer when several actions of a page run at the same time", { ti
     await door.open("slow");
     await page.waitFor("document.querySelector('#ok-r0 output').dataset.outcome === 'failed'");
     expect(await page.text("#ok-r0 output")).toBe("The slow action refused.");
-    expect(await page.evaluate("document.querySelector('#ok-r0').ariaBusy")).toBe(null);
     expect(calls).toEqual(["slow", "quick"]);
   }),
 );

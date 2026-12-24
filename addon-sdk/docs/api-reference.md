@@ -343,7 +343,8 @@ response and throw on a failed HTTP status.
   succeeds, and shows the new content. It keeps the focus, the scroll position, the page of each table
   and what a person typed in the other forms. The request carries the token in a header, so no URL
   holds it. The script shows field errors and results, moves focus to the first invalid
-  field, empties secret fields after a save, pages tables and lists, and copies read-only values. On a link page it reads the
+  field, empties secret fields after a save, pages tables and lists, and copies read-only values. For a screen reader, it adds the text of the
+  row's `rowHeader` cell to the name of each form button in a table row. On a link page it reads the
   credential from the fragment and loads the content. When the link stops working with the action
   (401 or 410), the page shows the result and removes its forms.
 

@@ -150,16 +150,17 @@ async function deliver(again) {
   $("again").disabled = false;
 }
 
-function tabs() {
+function pageButtons() {
   $("pages").replaceChildren(
     ...state.pages.map(({ label, path, accessLevel }) => {
       const button = document.createElement("button");
-      button.setAttribute("role", "tab");
-      button.setAttribute("aria-selected", String(path === page));
+      button.setAttribute("aria-pressed", String(path === page));
       button.textContent = `${label} (${accessLevel === "ADMINS" ? "admins" : "everyone"})`;
       button.onclick = () => {
         page = path;
-        tabs();
+        // The buttons stay, so that the pressed one keeps the keyboard's focus.
+        for (const other of $("pages").children)
+          other.setAttribute("aria-pressed", String(other === button));
         preview();
       };
       return button;
@@ -196,7 +197,7 @@ async function refresh() {
     page = state.pages.some(({ path }) => path === page)
       ? page
       : state.pages[0]?.path;
-    tabs();
+    pageButtons();
   }
   if (!same("settings") || !same("users") || !same("savedSettings"))
     settingsForm(state.settings, state.users, state.savedSettings?.values);

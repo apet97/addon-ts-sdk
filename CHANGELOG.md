@@ -756,6 +756,21 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   people, and says that D1 can restore deleted rows for 7 or 30 days.
 - The recipe that ends forgotten timers stores Clockify's reason when Clockify refuses the stop, for example because the
   workspace requires a description. It dropped the reason, so the timer ran on each hour and nobody learned why.
+- A press on a page button of the Add-on Studio keeps the keyboard's focus there. Each press made all buttons again, so the
+  focus was lost. The buttons also no longer call themselves tabs, which they never were for the arrow keys.
+- The Add-on Studio's texts for passed, failed and uncertain checks, and the reason why an add-on failed, can be read on a
+  computer with a dark theme. Their colors were made for a white page and had a contrast below 4.5:1 on a dark one.
+- The buttons in the rows of a table have different names for a screen reader. Each one was only "Remove", so a person
+  could not hear which record it removes. The page script adds the text of the `rowHeader` cell: "Remove Acme". The
+  visible text stays, and a table without a `rowHeader` column has the names of before.
+- When the answer to an action is lost, a page says that the action may be done already and asks the person to check the
+  result first. It said "try again", which could make a second record. The same text shows for a 502, 504 or 520 to 524
+  of a proxy without a message. A page read that is lost still says "try again".
+- The bar with the result of an action no longer hides the control that has the keyboard's focus. It stays at the lower edge
+  of the page, and the browser took a control behind it for visible. `pageStyle` now keeps that strip free while the bar
+  has text.
+- The page script no longer sets `aria-busy` on a form that waits for its answer. "Working…" stands inside that form, and
+  a screen reader may hold back the text of a busy element, so a person could hear nothing during a long action.
 - The step in the `workflow/invariants.ts` that `create-clockify-addon` writes returns when nobody is free. It acted
   as the installing user then.
 - The guide says that a job of the installation runs after `startTwin` has returned, and that `twin.addPerson` sends

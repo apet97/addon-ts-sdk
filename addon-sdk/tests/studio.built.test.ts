@@ -2,7 +2,8 @@ import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import { startAddonStudio } from "../../create-clockify-addon/src/index.mjs";
+import { launchBrowser } from "../../create-clockify-addon/src/browser.mjs";
+import { findChrome, startAddonStudio } from "../../create-clockify-addon/src/index.mjs";
 import { generated, ownDatabase, project, readinessTimeoutMs } from "./readiness-projects";
 
 const fakeToken =
@@ -263,12 +264,60 @@ describe("add-on studio", () => {
       await settled((current) => expect(current.boot).not.toBe(recovered));
       expect(events).toContainEqual({ type: "restarting", file: ".gitignore" });
 
+      if (findChrome()) {
+        const browser = await launchBrowser();
+        onTestFinished(() => browser.close());
+        const page = await browser.newPage();
+        await page.goto(studio.url);
+        await page.waitFor("document.querySelectorAll('#pages button').length === 2");
+        // Show the second page with the keyboard's focus on its button.
+        await page.evaluate(
+          "(() => { const button = document.querySelectorAll('#pages button')[1]; button.focus(); button.click(); })()",
+        );
+        await page.waitFor(
+          "document.getElementById('preview').contentWindow.location.pathname === '/settings'",
+        );
+        expect(
+          await page.evaluate(
+            "[...document.querySelectorAll('#pages button')].map((button) => [button.getAttribute('aria-pressed'), button === document.activeElement])",
+          ),
+        ).toEqual([
+          ["false", false],
+          ["true", true],
+        ]);
+        await browser.close();
+      }
+
       await stuck();
       await studio.close();
       await expect(fetch(`${origin}/__studio/state`)).rejects.toThrow();
     },
     readinessTimeoutMs,
   );
+
+  it("has status texts that a person can read on a light and on a dark screen", async () => {
+    const page = await readFile(
+      new URL("../../create-clockify-addon/src/studio.html", import.meta.url),
+      "utf8",
+    );
+    const light = (color: string) => {
+      const [r, g, b] = [1, 3, 5]
+        .map((at) => parseInt(color.slice(at, at + 2), 16) / 255)
+        .map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+      return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+    };
+    // Chrome's page color for a dark color scheme is #121212.
+    const screens = ["#ffffff", "#121212"].map(light);
+    for (const name of [".pass", "#failure", ".warn"]) {
+      const value = new RegExp(`${name} \\{\\s*color: ([^;]+);`).exec(page)![1]!;
+      const colors = value.match(/#[0-9a-f]{6}/g)!;
+      const contrasts = screens.map((screen, index) => {
+        const text = light(colors[index] ?? colors[0]!);
+        return (Math.max(text, screen) + 0.05) / (Math.min(text, screen) + 0.05);
+      });
+      expect(Math.min(...contrasts), `${name}: ${value}`).toBeGreaterThan(4.5);
+    }
+  });
 
   it(
     "shows why the add-on refused a setting",

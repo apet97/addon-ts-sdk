@@ -2063,6 +2063,8 @@ export const note = (token: string) =>
     const json = (body: unknown) =>
       new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
     const refused = (reason: string) => json({ status: "refused", subjectId: "s", reason });
+    const unsure =
+      "The add-on did not answer, so this may be done already. Check the connection and the result before you try again.";
     const cases: [Response | Error, string, "done" | "failed"][] = [
       [
         json({ status: "started", subjectId: "s" }),
@@ -2109,11 +2111,16 @@ export const note = (token: string) =>
         "The add-on could not do this (error 503). Try again later.",
         "failed",
       ],
+      [new Response("<h1>Gateway timeout</h1>", { status: 504 }), unsure, "failed"],
       [
-        new TypeError("Failed to fetch"),
-        "The add-on did not answer. Check the connection and try again.",
+        new Response(JSON.stringify({ message: "The receiver did not answer." }), {
+          status: 504,
+          headers: { "content-type": "application/json" },
+        }),
+        "The receiver did not answer.",
         "failed",
       ],
+      [new TypeError("Failed to fetch"), unsure, "failed"],
     ];
     const { app, replaced, sent } = run(
       "/settings",

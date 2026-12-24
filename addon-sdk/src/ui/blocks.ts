@@ -505,6 +505,9 @@ const failures = {
   429: "Too many requests. Try again in one minute.",
 };
 const offline = "The add-on did not answer. Check the connection and try again.";
+const unsure = "The add-on did not answer, so this may be done already. Check the connection and the result before you try again.";
+/** What a proxy answers when the add-on did not. */
+const gateway = [502, 504, 520, 521, 522, 523, 524];
 const unread = "The page could not read the file. Save it as UTF-8 text and choose it again.";
 const lost = "The page could not show the new state. Open the page again.";
 const url = new URL(location.href);
@@ -560,17 +563,19 @@ function request(path, body) {
     body,
   });
 }
-function failure(status, answer) {
+function failure(status, answer, sent) {
   const message = answer?.message ?? answer?.error;
   if (status !== 401 && typeof message === "string") return message;
+  if (sent && gateway.includes(status)) return unsure;
   return failures[status] ?? "The add-on could not do this (error " + status + "). Try again later.";
 }
-async function refusal(reply) {
+/** With sent, the request was an action, which can be done although its answer is lost. */
+async function refusal(reply, sent) {
   const text = await reply.text();
   const json = /^application\\/json/i.test(reply.headers.get("content-type") ?? "");
   const answer = json ? JSON.parse(text) : undefined;
   const errors = reply.status === 400 ? answer?.errors : undefined;
-  return { outcome: "failed", status: reply.status, errors, text: errors ? "Correct the marked fields and try again." : failure(reply.status, answer) };
+  return { outcome: "failed", status: reply.status, errors, text: errors ? "Correct the marked fields and try again." : failure(reply.status, answer, sent) };
 }
 /** Save the file that an action answers with. A plain link to it cannot send the page credential. */
 function save(file, disposition) {
@@ -586,13 +591,13 @@ function save(file, disposition) {
 async function post(path, body) {
   try {
     const reply = await request(path, JSON.stringify(body));
-    if (!reply.ok) return await refusal(reply);
+    if (!reply.ok) return await refusal(reply, true);
     const disposition = reply.headers.get("content-disposition") ?? "";
     if (/^attachment/i.test(disposition)) return save(await reply.blob(), disposition);
     const [outcome, text] = result(await reply.text());
     return { outcome, text };
   } catch {
-    return { outcome: "failed", text: offline };
+    return { outcome: "failed", text: unsure };
   }
 }
 const same = (selector, name, value) =>
@@ -791,7 +796,6 @@ function emptySecrets(form) {
   }
 }
 function wait(form) {
-  form.setAttribute("aria-busy", "true");
   show(form.querySelector("output"), "pending", "Working…");
 }
 async function send(form, id) {
@@ -821,9 +825,18 @@ async function send(form, id) {
   }
   return act(path, body, accept);
 }
+/** The buttons of a form in a table row all have the same text, so their names also say which row it is. */
+function nameButtons(form) {
+  const row = form.closest("tr");
+  if (!row) return;
+  const header = [...row.querySelectorAll("th[scope=row]")].map((cell) => cell.textContent.trim()).join(" ");
+  for (const button of form.querySelectorAll("button"))
+    if (header && !button.textContent.includes(header)) button.setAttribute("aria-label", button.textContent + " " + header);
+}
 function enhance(scope, seen = new Map()) {
   for (const form of scope.querySelectorAll("form[data-addon-form]")) {
     const id = form.getAttribute("id");
+    nameButtons(form);
     if (running.has(id)) wait(form);
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
@@ -836,7 +849,6 @@ function enhance(scope, seen = new Map()) {
       const failed = answer.outcome === "failed";
       // Another answer can have replaced the content, so find the form again. It can be for another record now.
       const now = document.getElementById(id);
-      now?.removeAttribute("aria-busy");
       if (target(now) !== sent) {
         if (now) show(now.querySelector("output"), "done", "");
         if (failed) show(notice, "failed", answer.errors ? Object.values(answer.errors).join(" ") : answer.text);
@@ -949,6 +961,7 @@ output[data-outcome="failed"],[data-error]{color:light-dark(#c62828,#ef9a9a);fon
 output:empty{margin:0}
 [data-notice]{position:sticky;bottom:0;background:light-dark(#fff,#1e2226)}
 [data-notice]:not(:empty){padding:8px 0}
+:root:has([data-notice]:not(:empty)){scroll-padding-bottom:11em}
 [data-options]{max-height:16em;overflow:auto}
 form{margin:0 0 20px}
 td form,li form{display:inline-block;margin:0}

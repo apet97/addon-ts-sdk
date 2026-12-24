@@ -178,8 +178,7 @@ class FakeElement {
     return node === this || this.descendants().includes(node);
   }
   closest(selector: string): FakeElement | null {
-    if (selector === "nav" && this.tagName === "NAV") return this;
-    return this.parent?.closest(selector) ?? null;
+    return matcher(selector)(this) ? this : (this.parent?.closest(selector) ?? null);
   }
   get firstElementChild() {
     return this.children[0];
@@ -1163,7 +1162,10 @@ describe("UI block requests", () => {
     field("review-decision-0").checked = false;
     field("review-decision-1").checked = true;
     field("review-days-1").checked = true;
-    await form.dispatch("submit");
+    const answered = form.dispatch("submit");
+    // A screen reader can hold back the text of a busy element, so the form must not be one.
+    expect([output.textContent, form.hasAttribute("aria-busy")]).toEqual(["Working…", false]);
+    await answered;
     const notice = dom.root.querySelector("output[data-notice]")!;
     expect([notice.textContent, notice.dataset.outcome]).toEqual(["Saved Reject.", "done"]);
     expect([sent.at(-1)![0], sent.at(-1)![1].method]).toEqual(["/components/review", "GET"]);
@@ -1176,7 +1178,6 @@ describe("UI block requests", () => {
     expect(field("review-note").getAttribute("aria-invalid")).toBe("false");
     expect(field("review-note").getAttribute("aria-describedby")).toBe("review-note-hint");
     expect(field("review-hours").getAttribute("aria-describedby")).toBeNull();
-    expect(dom.getElementById("review")!.hasAttribute("aria-busy")).toBe(false);
   });
 
   it("pages tables and copies read-only values in the browser", async () => {
@@ -1222,7 +1223,7 @@ describe("UI block requests", () => {
     ]);
     await copy.form!.dispatch("submit");
     expect(output.textContent).toBe(
-      "The add-on did not answer. Check the connection and try again.",
+      "The add-on did not answer, so this may be done already. Check the connection and the result before you try again.",
     );
   });
 
@@ -1248,6 +1249,71 @@ describe("UI block requests", () => {
     const notice = () => opened.page.root.querySelector("[data-notice]")!.textContent;
     return { ...opened, notice };
   }
+
+  it("asks to try again when the answer to a page turn is lost, because a read changes nothing", async () => {
+    const { page, notice } = pageOf(
+      (query) => {
+        const part = rowPart(query, { limit: 1 });
+        return [table({ ...hours, rows: [hours.rows[part.offset]!], total: 3, part })];
+      },
+      undefined,
+      () => Promise.reject(new TypeError("offline")),
+    );
+    await page.root.querySelector("nav")!.children.at(-1)!.dispatch("click");
+    expect(notice()).toBe("The add-on did not answer. Check the connection and try again.");
+  });
+
+  it("names the button of a table row by the row, so that no two buttons sound the same", async () => {
+    const rows = ["Acme", "Beta", "2026-12-07"];
+    const { page, field } = pageOf(() => [
+      table({
+        caption: "Rules",
+        rows,
+        key: String,
+        empty: "None",
+        columns: [
+          { label: "Name", value: (row) => html`<b>${row}</b>`, rowHeader: true },
+          {
+            label: "Change",
+            value: (row) =>
+              form({
+                id: `change-${row}`,
+                action: "/actions/change",
+                fields: [],
+                submit: row.startsWith("2026") ? `Approve ${row}` : "Remove",
+              }),
+          },
+        ],
+      }),
+      table({
+        caption: "Rows without a header",
+        rows: ["x"],
+        key: String,
+        empty: "None",
+        columns: [
+          {
+            label: "Change",
+            value: () => form({ id: "bare", action: "/actions/x", fields: [], submit: "Stop" }),
+          },
+        ],
+      }),
+      form({ id: "add", action: "/actions/add", fields: [], submit: "Add" }),
+    ]);
+    const buttons = () =>
+      page.root
+        .querySelectorAll("button[type=submit]")
+        .map((button) => [button.textContent, button.getAttribute("aria-label")]);
+    const named = [
+      ["Approve 2026-12-07", null],
+      ["Remove", "Remove Acme"],
+      ["Remove", "Remove Beta"],
+      ["Stop", null],
+      ["Add", null],
+    ];
+    expect(buttons()).toEqual(named);
+    await field("add").dispatch("submit");
+    expect(buttons()).toEqual(named);
+  });
 
   it("gives typed text back only to the form of the same record", async () => {
     const name = text({ id: "name", name: "Name", value: "" });
@@ -1317,7 +1383,6 @@ describe("UI block requests", () => {
     await saved;
     expect(field("edit-name").value).toBe("b");
     expect(field("edit").querySelector("output")!.textContent).toBe("");
-    expect(field("edit").getAttribute("aria-busy")).toBeNull();
     expect(notice()).toBe("The name of a is taken.");
     expect(page.root.querySelectorAll("form")).toHaveLength(2);
   });
