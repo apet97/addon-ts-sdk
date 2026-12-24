@@ -113,7 +113,7 @@
   },
   "dependencies": {
     "@apet97/clockify-addon-sdk": "^2.0.0",
-    "@noble/hashes": "^2.0.1"
+    "@noble/hashes": "^2.5.1"
   },
   "peerDependencies": {
     "@apet97/clockify115-sdk": ">=0.15.0 <2.0.0",

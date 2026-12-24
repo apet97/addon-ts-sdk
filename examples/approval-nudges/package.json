@@ -61,7 +61,7 @@
         "wrangler": "037273b6ec9c58e7",
         "miniflare": "6fe74131ea292559",
         "esbuild": "23ecdf8c11f3b664",
-        "@cloudflare/workers-types": "0e68edba8f0f86a0"
+        "@cloudflare/workers-types": "66ea28603d8bcdbd"
       },
       "engines": {
         "node": "a88ae6152b2121a2"
@@ -128,7 +128,7 @@
     "typescript-eslint": "^8.76.0",
     "miniflare": "^5.20261210.0",
     "esbuild": "^0.28.2",
-    "@cloudflare/workers-types": "^5.20261210.1"
+    "@cloudflare/workers-types": "^5.20261217.1"
   },
   "peerDependencies": {
     "@apet97/clockify115-sdk": ">=0.15.0 <2.0.0",

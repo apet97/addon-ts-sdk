@@ -13,6 +13,7 @@ import { decisionsRule } from "./open-questions.mjs";
 import { invariantsTest } from "./e2e.mjs";
 import { againCheck, outsideCheck, packageCheck } from "./outside.mjs";
 import { lastVerify } from "./last-verify.mjs";
+import { lookAlikeCheck } from "./look-alikes.mjs";
 import { watchTests } from "./own-tests.mjs";
 import { plantedCheck } from "./planted/report.mjs";
 import { checkPlantedBugs } from "./planted/run.mjs";
@@ -148,6 +149,8 @@ export const readinessGuidance = {
   "work.seen": "local check: the run saw a write or a job do its work",
   "lists.complete": "local check: lists are read to their last page",
   "input.wrong": "local check: wrong input gets an answer below 500",
+  "records.alike":
+    "local check: two time entries with the same times are not taken for one",
   "updates.kept":
     "local check: an update keeps the fields that its body does not name",
   "pages.outage": "local check: pages answer while Clockify fails",
@@ -545,7 +548,7 @@ async function audit(directory, signal) {
       };
 }
 
-/** The static scope check as readiness checks, and the messages that it saw. A check that cannot run fails, because it proves nothing. */
+/** The static scope check as readiness checks, and the messages and the records without a key that it saw. A check that cannot run fails, because it proves nothing. */
 async function scopes(directory) {
   let report;
   try {
@@ -554,6 +557,7 @@ async function scopes(directory) {
     if (!(error instanceof AddonSpecError)) throw error;
     return {
       messages: [],
+      unkeyed: [],
       checks: [
         {
           id: "scopes",
@@ -583,6 +587,7 @@ async function scopes(directory) {
       };
   return {
     messages: report.messages,
+    unkeyed: report.unkeyed,
     checks: [
       check,
       ...packageCheck(report.packages),
@@ -707,6 +712,14 @@ export async function checkAddonReadiness(options = {}) {
     checks.push(...probe.checks);
     tell();
     if (probe.refusals) {
+      checks.push(
+        ...(await lookAlikeCheck({
+          directory,
+          unkeyed: code.unkeyed,
+          signal: options.signal,
+        })),
+      );
+      tell();
       const own = options.invariants !== false;
       const watch = await watchTests(checks);
       const last = await lastVerify(directory);
