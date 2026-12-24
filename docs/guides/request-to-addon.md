@@ -150,9 +150,10 @@ digest and a digest of `package.json`, `src/` and `tests/`. `audit` is the readi
 plus an `approval` check. When it passes after a passing verify of the same code, it adds an `audit`
 entry to that record.
 
-`preview` builds `dist/preview/`: for Node, one `server.mjs` and a Dockerfile; for Workers, `worker.js`
-and a `wrangler.toml`. `preview.json` records the approval digest, the bundle hash, the deploy commands
-and each blocker of a real deploy: a placeholder key or D1 database ID, an unattended approval, or code
+`preview` builds `dist/preview/`: for Node, one `server.mjs` and a Dockerfile; for Workers, `worker.js`.
+For a Worker, the deploy command is that of a [test deployment](deployment-and-operations.md#try-the-next-version-first),
+which has its own Worker and database. `preview.json` records the approval digest, the bundle hash, the deploy commands
+and each blocker of a real deploy: a placeholder key, a missing `wrangler.test.toml`, an unattended approval, or code
 that has not passed `verify` and then `audit` since the approval. The preview fails (`ok: false`, exit
 code 1) until both have passed for the current code. `--dry-run` starts a Node bundle offline with
 throwaway settings and checks that it serves the generated manifest. A person decides whether to deploy

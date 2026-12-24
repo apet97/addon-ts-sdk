@@ -21,13 +21,38 @@ Router and adapter failures become stable responses and reach `onError`. A defin
 
 A spec project on the Worker runtime has `npm run deploy` (`create-clockify-addon --deploy`). It deploys to the Cloudflare account of `wrangler login`, as the Worker named in `wrangler.toml`. Thus every deploy replaces the same Worker at the same URL.
 
+Decide before the first deploy where the data must stay. The deploy creates the D1 database without a jurisdiction, and Cloudflare [cannot add one later](https://developers.cloudflare.com/d1/configuration/data-location/). For data that must stay in the EU, first run `npx wrangler d1 create <database_name> --jurisdiction eu` with the `database_name` of `wrangler.toml`, and write the printed ID over the placeholder there. The jurisdiction covers where the database runs and stores its data. It does not cover where the Worker runs or where its logs go.
+
 1. It stops while a question of `addon.spec.json` has `"by": "open"`. Then it runs `npm run verify` and stops if it fails. `npm run deploy -- --force` deploys without `npm run verify` and says so.
 2. On the first deploy, it finds or creates the D1 database of `wrangler.toml` and writes its ID over the placeholder. On a later one, it reads from the database which `migrations` ran, and does not deploy when the spec has other statements for one of them. With a `migrations/` folder of SQL files, it runs `wrangler d1 migrations apply <database> --remote`. The Worker applies the SDK tables and the spec's `migrations` on its first request, in step 5.
-3. If the Worker has no `ADDON_KEY` secret, it sends one: `ADDON_KEY` from the environment, or 32 new random bytes. The key goes to Cloudflare through a private temporary file that is then deleted. It is never printed or written to the project. A redeploy keeps the secret. For the `outside` services and `variables` of the spec, it takes each secret and address from the environment and the other variables from `[vars]` in `wrangler.toml`. If one is missing or malformed, it names it and does not deploy.
+3. If the Worker has no `ADDON_KEY` secret, it sends one: `ADDON_KEY` from the environment, or 32 new random bytes. It makes no new key for a database that has installations, because the add-on could then open none of their tokens. Give it the present key, or the old name of the Worker, as the message says. The key goes to Cloudflare through a private temporary file that is then deleted. It is never printed or written to the project. A redeploy keeps the secret. For the `outside` services and `variables` of the spec, it takes each secret and address from the environment and the other variables from `[vars]` in `wrangler.toml`. If one is missing or malformed, it names it and does not deploy.
 4. It bundles `src/index.ts` into `dist/deploy`, with the same build as the workflow preview, and runs `wrangler deploy`. Without `PUBLIC_BASE_URL` under `[vars]`, the first deploy learns the `workers.dev` URL, writes it there and deploys again. Without `CLOCKIFY_PARENT_ORIGIN` there, the Worker runs for a developer workspace (`https://developer.clockify.me`, `DEVELOPER_MODE=true`). For the production app, set `CLOCKIFY_PARENT_ORIGIN = "https://app.clockify.me"` under `[vars]`.
 5. It requests the deployed `/manifest`. It checks for 200, a valid manifest, the project's key and the deployed URL as `baseUrl`, then prints the URL to paste into Clockify's install by URL. If the check fails, it exits with code 1.
 
 Output from Wrangler and `npm run verify` appears only on a failure, with tokens and the key replaced. `.dev.vars` still overrides `wrangler.toml` for `npm start`.
+
+### Try the next version first
+
+`npm run deploy -- --config wrangler.test.toml` deploys another Worker with a database of its own, so customers keep the present version. Make the file once:
+
+1. Copy `wrangler.toml` to `wrangler.test.toml`. Give the copy another `name` and `database_name`, and the `database_id` `00000000-0000-0000-0000-000000000000`.
+2. Remove `PUBLIC_BASE_URL`, the routes and `CLOCKIFY_PARENT_ORIGIN` from it. The deploy then writes the URL of the test Worker there, and the add-on runs for a developer workspace.
+3. Run the command, and install the printed URL in a developer workspace that does not have the live add-on.
+
+The command refuses a file that has the Worker name, a database or the address of `wrangler.toml`. It gives the test Worker its own `ADDON_KEY`.
+
+To try the migrations with the rows of your customers, fill the test database before its first deploy. In a spec with `outside`, first set `OUTSIDE_LOCAL_ORIGIN = "http://127.0.0.1:9"` under `[vars]` in `wrangler.test.toml`, so that no message goes out. The export blocks the live database while it runs.
+
+```bash
+npx wrangler d1 export <live database> --remote --output live.sql
+npx wrangler d1 create <test database>
+npx wrangler d1 execute <test database> --remote --file live.sql
+ADDON_KEY="$(openssl rand -base64 32)" npm run deploy -- --config wrangler.test.toml
+```
+
+With another key, the copy opens no token and reaches no workspace. Its jobs run and fail in its log. Delete `live.sql` and the test database afterwards, because they hold the data of your customers.
+
+### Remove a deployed add-on
 
 To remove a deployed add-on, uninstall it in Clockify. Then run `wrangler delete --name <worker>` and `wrangler d1 delete <database>`.
 
@@ -84,7 +109,7 @@ These rules are for an add-on that is installed in workspaces with data. The que
 
 - Add a migration with a new version. Never edit one that ran: the add-on then refuses to start on that database. `npm run verify` cannot see this, because it starts from an empty database. `npm run deploy` checks D1.
 - Give a new column a `DEFAULT`, or allow `NULL` and fill it with an `UPDATE`.
-- Start the release on a copy of the production database first. Only this proves the migrations with your rows. The jobs of that copy run too. So give it another `ADDON_KEY`, with which it opens no token and reaches no workspace, and `OUTSIDE_LOCAL_ORIGIN=http://127.0.0.1:9`, so that no message goes out.
+- Start the release on a copy of the production database first. Only this proves the migrations with your rows. On Workers, use a [test deployment](#try-the-next-version-first). The jobs of that copy run too. So give it another `ADDON_KEY`, with which it opens no token and reaches no workspace, and `OUTSIDE_LOCAL_ORIGIN=http://127.0.0.1:9`, so that no message goes out.
 - Keep the ID of a structured setting, and change only its name. Values saved under another ID are not read.
 - Keep the `key` of the add-on. Clockify and the migrations tell add-ons apart by it.
 

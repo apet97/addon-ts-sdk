@@ -26,9 +26,10 @@ On Node, `npm start` runs `node --env-file-if-exists=.env --import tsx src/index
 Keep the cron trigger in `wrangler.toml`, or scheduled jobs do not run and a failed set-up waits for the next event. One run of it serves about 75 installations with a small job: `scheduled-job.md` says how to get more. Never put `ADDON_KEY` in `wrangler.toml`.
 
 1. Sign in with `wrangler login`. The deploy goes to that Cloudflare account.
-2. Set each secret and service address from `.env.example` in the environment of the deploy command. The command stores them as Worker secrets.
-3. Set the other variables of `.env.example` under `[vars]` in `wrangler.toml`.
-4. Run `npm run deploy`.
+2. Ask where the data must stay. The deploy creates the D1 database without a jurisdiction, and Cloudflare cannot add one later. For the EU, first run `npx wrangler d1 create <database_name> --jurisdiction eu` and write the printed ID over the placeholder in `wrangler.toml`. This covers where the database stores its data, not where the Worker runs.
+3. Set each secret and service address from `.env.example` in the environment of the deploy command. The command stores them as Worker secrets.
+4. Set the other variables of `.env.example` under `[vars]` in `wrangler.toml`.
+5. Run `npm run deploy`.
 
 `npm run deploy` does this:
 
@@ -36,12 +37,14 @@ Keep the cron trigger in `wrangler.toml`, or scheduled jobs do not run and a fai
 - It runs `npm run verify` and stops when that fails. `npm run deploy -- --force` deploys without it.
 - With the `d1` store, the first deploy creates the D1 database and writes its ID over the placeholder in `wrangler.toml`.
 - It applies a `migrations/` folder with `wrangler d1 migrations apply`. The SDK applies the `migrations` of the spec on the first request of the Worker.
-- With a database store, if the Worker has no `ADDON_KEY` secret, it sets one from the environment or from new random bytes.
+- With a database store, if the Worker has no `ADDON_KEY` secret, it sets one from the environment or from new random bytes. It makes no new key for a database that has installations.
 - If `PUBLIC_BASE_URL` is not set under `[vars]`, it writes the `workers.dev` URL there.
 - It checks that the deployed `/manifest` answers 200 and validates. Then it prints the URL to install in Clockify.
 - It never prints a secret.
 
 Without `CLOCKIFY_PARENT_ORIGIN` under `[vars]`, the Worker runs for a developer workspace.
+
+To try the next version before customers get it, run `npm run deploy -- --config wrangler.test.toml`. It deploys another Worker with its own database. Copy `wrangler.toml` for it, and give the copy another `name` and `database_name` and the `database_id` `00000000-0000-0000-0000-000000000000`. Remove `PUBLIC_BASE_URL`, the routes and `CLOCKIFY_PARENT_ORIGIN` from the copy.
 
 Cloudflare limits the queries, the requests and the time of one run. `scheduled-job.md` has the numbers. The free plan allows 50 D1 queries in one run, and a job soon needs more.
 
