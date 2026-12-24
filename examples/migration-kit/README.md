@@ -7,8 +7,8 @@ receipts that survive restarts, historical rates and a final reconciliation. `cr
 ## What an import does not do
 
 - It does not write rows the source read leaves out: a running timer, time dated today or later in Harvest, a row
-  without time and a CSV row it cannot read, such as one with a date that does not exist. The
-  read's answer counts them (`skipped`), and the page names the first 200 of them with the reason.
+  without time and a CSV row it cannot read, such as one with a date that does not exist. The read's
+  answer counts them (`skipped`), and the page names the first 200 of them with the reason.
 - It does not leave out a Harvest entry that starts in the hour that a clock change skips. The entry starts an hour later
   and keeps its duration.
 - The final check does not cover every row the read kept. It covers the rows the preview counts as `write`. The preview
@@ -30,8 +30,8 @@ receipts that survive restarts, historical rates and a final reconciliation. `cr
   within half a day: a person may have edited it. The other rows go on, the import stops at its end, and the page names
   the row and what to do. An entry whose start and note both changed is not recognized, so that row is written twice.
 - It does not write a billable row without a rate, or with rate 0, as billable: the entry becomes non-billable.
-- It does not write a billable row with a rate and without a project: Clockify takes the rate from a member of a project.
-  The preview names these rows as a blocker.
+- It does not write a billable row with a rate and without a project: the import can set a rate only for a member of a
+  project. The preview names these rows as a blocker.
 - It does not read more than 20,000 entries at once. Give the Harvest form the first and the last day, and import one part
   after the other.
 - It does not set rates on a project it would create, or for a person who is not a member of the project. The preview

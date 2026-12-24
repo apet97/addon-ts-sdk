@@ -176,7 +176,7 @@ export function buildPlan(input: {
   readonly migrationId: string;
   /** When the source was read. */
   readonly readAt: number;
-  /** Plan for the final check: a project that was archived or a person who left after the import still counts. */
+  /** Plan for the final check: a project that was archived or deleted and a person who left since the import still count. */
   readonly finalCheck?: boolean;
 }): Plan {
   const { mapping, users, destProjects, receipts } = input;
@@ -294,14 +294,14 @@ export function buildPlan(input: {
         project = { create: entry.projectId, name };
       } else {
         const found = byId.get(choice);
-        if (!found || (found.archived && !input.finalCheck)) {
+        if (!input.finalCheck && (!found || found.archived)) {
           block(
             "PROJECT_UNKNOWN",
             `The project chosen for ${name} is not an active Clockify project.`,
           );
           continue;
         }
-        project = { id: found.id };
+        project = { id: choice };
       }
     }
     const key = entryKey(entry);
@@ -320,7 +320,7 @@ export function buildPlan(input: {
     const named = unplaced.slice(0, ROWS_NAMED).map(({ entry }) => entry.id);
     block(
       "RATE_PROJECT",
-      `These rows are billable at a rate and have no project: ${named.join(", ")}${more > 0 ? ` and ${more} more` : ""}. Clockify keeps a rate only for a member of a project. Give the rows a project or make them not billable, then read the source again.`,
+      `These rows are billable at a rate and have no project: ${named.join(", ")}${more > 0 ? ` and ${more} more` : ""}. The import can set a rate only for a member of a project. Give the rows a project or make them not billable, then read the source again.`,
     );
   }
   const costRates = planned.some((row) => (row.entry.costRateCents ?? 0) > 0);

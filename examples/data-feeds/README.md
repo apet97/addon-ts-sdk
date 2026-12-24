@@ -30,8 +30,8 @@ says which summary report (`amountShown`) and which field of its totals and grou
 - **BASIC is the lowest plan of the add-on**, because a feed can cover up to 366 days. Measured: a FREE workspace refuses
   a report over 40 days. The exact limit, 31 days, is from Clockify's documentation.
 - **Money always carries its currency.** Amounts come only from Clockify's per-currency lists. Each money value is one
-  line per currency, and no total adds two currencies together. The `unit` of a money line is `hundredths`: `20000` with the currency
-  `USD` is 200.00 USD. Divide by 100 to get the amount. Each amount is rounded once.
+  line per currency, and no total adds two currencies together. The `unit` of a money line is `hundredths`: `20000` with
+  the currency `USD` is 200.00 USD. Divide by 100 to get the amount. Each amount is rounded once.
 - **Unknown stays unknown.** A value Clockify hides from the caller (`hidden`), does not report (`not-reported`) or
   reports without a currency (`missing-currency`) has status `unknown`, `null` in JSON and an empty cell in CSV, with
   the reason. It is never `0`.
