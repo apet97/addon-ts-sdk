@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { isBuiltin } from "node:module";
+import { createRequire, isBuiltin } from "node:module";
 import { join } from "node:path";
 
 const nodeOnly = " It is part of Node, not of Workers.";
@@ -50,9 +50,19 @@ const missingModules = {
   buffer: missingInWorkers.Buffer,
 };
 
+/** Whether an npm package has the name of a Node module, such as `buffer`. The bundler takes the package then. */
+function isInstalled(name, file) {
+  try {
+    createRequire(file).resolve(name + "/package.json");
+    return true;
+  } catch (error) {
+    return error.code === "ERR_PACKAGE_PATH_NOT_EXPORTED";
+  }
+}
+
 /**
- * The places in src of a Worker project that use a global which Workers do not have, or import a module of Node. The offline tests run the
- * handlers in Node, where such code works. A file that tests a name with `typeof` handles its absence.
+ * The places in src of a Worker project that use a global which Workers do not have, or import a module of Node.
+ * The offline tests run the handlers in Node, where such code works. A file that tests a name with `typeof` handles its absence.
  */
 export async function workerGlobals(
   ts,
@@ -90,6 +100,8 @@ export async function workerGlobals(
     const name = from.replace(/^node:/, "");
     if (modulesInWorkers.includes(name) || statement.isTypeOnly) return;
     if (name === "async_hooks" && flagged("nodejs_als")) return;
+    if (name === from && isInstalled(name, statement.getSourceFile().fileName))
+      return;
     const clause = statement.importClause;
     if (!clause) return name;
     const names = [

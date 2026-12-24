@@ -152,6 +152,25 @@ import { wait } from "../lib/wait.js";`,
     expect((await checkAddonScopes({ directory })).findings).toEqual([]);
   });
 
+  it("takes an npm package that has the name of a Node module, because the bundler takes it too", async () => {
+    const directory = await project(
+      "  return json({ wait: typeof wait, text });",
+      'import { wait } from "../lib/wait.js";',
+    );
+    const library = join(directory, "src/lib/wait.ts");
+    await writeFile(library, 'export { setTimeout as wait } from "timers";\n');
+    expect((await checkAddonScopes({ directory })).ok).toBe(false);
+    const installed = join(directory, "src/node_modules/timers");
+    await mkdir(installed, { recursive: true });
+    // Its exports do not name package.json.
+    const pkg = { name: "timers", version: "1.0.0", exports: "./index.js" };
+    await writeFile(join(installed, "package.json"), JSON.stringify(pkg));
+    await writeFile(join(installed, "index.js"), "module.exports = { setTimeout };\n");
+    expect((await checkAddonScopes({ directory })).findings).toEqual([]);
+    await writeFile(library, 'export { setTimeout as wait } from "node:timers";\n');
+    expect((await checkAddonScopes({ directory })).ok).toBe(false);
+  });
+
   it("refuses code that only Node can run, in a handler and in its library", async () => {
     const directory = await project(
       `  return json({ token: text ? Buffer.from(text).toString("base64") : "", id: id() });`,

@@ -791,7 +791,8 @@ values`, a place in the generated manifest.
   deployed add-on could not start after a change of the runtime in `addon.spec.json`. The job, and that of the example
   `csv-time-import`, now waits with the global `setTimeout`.
 - `create-clockify-addon --check` reports `E_WORKER_GLOBAL` also for an import of a module of Node in a Worker project
-  without `nodejs_compat`. The offline tests run in Node, so they passed, and `--ready` said that no check failed.
+  without `nodejs_compat`. The offline tests run in Node, so they passed, and `--ready` said that no check failed. An
+  installed npm package with the name of such a module, such as `buffer`, passes: the bundler takes it.
 - `--ready` fails a page or a view that shows a plain member the records of other people when the spec answers
   `people.viewers` with `admins`, `owner` or `recipients`. Only `--workflow propose` compared the two, so whoever worked
   without a proposal got no word. The new check `pages.viewers` looks at what the page shows the member: a page for
