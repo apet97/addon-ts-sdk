@@ -15,6 +15,7 @@ export function timersLeftOut({ ts, checker, sourcesOf, isEnd }) {
   /** The declaration that holds the entry from which a node takes a member: `entry` for `entry.timeInterval.end`. */
   function entryOf(node) {
     while (ts.isBindingElement(node)) node = node.parent.parent;
+    if (ts.isParameter(node)) return node;
     if (ts.isVariableDeclaration(node))
       return node.initializer ? entryOf(bare(ts, node.initializer)) : node;
     if (memberName(ts, node) !== undefined)
@@ -42,19 +43,21 @@ export function timersLeftOut({ ts, checker, sourcesOf, isEnd }) {
     return sources.length === 1 && isEndOf(sources[0], entries);
   }
   /** Whether a condition holds for each entry without an end (`missing`), or for none of them. */
-  function holds(input, missing, entries) {
+  function holds(input, missing, entries, seen = []) {
     const node = bare(ts, input);
     const { SyntaxKind } = ts;
+    if (seen.includes(node)) return false;
+    seen = [...seen, node];
     if (
       ts.isPrefixUnaryExpression(node) &&
       node.operator === SyntaxKind.ExclamationToken
     )
-      return holds(node.operand, !missing, entries);
+      return holds(node.operand, !missing, entries, seen);
     if (ts.isBinaryExpression(node)) {
       const { left, right } = node;
       const kind = node.operatorToken.kind;
       const either = [left, right].some((item) =>
-        holds(item, missing, entries),
+        holds(item, missing, entries, seen),
       );
       if (kind === SyntaxKind.BarBarToken) return missing && either;
       if (kind === SyntaxKind.AmpersandAmpersandToken)
@@ -67,13 +70,33 @@ export function timersLeftOut({ ts, checker, sourcesOf, isEnd }) {
         SyntaxKind.ExclamationEqualsToken,
         SyntaxKind.ExclamationEqualsEqualsToken,
       ].includes(kind);
-      return (
-        (missing ? same : other) &&
-        /^(?:null|undefined)$/.test(bare(ts, right).getText()) &&
-        isEndOf(left, entries)
+      const isKind = (item) =>
+        ts.isTypeOfExpression(item) && isEndOf(item.expression, entries);
+      return [
+        [left, right],
+        [right, left],
+      ].some(([item, value]) =>
+        /^(?:null|undefined)$/.test(bare(ts, value).getText())
+          ? (missing ? same : other) && isEndOf(item, entries)
+          : // An end is a text, and a number in a projection.
+            /^["'](?:string|number)["']$/.test(bare(ts, value).getText()) &&
+            (missing ? other : same) &&
+            isKind(bare(ts, item)),
       );
     }
-    return !missing && isEndOf(node, entries);
+    if (isEndOf(node, entries)) return !missing;
+    // A name for the test, or a function of the project that gives it, as in `isRunning(entry)`.
+    const sources = sourcesOf(node);
+    if (sources.length !== 1) return false;
+    if (!ts.isCallExpression(node))
+      return holds(sources[0], missing, entries, seen);
+    const parameters =
+      checker.getResolvedSignature(node)?.declaration?.parameters ?? [];
+    const given = parameters.filter((_, index) => {
+      const argument = node.arguments[index];
+      return argument && entries.includes(entryOf(bare(ts, argument)));
+    });
+    return holds(sources[0], missing, given, seen);
   }
   /** Whether a statement goes away for each entry without an end: `if (!end) { …; continue; }`. */
   function turnsAway(statement, entries) {

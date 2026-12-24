@@ -33,6 +33,8 @@ export function lengthOf({ timeInterval: { start, end } }: Entry, now: number) {
   if (!end) return now - Date.parse(start);
   return Date.parse(end) - Date.parse(start);
 }
+export const isRunning = ({ timeInterval }: Entry) => !timeInterval.end;
+export const isLong = (entry: Entry) => entry.timeInterval.start > "2026";
 export const record = (value: unknown) => value as Record<string, unknown>;
 export const all: number[] = [];
 export const first = async (): Promise<Entry> => ({ timeInterval: { start: "" } });`;
@@ -90,6 +92,15 @@ ${each(`total += (${end} ? Date.parse(${end}) : ctx.now()) - start;`, "false")}`
     elsewhere:
       each(`if (!timer.timeInterval.start || !(await shared.first()).timeInterval.end) continue;
     total += (${end} ? Date.parse(${end}) : ctx.now()) - start;`),
+    // Neither test sends each timer away.
+    helperOther: each(`if (shared.isLong(entry)) continue;
+    total += (${end} ? Date.parse(${end}) : ctx.now()) - start;`),
+    helperElsewhere: each(`if (shared.isRunning(await shared.first())) continue;
+    total += (${end} ? Date.parse(${end}) : ctx.now()) - start;`),
+    changedFlag: each(`let running = !${end};
+    if (start > 0) running = false;
+    if (running) continue;
+    total += (${end} ? Date.parse(${end}) : ctx.now()) - start;`),
     warns: each(`const length = (${end} ? Date.parse(${end}) : ctx.now()) - start;
     if (length > 36_000_000) await ctx.storage.put("long", entry.id, { length });`),
     // Neither one can tell a timer from a finished entry.
@@ -135,6 +146,15 @@ ${each(`total += (${end} ? Date.parse(${end}) : ctx.now()) - start;`, "false")}`
     if (until != null) total += (Date.parse(until) > ctx.now() ? ctx.now() : Date.parse(until)) - start;`),
     clipChoice: each(`const { end } = entry.timeInterval;
     total += end ? (Date.parse(end) > ctx.now() ? ctx.now() : Date.parse(end)) - start : 0;`),
+    clipNull: each(`if (null === ${end}) continue;
+    total += (Date.parse(${end}) > ctx.now() ? ctx.now() : Date.parse(${end})) - start;`),
+    clipType: each(`if (typeof ${end} !== "string") continue;
+    total += (Date.parse(${end}) > ctx.now() ? ctx.now() : Date.parse(${end})) - start;`),
+    clipFlag: each(`const running = !${end};
+    if (running) continue;
+    total += (Date.parse(${end}) > ctx.now() ? ctx.now() : Date.parse(${end})) - start;`),
+    clipHelper: each(`if (shared.isRunning(entry)) continue;
+    total += (Date.parse(${end}) > ctx.now() ? ctx.now() : Date.parse(${end})) - start;`),
     // This read gives no timer, so the clock never counts one.
     finished: each("total += shared.lengthOf(entry, ctx.now());", "false"),
   };
