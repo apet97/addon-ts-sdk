@@ -1791,6 +1791,9 @@ run local:new`. Before, it named an `npx` command for packages that npm does not
 - `input.wrong` of `--ready` sends a wrong value for each query parameter alone, beside all of them together, also for the
   fields of a filter that the page shows, and for a view that reads a query which the spec does not declare. Before, a
   page passed that checks one parameter and breaks on the next.
+- `E_REPORT_ROW_ID` of `--check` also finds a read of `id` beside an `_id`, as in `old._id === group.id` or
+  `{ _id: group.id }`. Only `_id` of the same row in its place, as in `group._id ?? group.id`, is right. Before, a comparison
+  of two reports passed as soon as one side was corrected, and it still found nothing.
 - `E_PARTIAL_UPDATE` of `--check` also finds a member list that the code builds again from the user IDs, as in
   `project.memberships.map(({ userId }) => ({ userId }))`: it keeps each member and clears the hourly and cost rate of all.
   It also follows the bodies that `list.push(…)` adds to the list of a bulk update.

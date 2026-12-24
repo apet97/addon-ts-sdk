@@ -644,11 +644,37 @@ function analyse(ts, directory, catalog, library = false) {
     const [name, row] = fieldRead(node);
     return name === "amount" && isReportRow(row) ? name : undefined;
   }
-  /** The report row whose `id` a node reads, if it does. `row._id ?? row.id` is right. */
+  /**
+   * Whether the code takes `_id` of the same row where `id` is missing: `row._id ?? row.id`, a choice between the two, or
+   * a pattern with both. A comparison or an object that only names `_id` beside it does not.
+   */
+  function takesRealId(node) {
+    if (ts.isBindingElement(node))
+      return node.parent.elements.some(
+        (element) => elementName(ts, element) === "_id",
+      );
+    const { BarBarToken, QuestionQuestionToken } = ts.SyntaxKind;
+    const isPart = (child, { operatorToken, condition }) =>
+      operatorToken
+        ? [BarBarToken, QuestionQuestionToken].includes(operatorToken.kind)
+        : Boolean(condition) && child !== condition;
+    let whole = node;
+    while (wraps(ts, whole.parent) || isPart(whole, whole.parent))
+      whole = whole.parent;
+    const row = bare(ts, node.expression).getText();
+    const reads = (part) =>
+      ts.isConditionalExpression(part)
+        ? reads(part.whenTrue) || reads(part.whenFalse)
+        : (memberName(ts, part) === "_id" &&
+            bare(ts, part.expression).getText() === row) ||
+          Boolean(ts.forEachChild(part, reads));
+    return reads(whole);
+  }
+  /** The report row whose `id` a node reads, if it does. */
   function rowId(node) {
     const [name, row] = fieldRead(node);
-    if (name !== "id" || /\b_id\b/.test(node.parent.getText())) return;
-    return reportRows[reportRow(row)];
+    const kind = name === "id" && reportRows[reportRow(row)];
+    return kind && !takesRealId(node) ? kind : undefined;
   }
 
   /** The values that the code assigns to a variable after its declaration. */
