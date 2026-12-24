@@ -21,6 +21,7 @@ import {
   managerByGroup,
   openSlack,
   OTHER,
+  OWNER,
   person,
   timesheet,
 } from "./office.js";
@@ -226,32 +227,41 @@ test("on Wednesday 300 open timesheets fit, also when Clockify names each person
 test("on Wednesday 1,000 open timesheets take some runs, and the manager of the last one gets the message too", async (t) => {
   const many = Array.from({ length: 1000 }, (_, index) => person(index + 1));
   const all = many.map(({ id }) => id);
+  const managerOf = (...team: (string | undefined)[]) => ({
+    role: "TEAM_MANAGER",
+    entities: team.map((id) => ({ id, source: null })),
+  });
   const { slack, runs } = await startWorker(t, {
     now: "2026-12-23T08:55:00Z",
     seed: {
       users: [
-        person(2001, { roles: [managerByGroup(OTHER, ...all)] }),
+        // The only manager of the first person gets no reminder, so the owner gets a message. The admin gets none about
+        // that, because the admin manages the last person. Nobody knows this before the fourth run.
+        person(2000, {
+          settings: { timeZone: "Nowhere/Town" },
+          roles: [managerByGroup(OTHER, ...all)],
+        }),
+        person(2001, { roles: [managerOf(OTHER, ...all.slice(1))] }),
         person(2002, {
-          roles: [
-            {
-              role: "TEAM_MANAGER",
-              entities: [{ id: all.at(-1), source: null }],
-            },
-          ],
+          roles: [{ role: "WORKSPACE_ADMIN" }, managerOf(all.at(-1))],
         }),
         ...many,
       ],
       approvals: all.map((id, index) =>
-        timesheet(index, id, "2026-12-14", "2026-12-20"),
+        // IDs of one length keep this order in Clockify's list.
+        timesheet(index + 1000, id, "2026-12-14", "2026-12-20"),
       ),
     },
   });
   await runs("2026-12-23T09:00:00Z", 5);
   assert.deepEqual(
     slack.messages.map(({ to, text }) => `${to} ${text}`).sort(),
-    [2001, 2002].map(
-      (number) =>
-        `${person(number).id} Timesheets wait for your approval in Clockify.`,
-    ),
+    [
+      `${OWNER} Timesheets wait for approval in Clockify, and no manager gets a reminder about them today.`,
+      ...[2001, 2002].map(
+        (number) =>
+          `${person(number).id} Timesheets wait for your approval in Clockify.`,
+      ),
+    ],
   );
 });

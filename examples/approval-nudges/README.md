@@ -74,8 +74,8 @@ One run reads at most 20 profiles and sends at most 60 messages, so a morning ha
 
 When somebody is team manager of a user group, Clockify can name the managers of one person only. Then one run asks for
 300 people who have an open timesheet, and keeps the answers for this Wednesday. The next runs ask for the others: 2,000
-people take seven runs, which is about half an hour. A manager can thus get the message later in the morning, and a team
-that changes on this Wednesday counts with its old manager.
+people take seven runs, which is about half an hour. A manager can thus get the message later in the morning, and the
+admins after the last of these runs. A team that changes on this Wednesday counts with its old manager.
 
 Cloudflare stops a run that makes more than 1,000 D1 queries or 10,000 subrequests on the paid plan.
 [`tests/worker.test.ts`](tests/worker.test.ts) counts both in a workspace with 300 people. Rounded up to tens:

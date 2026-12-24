@@ -43,10 +43,16 @@ async function approvers(
   // Clockify can name the managers of one person only, and a person can have many open timesheets.
   const sheets = Map.groupBy(timesheets, ({ ownerId }) => ownerId);
   const texts = new Map<string, string>();
+  let alone = false;
+  let waiting = false;
+  let failure: unknown;
   try {
     await forEachRecord(sheets, async ([ownerId, own]) => {
       const team = ofPerson ? await ofPerson.of(ownerId) : [];
-      if (!team) return;
+      if (!team) {
+        waiting = true;
+        return;
+      }
       for (const { projectIds } of own) {
         const managers = new Set([
           ...team,
@@ -57,17 +63,18 @@ async function approvers(
         ]);
         const present = here.filter(({ id }) => managers.has(id));
         for (const { id } of present) texts.set(id, TO_APPROVE);
-        if (!present.length)
-          for (const { id, admin } of here)
-            if (admin && !texts.has(id)) texts.set(id, NO_MANAGER);
+        if (!present.length) alone = true;
       }
     });
-    return { texts };
-  } catch (failure) {
-    return { texts, failure };
-  } finally {
-    await ofPerson?.keep();
+  } catch (error) {
+    failure = error;
   }
+  await ofPerson?.keep();
+  // An admin can be the manager of somebody who waits, and gets one message in a morning.
+  if (alone && !waiting)
+    for (const { id, admin } of here)
+      if (admin && !texts.has(id)) texts.set(id, NO_MANAGER);
+  return { texts, failure };
 }
 
 /**
