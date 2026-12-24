@@ -80,6 +80,13 @@ ${each(`total += (${end} ? Date.parse(${end}) : ctx.now()) - start;`, "false")}`
       shared.all.push(hours);
       continue;
     }`),
+    handed: each(`const { end } = entry.timeInterval;
+    const hours = (end ? Date.parse(end) : ctx.now()) - start;
+    if (!end) {
+      await ctx.storage.put("hours", userId, { hours });
+      continue;
+    }
+    total += hours;`),
     elsewhere:
       each(`if (!timer.timeInterval.start || !(await shared.first()).timeInterval.end) continue;
     total += (${end} ? Date.parse(${end}) : ctx.now()) - start;`),
