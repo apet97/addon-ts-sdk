@@ -180,7 +180,7 @@ const result = (id, failures, passed, failed, status = "fail") =>
  * The webhook events of the manifest whose body no recording shows. Every offline test of such an event uses a body that
  * the emulator made up, so a test that passes says nothing about the fields that Clockify sends.
  */
-export function madeUpBodies(directory, manifest) {
+function madeUpBodies(directory, manifest) {
   const sdk = load("@apet97/clockify115-sdk/webhook-codecs", directory);
   const events = [
     ...new Set((manifest.webhooks ?? []).map(({ event }) => event)),

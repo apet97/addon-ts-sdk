@@ -125,11 +125,18 @@ const answer = (status: number, message: string) =>
   Response.json({ code: status === 500 ? 500 : 501, message }, { status });
 const accepted = () => new Response(null, { status: 200 });
 
+/** The same delivery once more. As in the recorded redeliveries, each attempt has an idempotency key of its own. */
+function sentAgain(request: Request): Request {
+  const again = new Request(cloneOf(request));
+  again.headers.set("idempotency-key", crypto.randomUUID());
+  return again;
+}
+
 /** Deliver a request that was held back, and send it again as Clockify does while the add-on refuses it. */
 async function post(request: Request, next: Send, time: VirtualTime) {
   for (const pause of [0, ...REDELIVERY_MS]) {
     if (pause) await time.advance(pause);
-    const { status } = await next(cloneOf(request));
+    const { status } = await next(pause ? sentAgain(request) : cloneOf(request));
     if (status < 300) return;
   }
 }
@@ -324,7 +331,7 @@ export const EVERYDAY_FAULTS: readonly EverydayFault[] = [
       async deliver(request, next) {
         hit();
         await next(cloneOf(request));
-        return next(request);
+        return next(sentAgain(request));
       },
     }),
   },
