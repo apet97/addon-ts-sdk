@@ -36,6 +36,12 @@ Record a non-secret correlation ID, the runtime, method, pathname without query,
 | Delete returns `stale`                 | Your `installedAt` does not match, so a newer installation stays                                                                                                                            | Keep the newer record. Do not retry it as an unconditional delete.                                                                                                 |
 | A newer installation vanished          | The `DELETED` payload has no `installedAt`, so deletion is unconditional                                                                                                                    | Do not invent a generation. Use a trusted correlation, else reconcile or reinstall and document the limit.                                                         |
 
+A `401` for every page, lifecycle event or webhook has its cause in the log, or in your `onError`:
+
+- `A request was refused: …`: the public key or the add-on key is wrong, or the add-on could not check the token. The line comes once an hour for each cause. An expired token and a text that is no token give no line.
+- `A signed webhook was refused: its token is not the stored one.`: the next `INSTALLED` of that workspace stores the current tokens. The line names the workspace.
+- `getExpectedWebhookAuthToken returned no stored token.`: the add-on does not know the installation or this webhook of it.
+
 ## Prove it
 
 Replay the local request shapes and run the focused tests:

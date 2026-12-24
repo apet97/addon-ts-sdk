@@ -71,6 +71,26 @@ Clockify allows an add-on 50 requests per second in one workspace, for all isola
 
 ## Failures and keys
 
-Without `onError`, the runtime writes each failure to stderr as one redacted line (`logAddonError`). It hides a text that has a word such as `token` or `key`, but keeps a code at the end of a text, such as `token_revoked`. To send failures elsewhere, pass `onError` to `serve` or `worker`. An `AddonStorageError` is a storage failure that the SDK describes, such as stored credentials that the codec cannot read.
+Without `onError`, the runtime writes each failure to stderr as one redacted line (`logAddonError`). It hides a text that has a word such as `token` or `key`, but keeps a code at the end of a text, such as `token_revoked`. To send failures elsewhere, pass `onError` to `serve` or `worker`:
+
+```ts
+import {
+  formatAddonError,
+  type AddonErrorReporter,
+} from "@apet97/clockify-addon-sdk";
+
+async function alert(...[error, context]: Parameters<AddonErrorReporter>) {
+  const text = formatAddonError(error, context);
+  console.error(text);
+  await fetch(ALERT_URL, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ text }),
+    signal: AbortSignal.timeout(10_000),
+  });
+}
+```
+
+`formatAddonError` hides the same texts. On Node, pass `onError: alert`. On Workers, pass `onError: (error, context) => waitUntil(alert(error, context))` with `waitUntil` from `cloudflare:workers`, or Cloudflare can cancel the request. Read `ALERT_URL` from the environment, as a secret. Send at most one alert for each `context.job` and hour, because a job can fail at each run. An `AddonStorageError` is a storage failure that the SDK describes, such as stored credentials that the codec cannot read.
 
 Never replace `ADDON_KEY`: the add-on could then read no installation. To change it, start once with the new key in `ADDON_KEY_NEW` beside it. The start saves everything with the new key and says so in the log. Then put the new key in `ADDON_KEY` and remove `ADDON_KEY_NEW`. A codec of your own does this with `createRotatingClockifyTokenCodec(newCodec, oldCodec)`.

@@ -158,7 +158,90 @@ SELECT datetime(failed_at / 1000, 'unixepoch'), event, attempts, error FROM cloc
 SELECT datetime(updated_at / 1000, 'unixepoch'), service, message_id, state, reason FROM clockify_addon_deliveries WHERE workspace_id = ?;
 ```
 
-A job that fails each time tells nobody but the log. Pass an `onError` that alerts you.
+A job that fails each time tells nobody but the log. In `src/index.ts`, pass an `onError` that alerts you. This one posts to an address in `ALERT_URL`, at most once an hour for each job. Keep that address secret like a password. On Node:
+
+```ts
+import {
+  formatAddonError,
+  type AddonErrorReporter,
+} from "@apet97/clockify-addon-sdk";
+import { serve } from "@apet97/clockify-addon-sdk/runtime/node";
+import { addon } from "./generated/addon.js";
+import { tokenCodec } from "./generated/codec.js";
+
+const alerted = new Map<string, number>();
+async function alert(...[error, context]: Parameters<AddonErrorReporter>) {
+  const text = formatAddonError(error, context);
+  console.error(text);
+  const about = context.job ?? context.source;
+  if (Date.now() - (alerted.get(about) ?? 0) < 3_600_000) return;
+  alerted.set(about, Date.now());
+  const answer = await fetch(String(process.env.ALERT_URL), {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ text }),
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!answer.ok) throw new Error(`The alert got HTTP ${answer.status}.`);
+}
+await serve(addon, {
+  codec: () => tokenCodec(process.env.ADDON_KEY),
+  onError: alert,
+});
+```
+
+An alert that fails gives one line in the log, and the add-on goes on. Each process and each Worker isolate counts its own hour. On Workers, store the address with `npx wrangler secret put ALERT_URL` and read it with `Reflect.get(env, "ALERT_URL")`. Cloudflare can cancel a request that nothing waits for, so give the alert to `waitUntil`:
+
+```ts
+import { env, waitUntil } from "cloudflare:workers";
+
+export default worker(addon, {
+  codec: () => tokenCodec(Reflect.get(env, "ADDON_KEY")),
+  onError: (error, context) => waitUntil(alert(error, context)),
+});
+```
+
+### Run failed webhooks again
+
+Clockify's last repeat comes about 73 hours after the event. A handler that stays broken for longer leaves its deliveries in the database. The add-on deletes one 30 days after its first failure, at its next start or when another webhook fails. List the installations that have some:
+
+```sql
+SELECT workspace_id, addon_id, COUNT(*) FROM clockify_addon_webhook_failures GROUP BY workspace_id, addon_id;
+```
+
+Release the repaired handler with these temporary lines in `src/index.ts`, with one entry for each installation of the list. On Node, in place of the `serve` line:
+
+```ts
+const failed = [{ workspaceId: "<workspace_id>", addonId: "<addon_id>" }];
+const { addon: app } = await serve(addon, {
+  codec: () => tokenCodec(process.env.ADDON_KEY),
+});
+for (const installation of failed)
+  console.log(await app.replayWebhooks(installation));
+```
+
+On Workers, in place of the `export default` line. The next run of the cron trigger does the work:
+
+```ts
+const failed = [{ workspaceId: "<workspace_id>", addonId: "<addon_id>" }];
+const app = worker(addon, {
+  codec: () => tokenCodec(Reflect.get(env, "ADDON_KEY")),
+});
+export default {
+  fetch: app.fetch,
+  async scheduled(
+    ...[event, bindings, context]: Parameters<typeof app.scheduled>
+  ) {
+    await app.scheduled(event, bindings, context);
+    const instance = await app.instance(bindings);
+    const waitUntil = (task: Promise<unknown>) => context?.waitUntil(task);
+    for (const installation of failed)
+      await instance.replayWebhooks(installation, { waitUntil });
+  },
+};
+```
+
+A delivery leaves the list when its handler answers 2xx. A run that meets the query limit of D1 leaves the rest for the next run. Remove the lines when the list is empty.
 
 ### An outside service has a new secret
 
@@ -241,7 +324,7 @@ DELETE FROM clockify_installations WHERE workspace_id = ? AND addon_id = ?;
 
 Backups and logs keep their copies until you delete them. On D1, [Time Travel](https://developers.cloudflare.com/d1/reference/time-travel/) is always on and can restore deleted rows for 7 days on the free plan and 30 days on the paid plan. So tell the customer that date. Data that the add-on wrote to Clockify or sent to another service stays there.
 
-**"What do you store about us?":** `AddonInstance.residualData({ workspaceId, addonId })` counts the rows of the workspace in each table. The kit stores the installation with its encrypted tokens, the saved settings, `ctx.storage` and `ctx.secrets` (`clockify_addon_data`), the data, results, refused rows and progress messages of jobs (`clockify_job_subjects`, `clockify_job_receipts`, `clockify_job_rows`, `clockify_addon_job_progress`), failed webhooks with their content (`clockify_addon_webhook_failures`) and messages to other services (`clockify_addon_deliveries`). Add your own tables, and select each by `workspace_id`.
+**"What do you store about us?":** `AddonInstance.residualData({ workspaceId, addonId })` counts the rows of the workspace in each table. The kit stores the installation with its encrypted tokens, the saved settings, `ctx.storage` and `ctx.secrets` (`clockify_addon_data`), the data, results, refused rows and progress messages of jobs (`clockify_job_subjects`, `clockify_job_receipts`, `clockify_job_rows`, `clockify_addon_job_progress`), failed webhooks with their content (`clockify_addon_webhook_failures`), which the add-on deletes 30 days after the failure, at its next start or when another webhook fails, and messages to other services (`clockify_addon_deliveries`). Add your own tables, and select each by `workspace_id`.
 
 **"What do you store about this person?":** these statements find the person in the tables of the kit. The first `?` is the workspace ID and the second is `%<user ID>%`. Run them again with the name and the email address, because some values have no ID. Add your own tables.
 
