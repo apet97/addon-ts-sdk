@@ -325,10 +325,15 @@ export function fillWorkspace(clock: FillableWorkspace, uses: readonly string[])
       ...rows(LONG_LIST, (i) => ({ ...policy, id: id("c8", i), name: `Policy ${i + 1}` })),
     );
   const request = table(state, "timeOffRequests").at(0);
+  // The first Monday from 30 days ahead on. 1970-01-01 was a Thursday, so a Monday is day 4 of a week from there.
+  const soon = Math.floor(now / (24 * HOUR)) + 30;
+  const monday = soon + ((11 - (soon % 7)) % 7);
   if (request && lists("timeOff.list"))
     table(state, "timeOffRequests").push(
       ...rows(LONG_LIST, (i) => {
-        const day = new Date(now + (30 + i) * 24 * HOUR).toISOString().slice(0, 10);
+        // Clockify takes no request for a weekend, so there are five in each week.
+        const at = (monday + Math.floor(i / 5) * 7 + (i % 5)) * 24 * HOUR;
+        const day = new Date(at).toISOString().slice(0, 10);
         const period = { start: `${day}T00:00:00Z`, end: `${day}T23:59:59Z` };
         const timeOffPeriod = { ...(request.timeOffPeriod as Row), period };
         return { ...request, id: id("c9", i), timeOffPeriod };

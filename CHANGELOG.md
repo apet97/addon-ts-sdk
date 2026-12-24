@@ -768,6 +768,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- The example time-off requests of `fillWorkspace` lie on working days. Some were for a Saturday or a Sunday, which
+  Clockify refuses, so a page that counts working days showed 0 days for them.
 - A step of `checkInvariants` can close time without a cast: `world.approve(userId, at)` approves a person's week, and
   `world.lock(until)` sets the lock date of the workspace. A cast on `isLocked` gave a world in which Clockify still
   changed the entry.
