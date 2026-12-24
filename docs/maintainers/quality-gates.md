@@ -223,7 +223,7 @@ The offline testkit exercises installation, status, the checkbox and removal. Tw
 
 ### Receipt
 
-`npm run harness:receipt` validates the redacted installation and refresh observation in the file that `scripts/harness/receipt.ts` names, in a `mission/runs/` folder next to the checkout, outside this repository. Exit code 0: accepted. 1: missing or invalid evidence. 2: explicit blocker. It requires a signed install and component, encrypted read-back, a logged manifest fetch, a reload and at least one minute before the label check. It checks the recorded evidence and its order, not an operator's description of the UI, and rejects captures and free text.
+`npm run harness:receipt` validates the redacted installation and refresh observation in `.local/harness/receipt.json` next to the checkout, beside the token store and outside this repository. Exit code 0: accepted. 1: missing or invalid evidence. 2: explicit blocker. It requires a signed install and component, encrypted read-back, a logged manifest fetch, a reload and at least one minute before the label check. It checks the recorded evidence and its order, not an operator's description of the UI, and rejects captures and free text.
 
 The service writes one compact JSON object. A reformatted receipt, a changed manifest or a rotated platform verification key invalidates it. A blocked observation records the configured workspace hash and leaves the signed workspace match unknown. An observed label change needs the matching revision fetch, and a credential change needs an installation event during the observation.
 
@@ -231,7 +231,7 @@ The local adapter binds 127.0.0.1. GET and HEAD on both manifest paths use `no-s
 
 ### Run an observation
 
-Start `npm run harness:serve` from the repository root, in a checkout that has the `mission/` folder next to it, with `CLOCKIFY_DEV_WORKSPACE_ID` set to the authorized developer workspace. It checks the ID against the pinned hash before it opens private storage. Only this entry point writes a live receipt. Keep the process running through the observation.
+Start `npm run harness:serve` from the repository root, with `CLOCKIFY_DEV_WORKSPACE_ID` set to the authorized developer workspace. It checks the ID against the pinned hash before it opens private storage. Only this entry point writes a live receipt. Keep the process running through the observation.
 
 1. Point the named development tunnel at 127.0.0.1 port 48137. Check the served manifest and enter `arm` in the local console before you install by link. Keep external checks off until the observation ends. Only GETs count as reads.
 2. Open the sidebar component and check the original label. `status` reports counts. `A` and `B` select the active build without a reinstall.
