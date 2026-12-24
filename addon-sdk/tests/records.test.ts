@@ -622,6 +622,14 @@ describe("the plan of an import", () => {
         create: [standup(8)],
       });
   });
+  it("does not take a new event one step before the one that the source lost for its new place", () => {
+    // The series begins one step earlier now, and its second event is gone.
+    expect(plan([standup(2), standup(6)], [4, 6].map(booked), stays(4, 6))).toEqual({
+      ...nothing,
+      create: [standup(2)],
+      remove: [booked(4)],
+    });
+  });
   it("holds the only new event of a series when the only old one is gone and a person touched its entry", () => {
     // It is the next one of a weekly series, or the old one moved there. With one event on each side nobody can tell.
     for (const [current, by] of [
