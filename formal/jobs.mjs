@@ -219,7 +219,7 @@ async function renewalInterleavings(r, { dialect, first, second, clock }) {
     for (const owner of ["A", "B"]) {
       const id = "stalled-" + phase + owner;
       const run = await running(peer, id);
-      const fence = jobFence(peer, run, () => true);
+      const fence = jobFence(peer, run, () => undefined);
       const steps = [
         dialect,
         phase + " reply delayed",
@@ -838,8 +838,12 @@ async function ledger(r, pair) {
 
 async function draining(r, { dialect, first, second, clock }) {
   const peer = createJobStore(second.db, options(clock));
-  for (const graceful of [true, false]) {
-    const subjectId = graceful ? "graceful" : "deadline";
+  // A handler that asks the fence during the drain and catches the refusal has not done all its work.
+  for (const [subjectId, graceful, asks] of [
+    ["graceful", true, false],
+    ["caught", true, true],
+    ["deadline", false, true],
+  ]) {
     const steps = [dialect, subjectId, "shutdown while running"];
     const pause = deferred(),
       resume = deferred();
@@ -865,21 +869,27 @@ async function draining(r, { dialect, first, second, clock }) {
       );
       r.equal("shutdown enters draining", steps, runner.lifecycle, "draining");
       const next = await runner.start(makeJob(subjectId, () => "unexpected"));
-      const fence = await ctx.writeFence().then(
-        () => "allowed",
-        (error) => error.reason,
-      );
       r.equal(
-        "drain rejects admissions and external writes",
+        "drain rejects admissions",
         steps,
-        [next.status, next.reason, fence],
-        ["refused", "shutting-down", "shutting-down"],
+        [next.status, next.reason],
+        ["refused", "shutting-down"],
       );
+      if (asks)
+        r.equal(
+          "drain rejects external writes",
+          steps,
+          await ctx.writeFence().then(
+            () => "allowed",
+            (error) => error.reason,
+          ),
+          "shutting-down",
+        );
       if (graceful) resume.resolve("finished");
       await stopping;
       const completion = await start.completion;
       const receipt = await readReceipt(second.db, start.receiptId);
-      const expected = graceful ? "succeeded" : "interrupted";
+      const expected = graceful && !asks ? "succeeded" : "interrupted";
       r.equal(
         "shutdown drains or interrupts and releases",
         steps,
@@ -1513,7 +1523,7 @@ async function releaseDuringRenewal(r, { dialect, first, second, clock }) {
         return rows;
       },
     },
-    { ...options(clock), autoRenew: true, renewIntervalMs: 5 },
+    { ...options(clock), leaseMs: 10, autoRenew: true, renewIntervalMs: 5 },
   );
   const steps = [dialect, "finish", "read lease", "rotate token", "delete"];
   try {
@@ -1603,6 +1613,7 @@ async function blockedShutdown(r, { dialect, first, second, clock }) {
       },
       {
         ...options(clock),
+        leaseMs: 10,
         autoRenew: true,
         renewIntervalMs: 5,
         shutdownWaitMs: 40,
@@ -1636,7 +1647,7 @@ async function blockedShutdown(r, { dialect, first, second, clock }) {
         [result, runner.lifecycle, shared, before > 0, before === ticks],
         ["stopped", "stopped", true, true, true],
       );
-      clock.time++;
+      clock.time += 10;
       const peer = createJobStore(second.db, options(clock));
       r.equal(
         "next worker repairs unacknowledged completion",

@@ -683,6 +683,7 @@ that a tool can read. The checks are:
   comes only about a record that is there: Clockify sends it again until the
   add-on finds the record. An event whose kind of record the emulator does not
   hold is a warning.
+- `webhooks.bodies`: a warning that names each webhook event of the add-on whose body no recording shows, such as `USER_UPDATED`. The emulator makes up the body of such an event, so read the record again from Clockify in the handler and try the event in a real workspace. The check says nothing when a recording shows each body.
 - `jobs.schedules` and `jobs.work`: the scheduled jobs succeed, also when the
   installation, an action or a webhook started them first. Jobs with one open run
   per workspace take turns. A job that never started, that called none of its

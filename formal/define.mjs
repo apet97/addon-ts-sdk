@@ -1562,7 +1562,11 @@ async function slotChanges(r, signed, { dialect, first, second, clock }) {
     }
   }
   const app = await start();
-  const jobs = app.jobs.forInstallation(ids, async () => ({}));
+  const jobs = app.jobs.forInstallation(ids, async () => ({
+    storage: {},
+    secrets: {},
+    links: {},
+  }));
   const completions = [];
   async function admit(subjectId, stage) {
     const result = await jobs.start(name, { subjectId, kind: stage });
