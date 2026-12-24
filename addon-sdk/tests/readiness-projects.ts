@@ -128,6 +128,12 @@ export async function ready(
   };
 }
 
+/** Lets `jobs.people` make the same steps through a week in this test, however busy the machine is. */
+export function steadyWalk() {
+  vi.stubEnv("NODE_OPTIONS", `--import=${new URL("./walk-clock.mjs", import.meta.url).href}`);
+  onTestFinished(() => void vi.unstubAllEnvs());
+}
+
 /**
  * Gives the processes that this test starts a PostgreSQL database of their own, and lists the schemas that they made in
  * it. In the shared database, a test file that runs at the same time makes and drops such schemas too.

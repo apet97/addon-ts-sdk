@@ -96,7 +96,29 @@ const allTexts = (toml, name) =>
     ),
   ].map(([, quoted]) => quoted.slice(1, -1));
 
-const address = (toml) => workerVar(toml, "PUBLIC_BASE_URL", () => undefined);
+/** The host of each address in PUBLIC_BASE_URL and in the routes, also in those of an environment. */
+function hostsIn(toml) {
+  const lists = [...toml.matchAll(/^[ \t]*routes[ \t]*=[ \t]*\[([^\]]*)\]/gm)];
+  const listed = lists.flatMap(([, list]) =>
+    // A text of the list itself. One in `{ … }` has a name.
+    [...list.matchAll(/(?:^|,)\s*(?:"([^"\n]*)"|'([^'\n]*)')(?!\s*=)/g)].map(
+      ([, double, single]) => double ?? single,
+    ),
+  );
+  return [
+    workerVar(toml, "PUBLIC_BASE_URL", () => undefined) ?? "",
+    ...allTexts(toml, "route"),
+    ...allTexts(toml, "pattern"),
+    ...listed,
+  ]
+    .map((address) =>
+      address
+        .toLowerCase()
+        .replace(/^(?:https?:\/\/)?\**/, "")
+        .replace(/[/:*].*$/, ""),
+    )
+    .filter(Boolean);
+}
 
 /** What the file of a test deployment has in common with that of the live Worker, in words. A deploy would change it. */
 export function sharedWithLive(live, test) {
@@ -106,10 +128,11 @@ export function sharedWithLive(live, test) {
   const worker = tomlText(theirs, "name");
   const names = allTexts(ours, "database_name");
   const ids = ours.match(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/g) ?? [];
-  // The host is in PUBLIC_BASE_URL and in the route of a domain of one's own, which a deploy gives to the new Worker.
-  const host = address(ours)
-    ?.replace(/^https?:\/\//, "")
-    .replace(/[/:].*$/, "");
+  // A deploy gives a route to the new Worker. The zone of a route is no address: both Workers can have hosts in it.
+  const addresses = theirs
+    .replace(/zone_name["']?[ \t]*=[ \t]*(?:"[^"\n]*"|'[^'\n]*')/g, "")
+    .toLowerCase()
+    .split(/[^\w.-]+/);
   return [
     allTexts(ours, "name").includes(worker) && `the Worker name ${worker}`,
     ...allTexts(theirs, "database_name")
@@ -120,7 +143,11 @@ export function sharedWithLive(live, test) {
         .filter((id) => id !== placeholderD1 && theirs.includes(id))
         .map((id) => `the database ID ${id}`),
     ),
-    theirs.split(/[^\w.-]+/).includes(host) && `the address ${host}`,
+    ...new Set(
+      hostsIn(ours)
+        .filter((host) => addresses.includes(host))
+        .map((host) => `the address ${host}`),
+    ),
   ].filter(Boolean);
 }
 

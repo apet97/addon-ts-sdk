@@ -83,13 +83,50 @@ async function linesIn(
   );
 }
 
-/** One person's line for a period. */
+/** How often a week that has several pages is read before its line counts as unknown. */
+const READS = 5;
+
+/**
+ * One person's line for a period, complete or an error. When somebody deletes an entry while the pages of a list are
+ * read, the first entry of the next page moves to the page before and is on neither. The deleted entry is then in this
+ * read and not in the next one, so a list of several pages counts only when two reads in a row gave the same rows. It
+ * compares the rows as Clockify gave them: a break, or an entry just outside the period, moves the others too.
+ */
 export async function lineOf(
   clockify: Pick<Clockify, "timeEntries">,
   start: string,
   user: { readonly id: string; readonly name: string },
 ): Promise<Line> {
-  return (await linesIn(clockify, [start], user)).get(start)!;
+  const { timeEntries } = clockify;
+  let before: string | undefined;
+  for (let read = 0; read < READS; read++) {
+    const pages: ReturnType<typeof timeEntries.listForUser>[] = [];
+    const watched: typeof timeEntries = {
+      ...timeEntries,
+      listForUser: (...request) => {
+        // raw-time-window: timeEntriesIn made this request with its wider span, and it cuts the rows
+        const page = timeEntries.listForUser(...request);
+        pages.push(page);
+        return page;
+      },
+    };
+    const lines = await linesIn({ timeEntries: watched }, [start], user);
+    const line = lines.get(start)!;
+    if (pages.length < 2) return line;
+    const rows = JSON.stringify(
+      (await Promise.all(pages))
+        .flat()
+        .map(({ id, type, billable, timeInterval }) => [
+          ...[id, type, billable],
+          ...[timeInterval.start, timeInterval.end],
+        ]),
+    );
+    if (rows === before) return line;
+    before = rows;
+  }
+  throw new Error(
+    `The time entries of user ${user.id} changed during each of ${READS} reads of the week from ${start}. Nothing shows that the read is complete.`,
+  );
 }
 
 /** The lines that Clockify gave for each period, the people whose time it did not give, and the first error. */
@@ -102,7 +139,8 @@ export interface LinesRead {
 /**
  * Each person's line for each of these periods, which follow one another. It asks once for all the time of a person: in a
  * company of 2,000 people a request for each week would be 52,000 requests for half a year. People without time are left
- * out. One person's error stops no other person.
+ * out. One person's error stops no other person. The lines of one period are complete, as `lineOf` gives them. A read of
+ * several periods can miss an entry, so its caller reads each line that differs again.
  */
 export async function readLines(
   clockify: Clockify,
@@ -117,7 +155,10 @@ export async function readLines(
   const unread = new Set(users.map(({ id }) => id));
   try {
     await forEachRecord(users, async (user) => {
-      const read = await linesIn(clockify, starts, user);
+      const read =
+        starts.length === 1
+          ? new Map([[starts[0]!, await lineOf(clockify, starts[0]!, user)]])
+          : await linesIn(clockify, starts, user);
       unread.delete(user.id);
       const label = labels.get(user.id);
       for (const [start, line] of read)

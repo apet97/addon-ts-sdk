@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { AddonSpecError, deployAddon, generateFromSpec } from "create-clockify-addon";
 import { workerConfig } from "../../create-clockify-addon/src/workflow.mjs";
-import { withWorkerVar } from "../../create-clockify-addon/src/wrangler-toml.mjs";
+import { sharedWithLive, withWorkerVar } from "../../create-clockify-addon/src/wrangler-toml.mjs";
 import { migrate, sql } from "../src/stores/sql";
 import { createSqliteDatabase } from "../src/stores/sqlite";
 
@@ -359,6 +359,36 @@ describe("create-clockify-addon --deploy", { timeout: 300_000 }, () => {
     expect(copied).toContain("The D1 database deploy-test-2 has 2 installations");
     expect(copied).toContain("give a new key in the environment variable ADDON_KEY");
     expect(copied).not.toMatch(/present key|put that name back/);
+  });
+
+  it("finds each route of the live Worker in the file of a test Worker, whatever PUBLIC_BASE_URL says", () => {
+    const test = 'name = "hours-test"\n';
+    const live = 'name = "hours"\n';
+    const url = '\n[vars]\nPUBLIC_BASE_URL = "https://hours.acme.workers.dev"\n';
+    for (const [routes, ...hosts] of [
+      ['route = "hours.example.com/*"\n', "hours.example.com"],
+      [
+        'routes = ["hours.example.com/*", "old.example.com/*"]\n',
+        "hours.example.com",
+        "old.example.com",
+      ],
+      ["routes = [\n  'hours.example.com/*',\n]\n", "hours.example.com"],
+      ['routes = [{ pattern = "Hours.example.com", custom_domain = true }]\n', "hours.example.com"],
+      [
+        '[[routes]]\npattern = "hours.example.com/*"\nzone_name = "example.com"\n',
+        "hours.example.com",
+      ],
+    ] as const)
+      for (const vars of ["", url])
+        expect(sharedWithLive(live + routes + vars, test + routes), routes + vars).toEqual(
+          hosts.map((host) => `the address ${host}`),
+        );
+    // Another host of the same zone is another address.
+    const zoned = (host: string) =>
+      `routes = [{ pattern = "${host}/*", zone_name = "example.com" }]\n`;
+    expect(sharedWithLive(live + zoned("example.com"), test + zoned("test.example.com"))).toEqual(
+      [],
+    );
   });
 
   it("refuses an address that the add-on would not start with, before it deploys", async () => {

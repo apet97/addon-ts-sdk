@@ -3,7 +3,10 @@ import { tableTexts } from "./cleanup.mjs";
 import { changeTexts } from "./odd-names.mjs";
 import { unmet } from "./traffic.mjs";
 
-/** How many queries a Worker may send to D1 in one invocation, on the paid plan. A batch counts as one. */
+/**
+ * How many queries a Worker may send to D1 in one invocation on the free plan. A batch counts as one. The paid plan allows
+ * more, but nothing tells the kit which plan the operator has, so it counts with these.
+ */
 const maxQueries = 1_000;
 /**
  * So many runs may share the work of a job that the kit stops. That is enough for about 2,800 rows of `ctx.processRow`,
@@ -141,6 +144,16 @@ export function weekStep(step, now) {
   // The first day of 1970 was a Thursday, which is three days after a Monday.
   const monday = today + (weekDays - ((today / dayMs + 3) % weekDays)) * dayMs;
   return monday + step * dayMs + hours[Math.floor(step / weekDays)] * hourMs;
+}
+
+/**
+ * When a step of that walk starts for jobs that run once a day. Such a job has no hour of its own, so one step is 25
+ * hours, which is also enough after a run that went on. The first step is at the first of `hours`, so the seventh one is
+ * before midnight and no day is left out.
+ */
+export function dayStep(step, now) {
+  const first = Math.ceil((now + 25 * hourMs) / dayMs) * dayMs;
+  return first + hours[0] * hourMs + step * 25 * hourMs;
 }
 
 /** When a run of the week started, as "on Tuesday at 14:00 UTC". */
@@ -295,9 +308,9 @@ export async function peopleCheck(
   const broken = list("broke", "reason");
   const wrong = [
     heavy &&
-      `In a workspace with ${people} people, one run of these jobs sends too many queries to D1: ${heavy}. Cloudflare ends a Worker after ${number(maxQueries)}, and the next runs do not do the rest. ${inOneQuery} Or do a part in each run: ctx.processRow and ctx.deliver know what is done, and any other job stores how far it came.`,
+      `In a workspace with ${people} people, one run of these jobs sends too many queries to D1: ${heavy}. Cloudflare ends a Worker after ${number(maxQueries)} on the free plan, the kit stops before that on each plan, and the next runs do not do the rest. ${inOneQuery} Or do a part in each run: ctx.processRow and ctx.deliver know what is done, and any other job stores how far it came.`,
     endless &&
-      `In a workspace with ${people} people, these jobs did not end within ${maxRuns} runs, the most that this check waits for: ${endless}. The kit stops each run before the ${number(maxQueries)} queries that Cloudflare allows, and a Worker starts the next one after five minutes at the earliest. ${inOneQuery} A job that does a part in each run leaves out what an earlier run has done.`,
+      `In a workspace with ${people} people, these jobs did not end within ${maxRuns} runs, the most that this check waits for: ${endless}. The kit stops each run before the ${number(maxQueries)} queries that Cloudflare allows on the free plan, and a Worker starts the next one after five minutes at the earliest. ${inOneQuery} A job that does a part in each run leaves out what an earlier run has done.`,
     broken &&
       `These jobs work with a few people and fail with ${people}: ${broken}.${found.some(({ broke, tooWide }) => broke && tooWide) ? " D1 takes at most 100 parameters in one query." : ""}`,
   ].filter(Boolean);
@@ -344,7 +357,7 @@ export async function peopleCheck(
     status: tooLarge || (week && seen < weekDays) ? "warn" : "pass",
     message: [
       tooLarge &&
-        `In a workspace with ${number(manyPeople)} people these jobs would not come to their end: ${tooLarge}. The kit stops a run before the ${number(maxQueries)} queries that Cloudflare allows, and the next one begins with the first person again or waits for the next period of the job. Do a part in each run: a projection keeps everybody's entries, ctx.processRow and ctx.deliver know what is done, and any other job stores how far it came and runs every 5 minutes. Ignore this when no workspace gets that large.`,
+        `In a workspace with ${number(manyPeople)} people these jobs would not come to their end: ${tooLarge}. The kit stops a run before the ${number(maxQueries)} queries that Cloudflare allows on the free plan, and the next one begins with the first person again or waits for the next period of the job. Do a part in each run: a projection keeps everybody's entries, ctx.processRow and ctx.deliver know what is done, and any other job stores how far it came and runs every 5 minutes. Ignore this when no workspace gets that large.`,
       `In a workspace with ${people} people, each run of a job sends at most ${number(maxQueries)} queries to D1. The most: ${found[0].most}.`,
       untried.length &&
         `The check did not try these with ${number(manyPeople)} people, because they had little to do when it started them once more: ${untried.join(", ")}. A job that asks once for each person and begins with the first one again after a stop would not come to its end there.`,

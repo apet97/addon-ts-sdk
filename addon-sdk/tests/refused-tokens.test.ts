@@ -1,5 +1,5 @@
 import { emulateAddon } from "@apet97/clockify115-testkit/addon";
-import { expect, it, onTestFinished } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import { action, component, defineAddon, json, webhook } from "../src/define";
 import { formatAddonError } from "../src/clockify/clockify-observability";
 import type { AddonErrorContext } from "../src/shared/addon";
@@ -109,6 +109,40 @@ it("reports a webhook whose token is not the stored one", async () => {
   expect(lines).toEqual([
     `[clockify-addon] router in workspace ${workspaceId} POST /webhooks/tag-deleted: A signed webhook was refused: its token is not the stored one. The next INSTALLED of the workspace stores the current tokens.`,
   ]);
+});
+
+it("lets nobody without a token from Clockify fill the log through a webhook address", async () => {
+  const { app, emulator, lines } = await start();
+  await emulator.sendLifecycle("INSTALLED");
+  const { workspaceId, addonId } = emulator;
+  const other = await generateTestKeys();
+  const claims = { type: "addon", workspaceId, addonId };
+  const foreign = await signTestToken(other.privateKey, "refused", claims);
+  const part = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
+  const unsigned = `${part({ alg: "none" })}.${part({ iss: "clockify", sub: "refused", ...claims })}.`;
+  // A person who opened a page has this one. Clockify signed it, and not for a webhook.
+  const seen = vi.spyOn(app, "fetchHandler");
+  await emulator.sendComponent("/components/home");
+  const page = new URL(seen.mock.calls[0]![0].url).searchParams.get("auth_token")!;
+  seen.mockRestore();
+  const send = async (token?: string) =>
+    (
+      await app.fetchHandler(
+        new Request(`${baseUrl}/webhooks/tag-deleted`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "clockify-webhook-event-type": "TAG_DELETED",
+            ...(token !== undefined && { "clockify-signature": token }),
+          },
+          body: JSON.stringify(tag),
+        }),
+      )
+    ).status;
+  for (let round = 0; round < 25; round++)
+    for (const token of [undefined, "", "abc", "a.b.c", foreign, unsigned, page])
+      expect(await send(token)).toBe(401);
+  expect(lines).toEqual([WRONG_SIGNATURE]);
 });
 
 it("tells the page script why a button is refused", async () => {

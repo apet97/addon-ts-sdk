@@ -540,10 +540,21 @@ test("local:setup fetches, builds and links the pinned SDK in a fresh clone with
   // The paired checks hold for either paired checkout, and for a sibling that is a link.
   const paired = { CLOCKIFY_TS_SDK_DIR: named };
   check(/No build attestation/, paired);
-  assert.match(setup(paired), /npm run pair:build/);
+  // Nothing shows that this build belongs to its sources, so the last line names the repair and not "Ready".
+  const last = (output) =>
+    output
+      .trim()
+      .split(/\n(?=\S)/)
+      .at(-1);
+  assert.match(last(setup(paired)), /^Not ready.*npm run pair:build/);
   assert.equal(npm(["run", "pair:build"], paired).status, 0);
   assert.match(check(null, paired), new RegExp("paired mode[^]*" + second));
+  assert.match(last(setup(paired)), /^Ready\. Run npm run build/);
   assert.doesNotMatch(setup(paired), /npm run pair:build/);
+  // The checkout moved after its build.
+  write(join(named, "wrapper/src/index.ts"), "changed");
+  assert.match(last(setup(paired)), /^Not ready.*npm run pair:build/);
+  assert.equal(npm(["run", "pair:build"], paired).status, 0);
   rmSync(sibling, { recursive: true });
   symlinkSync(named, sibling);
   assert.match(check(), /paired mode.*sibling checkout/s);

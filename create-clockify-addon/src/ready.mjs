@@ -17,6 +17,7 @@ import { lookAlikeCheck } from "./look-alikes.mjs";
 import { watchTests } from "./own-tests.mjs";
 import { plantedCheck } from "./planted/report.mjs";
 import { checkPlantedBugs } from "./planted/run.mjs";
+import { watchedSchemas } from "./planted/schemas.mjs";
 import { load, removeFolder, run } from "./project-tools.mjs";
 import { AddonSpecError } from "./schema.mjs";
 import { checkAddonScopes } from "./scopes.mjs";
@@ -150,7 +151,7 @@ export const readinessGuidance = {
   "lists.complete": "local check: lists are read to their last page",
   "input.wrong": "local check: wrong input gets an answer below 500",
   "records.alike":
-    "local check: two time entries with the same times are not taken for one",
+    "local check: two time entries or expenses that look alike are not taken for one",
   "updates.kept":
     "local check: an update keeps the fields that its body does not name",
   "pages.outage": "local check: pages answer while Clockify fails",
@@ -311,14 +312,15 @@ async function runtime(directory, store, signal, again) {
   const output = join(scratch, "checks.json");
   try {
     const probe = new URL("./probe.mjs", import.meta.url).href;
+    const { flags, options } = watchedSchemas(directory, scratch);
     const child = await run(
       process.execPath,
       [
-        ...["--import", "tsx", "-e", bootstrap, probe, output],
+        ...[...flags, "--import", "tsx", "-e", bootstrap, probe, output],
         ...(again ? [JSON.stringify(again)] : []),
       ],
       directory,
-      { timeout: probeTimeoutMs, signal },
+      { ...options, timeout: probeTimeoutMs, signal },
     );
     const checks = await readFile(output, "utf8").catch(() => undefined);
     if (checks) return JSON.parse(checks);

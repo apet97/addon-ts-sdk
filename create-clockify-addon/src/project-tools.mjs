@@ -86,9 +86,15 @@ function unwatch(child) {
 /**
  * Run a command in a project. A child that has not ended some seconds after `timeout`, after `signal` or after a signal
  * to this process is killed. `status` says in words how it ended, `code` is -1 when it did not start, and `output` has
- * stdout and stderr in the order in which they came.
+ * stdout and stderr in the order in which they came. `onStopped` runs before anything else when a signal ended the child.
+ * It must not wait for a promise, because the same signal can end this process.
  */
-export function run(command, args, cwd, { env, timeout, signal } = {}) {
+export function run(
+  command,
+  args,
+  cwd,
+  { env, timeout, signal, onStopped } = {},
+) {
   return new Promise((done) => {
     const started = Date.now();
     const child = spawn(command, args, {
@@ -129,6 +135,7 @@ export function run(command, args, cwd, { env, timeout, signal } = {}) {
       });
     });
     child.on("close", (code, stopped) => {
+      if (stopped !== null) onStopped?.();
       ended();
       done({
         code,

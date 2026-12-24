@@ -26,7 +26,7 @@ const ANSWER_MS = 150;
 /** Clockify waits this long for an add-on's page. */
 const PAGE_SECONDS = 30;
 /**
- * Cloudflare ends an invocation of a Worker after 1,000 D1 queries, on a paid plan. A request to Clockify costs one, so a
+ * Cloudflare ends an invocation of a Worker after 1,000 D1 queries, on the free plan. A request to Clockify costs one, so a
  * job has the other two thirds for its own work.
  */
 const D1_QUERIES = PEOPLE + 40;
