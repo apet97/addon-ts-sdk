@@ -109,7 +109,7 @@ The response is the manifest with the schema version, the public base URL and th
 
 Clockify reads the manifest over public HTTPS. It cannot reach `localhost`.
 
-1. Expose the application over HTTPS. In development, start a tunnel: `npx ngrok http 8080` or `npx cloudflared tunnel --url http://localhost:8080`.
+1. Expose the application over HTTPS. In development, start a tunnel: `npx ngrok http 8080` or `npx cloudflared tunnel --url http://localhost:8080`. The address of `cloudflared tunnel --url` changes at each start, and Clockify keeps the old one until you uninstall the add-on, which deletes its data, and install it again. For more than one session, use a fixed address: `npx create-clockify-addon . --tunnel <hostname>` for a Node project ([it needs a domain at Cloudflare](guides/local-host.md#real-webhooks-through-a-cloudflare-tunnel)), or `npm run deploy` for a Worker project.
 2. Set `PUBLIC_BASE_URL` to the public origin.
 3. Confirm that the manifest is reachable. The call must return `200` and the manifest:
 

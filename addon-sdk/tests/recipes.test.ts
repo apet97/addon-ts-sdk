@@ -938,3 +938,43 @@ test("a job that did not run for ten weeks reports both months that ended", asyn
   },
   timeoutMs,
 );
+
+it.concurrent(
+  "stop-timer.md keeps why Clockify does not stop a timer, and stops it once the person completes the entry",
+  async () => {
+    const directory = await recipe(
+      "timers",
+      `${imports}import { emulatorSettings } from "@apet97/clockify115-testkit/addon";
+test("a timer without the required description runs on, and the reason is stored", async (t) => {
+  // Clockify's rule for a stop holds in a workspace without the kiosk.
+  const { clock, db, now, runSchedules, user } = await startTwin(t, {
+    now: "2026-11-02T22:00:00Z",
+    settings: { ...emulatorSettings(), forceDescription: true, kioskEnabled: false },
+  });
+  const started = await user("POST", "/time-entries", { start: "2026-11-02T09:00:00Z" });
+  assert.equal(started.status, 201);
+  const entryId = started.body.id as string;
+  const held = () => clock.state.entries.find(({ id }) => id === entryId)!;
+  const end = () => (held().timeInterval as { end: string | null }).end;
+  const nextRun = async () => {
+    const [run] = await runSchedules({ at: now() + 3_600_000 });
+    assert.equal(run?.status, "succeeded", run?.error);
+    return run.result;
+  };
+  assert.deepEqual(await nextRun(), { results: [{ id: entryId, status: "refused" }] });
+  assert.equal(end(), null);
+  const notes = await db!.run({ sql: "SELECT item_key, value_json FROM clockify_addon_data WHERE collection = 'timersNotStopped'", params: [] });
+  assert.equal(notes.length, 1);
+  assert.equal(notes[0]!.item_key, held().userId);
+  const note = JSON.parse(String(notes[0]!.value_json)) as { entryId: string; reason: string };
+  assert.equal(note.entryId, entryId);
+  assert.match(note.reason, /Description is required field/);
+  held().description = "Night shift";
+  assert.deepEqual(await nextRun(), { results: [{ id: entryId, status: "stopped" }] });
+  assert.equal(end(), "2026-11-02T21:00:00Z");
+});`,
+    );
+    await passes(directory);
+  },
+  timeoutMs,
+);

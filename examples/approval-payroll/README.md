@@ -24,6 +24,8 @@ It names the people who did something as the last save of the settings found the
 page may list the people of the workspace. Two people with the same name also have their email address there, and in
 the lines of a week.
 
+The add-on keeps every week that was prepared, with the name and the hours of each person, until it is uninstalled.
+
 An entry belongs to the week in which it starts (UTC), with all its hours, also when it runs past midnight on Sunday.
 The page rounds to hundredths of an hour so that the lines add up to the total. One line can be up to a hundredth off.
 The export holds whole seconds. A running timer counts as 0 hours until it is stopped. Only working time counts: a

@@ -82,7 +82,9 @@ const handler: ActionHandler<"components.migrate.actions.start"> = async (
     : {
         status: "refused",
         code: "IMPORT_RUNNING",
-        message: `The import did not start: ${started.reason}.`,
+        // The status is saved already, so jobs.resume starts it.
+        message:
+          "The import is saved. If it does not run yet, the add-on starts it by itself within an hour.",
       };
 };
 export default handler;

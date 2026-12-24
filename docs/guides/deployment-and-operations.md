@@ -21,13 +21,38 @@ Router and adapter failures become stable responses and reach `onError`. A defin
 
 A spec project on the Worker runtime has `npm run deploy` (`create-clockify-addon --deploy`). It deploys to the Cloudflare account of `wrangler login`, as the Worker named in `wrangler.toml`. Thus every deploy replaces the same Worker at the same URL.
 
+Decide before the first deploy where the data must stay. The deploy creates the D1 database without a jurisdiction, and Cloudflare [cannot add one later](https://developers.cloudflare.com/d1/configuration/data-location/). For data that must stay in the EU, first run `npx wrangler d1 create <database_name> --jurisdiction eu` with the `database_name` of `wrangler.toml`, and write the printed ID over the placeholder there. The jurisdiction covers where the database runs and stores its data. It does not cover where the Worker runs or where its logs go.
+
 1. It stops while a question of `addon.spec.json` has `"by": "open"`. Then it runs `npm run verify` and stops if it fails. `npm run deploy -- --force` deploys without `npm run verify` and says so.
 2. On the first deploy, it finds or creates the D1 database of `wrangler.toml` and writes its ID over the placeholder. On a later one, it reads from the database which `migrations` ran, and does not deploy when the spec has other statements for one of them. With a `migrations/` folder of SQL files, it runs `wrangler d1 migrations apply <database> --remote`. The Worker applies the SDK tables and the spec's `migrations` on its first request, in step 5.
-3. If the Worker has no `ADDON_KEY` secret, it sends one: `ADDON_KEY` from the environment, or 32 new random bytes. The key goes to Cloudflare through a private temporary file that is then deleted. It is never printed or written to the project. A redeploy keeps the secret. For the `outside` services and `variables` of the spec, it takes each secret and address from the environment and the other variables from `[vars]` in `wrangler.toml`. If one is missing or malformed, it names it and does not deploy.
+3. If the Worker has no `ADDON_KEY` secret, it sends one: `ADDON_KEY` from the environment, or 32 new random bytes. It makes no new key for a database that has installations, because the add-on could then open none of their tokens. Give it the present key, or the old name of the Worker, as the message says. The key goes to Cloudflare through a private temporary file that is then deleted. It is never printed or written to the project. A redeploy keeps the secret. For the `outside` services and `variables` of the spec, it takes each secret and address from the environment and the other variables from `[vars]` in `wrangler.toml`. If one is missing or malformed, it names it and does not deploy.
 4. It bundles `src/index.ts` into `dist/deploy`, with the same build as the workflow preview, and runs `wrangler deploy`. Without `PUBLIC_BASE_URL` under `[vars]`, the first deploy learns the `workers.dev` URL, writes it there and deploys again. Without `CLOCKIFY_PARENT_ORIGIN` there, the Worker runs for a developer workspace (`https://developer.clockify.me`, `DEVELOPER_MODE=true`). For the production app, set `CLOCKIFY_PARENT_ORIGIN = "https://app.clockify.me"` under `[vars]`.
 5. It requests the deployed `/manifest`. It checks for 200, a valid manifest, the project's key and the deployed URL as `baseUrl`, then prints the URL to paste into Clockify's install by URL. If the check fails, it exits with code 1.
 
 Output from Wrangler and `npm run verify` appears only on a failure, with tokens and the key replaced. `.dev.vars` still overrides `wrangler.toml` for `npm start`.
+
+### Try the next version first
+
+`npm run deploy -- --config wrangler.test.toml` deploys another Worker with a database of its own, so customers keep the present version. Make the file once:
+
+1. Copy `wrangler.toml` to `wrangler.test.toml`. Give the copy another `name` and `database_name`, and the `database_id` `00000000-0000-0000-0000-000000000000`.
+2. Remove `PUBLIC_BASE_URL`, the routes and `CLOCKIFY_PARENT_ORIGIN` from it. The deploy then writes the URL of the test Worker there, and the add-on runs for a developer workspace.
+3. Run the command, and install the printed URL in a developer workspace that does not have the live add-on.
+
+The command refuses a file that has the Worker name, a database or the address of `wrangler.toml`. It gives the test Worker its own `ADDON_KEY`.
+
+To try the migrations with the rows of your customers, fill the test database before its first deploy. In a spec with `outside`, first set `OUTSIDE_LOCAL_ORIGIN = "http://127.0.0.1:9"` under `[vars]` in `wrangler.test.toml`, so that no message goes out. The export blocks the live database while it runs. If the live database has a jurisdiction, create the test one with the same `--jurisdiction`.
+
+```bash
+npx wrangler d1 export <live database> --remote --output live.sql
+npx wrangler d1 create <test database>
+npx wrangler d1 execute <test database> --remote --file live.sql
+ADDON_KEY="$(openssl rand -base64 32)" npm run deploy -- --config wrangler.test.toml
+```
+
+With another key, the copy opens no token and reaches no workspace. Its jobs run and fail in its log. Delete `live.sql` and the test database afterwards, because they hold the data of your customers.
+
+### Remove a deployed add-on
 
 To remove a deployed add-on, uninstall it in Clockify. Then run `wrangler delete --name <worker>` and `wrangler d1 delete <database>`.
 
@@ -84,7 +109,7 @@ These rules are for an add-on that is installed in workspaces with data. The que
 
 - Add a migration with a new version. Never edit one that ran: the add-on then refuses to start on that database. `npm run verify` cannot see this, because it starts from an empty database. `npm run deploy` checks D1.
 - Give a new column a `DEFAULT`, or allow `NULL` and fill it with an `UPDATE`.
-- Start the release on a copy of the production database first. Only this proves the migrations with your rows. The jobs of that copy run too. So give it another `ADDON_KEY`, with which it opens no token and reaches no workspace, and `OUTSIDE_LOCAL_ORIGIN=http://127.0.0.1:9`, so that no message goes out.
+- Start the release on a copy of the production database first. Only this proves the migrations with your rows. On Workers, use a [test deployment](#try-the-next-version-first). The jobs of that copy run too. So give it another `ADDON_KEY`, with which it opens no token and reaches no workspace, and `OUTSIDE_LOCAL_ORIGIN=http://127.0.0.1:9`, so that no message goes out.
 - Keep the ID of a structured setting, and change only its name. Values saved under another ID are not read.
 - Keep the `key` of the add-on. Clockify and the migrations tell add-ons apart by it.
 
@@ -106,6 +131,8 @@ Until then, an old installation runs the new code with its old scopes, events an
 
 An uninstall deletes everything that the add-on stored for the workspace, and a new installation has a new add-on ID. So do not ask customers to install again to get a new manifest, unless they can lose that data.
 
+The same happens when an owner moves the workspace to another data region. Clockify [documents](https://clockify.me/help/getting-started/data-regions) that the transfer uninstalls all add-ons and locks the API. Clockify keeps a locked backup of the workspace for 7 days, and nothing says that it has data of add-ons. So copy what the customer needs before the move. Afterwards an admin installs the add-on again, as a new installation with another `backendUrl`. Nobody has measured which lifecycle calls the add-on gets during a transfer.
+
 ### Restore a backup
 
 A backup needs the `ADDON_KEY` of its time. Stop the add-on, keep a copy of the present database, restore and start. Then correct what happened after the backup:
@@ -117,7 +144,7 @@ A backup needs the `ADDON_KEY` of its time. Stop the add-on, keep a copy of the 
 
 ### Find why something did not happen
 
-The log line of a failure names the job and the workspace. On Workers, keep `[observability]` with `enabled = true` in `wrangler.toml`, or the log is gone when nobody watches it. Cloudflare keeps it for at most 7 days. The database tells the rest:
+The log line of a failure names the job and the workspace. On Workers, `[observability]` with `enabled = true` in `wrangler.toml` keeps the log. New projects have it. Add it to an older one, or the log is gone when nobody watches it. Cloudflare keeps it for at most 7 days. The database tells the rest:
 
 ```sql
 -- Was the add-on installed and active?
@@ -131,7 +158,90 @@ SELECT datetime(failed_at / 1000, 'unixepoch'), event, attempts, error FROM cloc
 SELECT datetime(updated_at / 1000, 'unixepoch'), service, message_id, state, reason FROM clockify_addon_deliveries WHERE workspace_id = ?;
 ```
 
-A job that fails each time tells nobody but the log. Pass an `onError` that alerts you.
+A job that fails each time tells nobody but the log. In `src/index.ts`, pass an `onError` that alerts you. This one posts to an address in `ALERT_URL`, at most once an hour for each job. Keep that address secret like a password. On Node:
+
+```ts
+import {
+  formatAddonError,
+  type AddonErrorReporter,
+} from "@apet97/clockify-addon-sdk";
+import { serve } from "@apet97/clockify-addon-sdk/runtime/node";
+import { addon } from "./generated/addon.js";
+import { tokenCodec } from "./generated/codec.js";
+
+const alerted = new Map<string, number>();
+async function alert(...[error, context]: Parameters<AddonErrorReporter>) {
+  const text = formatAddonError(error, context);
+  console.error(text);
+  const about = context.job ?? context.source;
+  if (Date.now() - (alerted.get(about) ?? 0) < 3_600_000) return;
+  alerted.set(about, Date.now());
+  const answer = await fetch(String(process.env.ALERT_URL), {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ text }),
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!answer.ok) throw new Error(`The alert got HTTP ${answer.status}.`);
+}
+await serve(addon, {
+  codec: () => tokenCodec(process.env.ADDON_KEY),
+  onError: alert,
+});
+```
+
+An alert that fails gives one line in the log, and the add-on goes on. Each process and each Worker isolate counts its own hour. On Workers, store the address with `npx wrangler secret put ALERT_URL` and read it with `Reflect.get(env, "ALERT_URL")`. Cloudflare can cancel a request that nothing waits for, so give the alert to `waitUntil`:
+
+```ts
+import { env, waitUntil } from "cloudflare:workers";
+
+export default worker(addon, {
+  codec: () => tokenCodec(Reflect.get(env, "ADDON_KEY")),
+  onError: (error, context) => waitUntil(alert(error, context)),
+});
+```
+
+### Run failed webhooks again
+
+Clockify documents its last repeat about 73 hours after the event. A handler that stays broken for longer leaves its deliveries in the database. The add-on deletes one 30 days after its first failure, at its next start or when another webhook fails. List the installations that have some:
+
+```sql
+SELECT workspace_id, addon_id, COUNT(*) FROM clockify_addon_webhook_failures GROUP BY workspace_id, addon_id;
+```
+
+Release the repaired handler with these temporary lines in `src/index.ts`, with one entry for each installation of the list. On Node, in place of the `serve` line:
+
+```ts
+const failed = [{ workspaceId: "<workspace_id>", addonId: "<addon_id>" }];
+const { addon: app } = await serve(addon, {
+  codec: () => tokenCodec(process.env.ADDON_KEY),
+});
+for (const installation of failed)
+  console.log(await app.replayWebhooks(installation));
+```
+
+On Workers, in place of the `export default` line. The next run of the cron trigger does the work:
+
+```ts
+const failed = [{ workspaceId: "<workspace_id>", addonId: "<addon_id>" }];
+const app = worker(addon, {
+  codec: () => tokenCodec(Reflect.get(env, "ADDON_KEY")),
+});
+export default {
+  fetch: app.fetch,
+  async scheduled(
+    ...[event, bindings, context]: Parameters<typeof app.scheduled>
+  ) {
+    await app.scheduled(event, bindings, context);
+    const instance = await app.instance(bindings);
+    const waitUntil = (task: Promise<unknown>) => context?.waitUntil(task);
+    for (const installation of failed)
+      await instance.replayWebhooks(installation, { waitUntil });
+  },
+};
+```
+
+A delivery leaves the list when its handler answers 2xx. A run that meets the query limit of D1 leaves the rest for the next run. Remove the lines when the list is empty.
 
 ### An outside service has a new secret
 
@@ -212,9 +322,27 @@ ADDON_KEY=<the present key> npm run deploy
 DELETE FROM clockify_installations WHERE workspace_id = ? AND addon_id = ?;
 ```
 
-Backups and logs keep their copies until you delete them. Data that the add-on wrote to Clockify or sent to another service stays there.
+Backups and logs keep their copies until you delete them. On D1, [Time Travel](https://developers.cloudflare.com/d1/reference/time-travel/) is always on and can restore deleted rows for 7 days on the free plan and 30 days on the paid plan. So tell the customer that date. Data that the add-on wrote to Clockify or sent to another service stays there.
 
-**"What do you store about us?":** `AddonInstance.residualData({ workspaceId, addonId })` counts the rows of the workspace in each table. The kit stores the installation with its encrypted tokens, the saved settings, `ctx.storage` and `ctx.secrets` (`clockify_addon_data`), job results (`clockify_job_receipts`), failed webhooks with their content (`clockify_addon_webhook_failures`) and messages to other services (`clockify_addon_deliveries`). Add your own tables, and select each by `workspace_id`.
+**"What do you store about us?":** `AddonInstance.residualData({ workspaceId, addonId })` counts the rows of the workspace in each table. The kit stores the installation with its encrypted tokens, the saved settings, `ctx.storage` and `ctx.secrets` (`clockify_addon_data`), the data, results, refused rows and progress messages of jobs (`clockify_job_subjects`, `clockify_job_receipts`, `clockify_job_rows`, `clockify_addon_job_progress`), failed webhooks with their content (`clockify_addon_webhook_failures`), which the add-on deletes 30 days after the failure, at its next start or when another webhook fails, and messages to other services (`clockify_addon_deliveries`). Add your own tables, and select each by `workspace_id`.
+
+**"What do you store about this person?":** these statements find the person in the tables of the kit. The first `?` is the workspace ID and the second is `%<user ID>%`. Run them again with the name and the email address, because some values have no ID. D1 takes at most 50 bytes in a pattern, so search for a part of a longer text. On PostgreSQL, write `ILIKE`, because `LIKE` finds no other capital letters there. Add your own tables.
+
+```sql
+-- The person who installed the add-on
+SELECT addon_id, installed_at FROM clockify_installations WHERE workspace_id = ? AND as_user LIKE ?;
+-- ctx.storage, and the names of ctx.secrets. The value of a secret is encrypted.
+SELECT collection, item_key, value_json FROM clockify_addon_data WHERE workspace_id = ? AND item_key || ' ' || value_json LIKE ?;
+SELECT data_json FROM clockify_settings WHERE workspace_id = ? AND data_json LIKE ?;
+SELECT event, failed_at, payload_json FROM clockify_addon_webhook_failures WHERE workspace_id = ? AND payload_json LIKE ?;
+SELECT service, message_id, body, reason FROM clockify_addon_deliveries WHERE workspace_id = ? AND message_id || ' ' || COALESCE(body, '') || ' ' || COALESCE(reason, '') LIKE ?;
+SELECT id, data_json FROM clockify_job_subjects WHERE workspace_id = ? AND id || ' ' || data_json LIKE ?;
+SELECT kind, started_at, result_json FROM clockify_job_receipts WHERE workspace_id = ? AND result_json LIKE ?;
+SELECT row_key, reason FROM clockify_job_rows WHERE workspace_id = ? AND row_key || ' ' || COALESCE(reason, '') LIKE ?;
+SELECT subject_id, message FROM clockify_addon_job_progress WHERE workspace_id = ? AND message LIKE ?;
+```
+
+**"Delete this person":** do not delete the rows that you found. One value can hold several people, such as the lines of a week, so let the code of the add-on change it. A projection copies the entries of the person again while Clockify has them.
 
 ## Public key rotation
 

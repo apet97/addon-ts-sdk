@@ -588,6 +588,30 @@ for (const store of stores) {
     assert.equal(Number(week.attempts), 1);
   });
 
+  test(`${store}: keeps the newest 104 reports and deletes the oldest`, async () => {
+    await using run = await lab({ store });
+    // The job builds the report of the week from Sunday 2026-12-06. These are the 104 weeks before it.
+    const before = (weeks: number) =>
+      new Date(Date.parse("2026-12-06") - weeks * WEEK_MS)
+        .toISOString()
+        .slice(0, 10);
+    const stored = Array.from({ length: 104 }, (_, index) => before(index + 1));
+    await run.db.atomic(
+      stored.map((day) =>
+        sql(
+          "INSERT INTO weekly_reports (workspace_id, addon_id, first_day, time_zone, report_id, status, attempts, problem, delivery, sends) VALUES (?, ?, ?, 'Asia/Tokyo', ?, 'failed', 24, 'Clockify did not answer.', 'none', 0)",
+          [run.clock.workspaceId, run.clock.addonId, day, `report-${day}`],
+        ),
+      ),
+    );
+    assert.equal((await run.save({ ...TOKYO, destination: "" })).code, 200);
+    await run.run();
+    assert.deepEqual(
+      (await run.weeks()).map((row) => row.first_day),
+      ["2026-12-06", ...stored.slice(0, 103)].toReversed(),
+    );
+  });
+
   test(`${store}: removing the add-on deletes its settings, reports and jobs`, async () => {
     await using run = await lab({ store });
     assert.equal((await run.save({ ...TOKYO, destination: "" })).code, 200);

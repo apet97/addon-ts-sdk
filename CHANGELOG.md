@@ -747,6 +747,15 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- `required-fields-audit` remembers a deleted entry for four days. It forgot one after a day, so the last repeat of an old
+  change, which Clockify documents 72 hours after the third, put the deleted entry back on the list. The guides name the
+  four documented repeats instead of 24 hours.
+- The `migration-kit` example says that an import or a final check is saved and starts by itself within an hour when its
+  job cannot start at once. It said that it did not start, with an internal code.
+- The deployment guide answers a customer who asks about one person, names the tables of jobs that can hold data about
+  people, and says that D1 can restore deleted rows for 7 or 30 days.
+- The recipe that ends forgotten timers stores Clockify's reason when Clockify refuses the stop, for example because the
+  workspace requires a description. It dropped the reason, so the timer ran on each hour and nobody learned why.
 - The step in the `workflow/invariants.ts` that `create-clockify-addon` writes returns when nobody is free. It acted
   as the installing user then.
 - The guide says that a job of the installation runs after `startTwin` has returned, and that `twin.addPerson` sends
@@ -1204,7 +1213,8 @@ run local:new`. Before, it named an `npx` command for packages that npm does not
 - The owner of an add-on now hears of a signed webhook whose body the kit refuses, because the SDK does not know its form
   or because it names another workspace. `onError` gets the error, and without `onError` it is a line in the log:
   `A signed NEW_TIME_ENTRY webhook was refused, and no handler ran: Invalid payload for NEW_TIME_ENTRY.`
-  Clockify still gets 400 or 401 and sends the same body again for up to 24 hours. Before, nobody heard of it.
+  Clockify still gets 400 or 401 and, by its documentation, sends the same body again for up to 73 hours. Before, nobody
+  heard of it.
 - An installation goes on when an update of the add-on does not take a setting that it saved: a choice is gone, the type
   is another one, or `fractions` is gone. Handlers read the default of the new manifest there, and the other settings keep
   their values. `onError` hears of it once for each workspace and setting, with the reason and without the value, which

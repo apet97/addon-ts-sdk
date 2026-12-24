@@ -305,7 +305,8 @@ the UI blocks shows that text beside the button. `onError` gets each failure exc
 
 A write that Clockify refused (its own rate limit or another 4xx answer, but not a 408) changed nothing, so it does not count: an
 action whose one write got the rate limit answers 503.
-An error of the add-on itself still answers 500 with no detail. To answer with your own status and text, throw
+An error of the add-on itself answers 500 with no detail. After a write to Clockify or a started job, the text says so:
+"The add-on failed before it finished. 1 change is already saved in Clockify. Check Clockify before you try again." To answer with your own status and text, throw
 `new HttpError(status, message)`. Webhooks are different: any failure answers 500 and Clockify delivers again.
 
 ## Services outside Clockify
@@ -457,10 +458,13 @@ the handler runs. The default mode, `"reconcile"`, coalesces overlapping deliver
 the handler reads the record again. `mode: "once"` drops a repeated body, so it fits only an event that
 cannot return to an earlier state. Deliveries about one record run one after another
 ([order](webhooks-and-idempotency.md#what-the-sdk-does)). A delivery whose handler throws or answers
-5xx is kept with its verified payload, until an attempt succeeds: Clockify sends it again for up to
-24 hours. `AddonInstance.failedWebhooks(identity)` lists each one with the number of its attempts.
+5xx is kept with its verified payload, until an attempt succeeds. Clockify documents four repeats: within a minute, after about 11 and 31 more minutes, and
+72 hours later. So after an outage of more than about 40 minutes, the lost events come three days later: read the records
+in a job, or call `replayWebhooks` for deliveries that the add-on got. `AddonInstance.failedWebhooks(identity)` lists each one with the number of its attempts.
 `replayWebhooks(identity)` runs them again through the same deduplication. A replayed delivery leaves the list only
 when the handler answers 2xx, so one that the handler refuses each time stays.
+The add-on deletes a failed delivery 30 days after its first failure, at its next start or when another webhook fails.
+[Run failed webhooks again](deployment-and-operations.md#run-failed-webhooks-again) shows the call on Node and Workers.
 
 ## Logs and metrics without secrets
 

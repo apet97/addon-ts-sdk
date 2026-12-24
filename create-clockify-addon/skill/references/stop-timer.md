@@ -46,7 +46,13 @@ const handler: JobHandler<"jobs.overdue"> = async (ctx) => {
     // that they start it again.
     if (stopped.status === "other-stopped")
       await ctx.storage.put("endedTimers", userId, { at: ctx.now() });
-    // "not-running" needs nothing. The next run looks again at a timer that still runs after any other status.
+    // The timer runs on until the person completes the entry. Keep Clockify's reason for their page.
+    if (stopped.status === "refused")
+      await ctx.storage.put("timersNotStopped", userId, {
+        entryId: id,
+        reason: stopped.message,
+      });
+    // "not-running" needs nothing. After any other status the timer can still run, and the next run looks again.
     results.push({ id, status: stopped.status });
   }
   return { results };
@@ -55,5 +61,7 @@ export default handler;
 ```
 
 `timeEntries.updateForUser` stops a timer and names a person, not an entry. Clockify ends whichever timer of that person runs when the request arrives. When the person starts another timer between your read and your write, that one ends. `stopTimer` takes the entry that you decided on, reads the running timer directly before each send, and compares the ID and the start in the answer. The race can still end the other timer: the answer is then `other-stopped`, with that timer in `stopped.entry`. Tell the person. `npm run verify` rejects a direct call with `E_RECORD_UNNAMED`, and code that never looks for `other-stopped` with `E_OTHER_STOPPED`.
+
+Clockify does not stop a timer that lacks a field which the workspace requires: a project, a task, a tag, a description or a custom field. The same holds when the project was archived after the start and the workspace requires a project. The answer is then `refused`, at each run again, and the time counts on. Show the stored reason while the entry with that ID still runs: the person completes the entry, and the next run stops it.
 
 `timeEntries.listInProgress` lists every timer that runs now, for all users at once, also one that started weeks ago. A read of a period can miss that one.
