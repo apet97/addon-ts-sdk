@@ -36,8 +36,9 @@ npm run local:new -- ../my-addon --request "Tag time entries that have no projec
 
 `local:setup` fetches the `clockify-ts-sdk` commit that `.clockify-ts-sdk-ref` names into `.sdk/`,
 builds its SDK and testkit there and links them into `node_modules`. A second run changes nothing.
-Run it again after each `npm ci`, because `npm ci` removes the links. To work on both repositories
-at once, clone `clockify-ts-sdk` next to this checkout, or set `CLOCKIFY_TS_SDK_DIR` to its path:
+Run it again after each `npm ci`, because `npm ci` removes the links. After a `git pull`, run `npm ci`,
+`npm run local:setup` and `npm run build` here, and then `npm run regenerate` in each project. To work
+on both repositories at once, clone `clockify-ts-sdk` next to this checkout, or set `CLOCKIFY_TS_SDK_DIR` to its path:
 `local:setup` then links that checkout and fetches nothing.
 
 `local:new` writes a starter spec and invariants in `../my-addon` and links its `node_modules` to

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { parseArgs } from "node:util";
-import { appendFileSync } from "node:fs";
+import { appendFileSync, existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { constants } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -401,7 +401,20 @@ try {
     values.offline = false;
   }
 
-  if (values.help) {
+  // In a checkout, an older build refuses what this creator writes, and nothing in that error names the build.
+  const record = new URL(
+    "../../addon-sdk/scripts/build-record.mjs",
+    import.meta.url,
+  );
+  const writes =
+    values.regenerate || ["generate", "run"].includes(values.workflow);
+  const stale =
+    writes && existsSync(record) && (await import(record.href)).staleBuild();
+
+  if (stale) {
+    console.error(stale);
+    process.exitCode = 1;
+  } else if (values.help) {
     console.log(HELP);
   } else if (values.workflow !== undefined) {
     await workflow(values, positionals);

@@ -770,6 +770,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   rows back or was malformed.
 - The commands that the deployment guide gives for the move from SQLite to D1 import an add-on with managed settings, and
   text with line breaks. D1 refused both with an error and imported nothing.
+- `npm run regenerate` in a project that uses a checkout of this repository stops when the checkout was not built since
+  its last update, and names the commands. It wrote files that the older build refused, with type errors that did not
+  name the build.
 - `npm run local:setup` refuses a `clockify-ts-sdk` checkout beside this one that does not contain the pinned commit, and
   names `npm run pair:build` when no record says that the build of that checkout is current. It said "Ready", and the
   build then deleted `addon-sdk/dist` and stopped.
