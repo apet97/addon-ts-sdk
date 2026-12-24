@@ -40,6 +40,7 @@ function wrongIn(trials) {
  * Whether the add-on takes one time entry for another one with the same times, or makes a record again for an event that
  * comes again. `unkeyed` holds the places where a job or a webhook makes a record and no key says for which one it is, as
  * `checkAddonScopes` gives them. Without such a place there is nothing to try, and the list of checks is empty.
+ * @param {{ directory: string, unkeyed: readonly { readonly item: string, readonly operation: string, readonly at: string }[], signal?: AbortSignal }} options
  */
 export async function lookAlikeCheck({ directory, unkeyed, signal }) {
   if (!unkeyed.length) return [];
