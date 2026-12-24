@@ -26,7 +26,7 @@ export interface AddonErrorContext {
   readonly request?: AddonRequest;
   /** The job that failed, by its name in `jobs`. */
   readonly job?: string;
-  /** The workspace of the job or of the install migration that failed. */
+  /** The workspace of the job or of the install migration that failed, or of the webhook that was refused. */
   readonly workspaceId?: string;
   /** @deprecated Adapters omit native requests because they can contain credentials. */
   readonly nativeRequest?: unknown;

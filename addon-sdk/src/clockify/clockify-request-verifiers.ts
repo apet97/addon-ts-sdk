@@ -1,6 +1,7 @@
 import { reportAddonError } from "../shared/addon";
 import type { AddonRequest } from "../shared/request";
 import { constantTimeEqual } from "../shared/constant-time";
+import { AddonStorageError } from "../shared/errors";
 import { ClockifyAddonClaims, ClockifySignatureParser } from "./clockify-signature-parser";
 import {
   ClockifyRequestVerificationOptions,
@@ -184,8 +185,8 @@ export async function verifyClockifyWebhookRequest(
     if (options.getExpectedWebhookAuthToken) {
       reportAddonError(
         options.onError,
-        new Error("getExpectedWebhookAuthToken returned no stored token."),
-        { source: "router", request },
+        new AddonStorageError("getExpectedWebhookAuthToken returned no stored token."),
+        { source: "router", request, workspaceId },
       );
     }
     return { ok: false, reason: "missing-expected-webhook-auth-token" };
@@ -195,6 +196,16 @@ export async function verifyClockifyWebhookRequest(
     !envelope.signature.value ||
     !constantTimeEqual(envelope.signature.value, expected)
   ) {
+    // A person who opened a page has a signed token too. Only one that Clockify sent is a problem of the owner.
+    if (!isPageToken(result.claims)) {
+      reportAddonError(
+        options.onError,
+        new AddonStorageError(
+          "A signed webhook was refused: its token is not the stored one. The next INSTALLED of the workspace stores the current tokens.",
+        ),
+        { source: "router", request, workspaceId },
+      );
+    }
     return { ok: false, reason: "webhook-token-mismatch" };
   }
 

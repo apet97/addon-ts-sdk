@@ -740,6 +740,14 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- `onError` hears why signed requests are refused. A wrong public key, or a manifest key other than the registered one,
+  made each page, webhook and installation answer a bare 401, and no log line said so. The add-on now reports the cause,
+  once an hour for each cause and never with the token. A token that is too old and a text that is no token stay
+  unreported. A signed webhook whose token is not the stored one is reported each time. The page says that the session
+  "expired or could not be checked", because it said "expired" for both.
+- A button, a form or a page turn says that the add-on is not active in the workspace. The page script said "You do not
+  have access to this action.", so people asked for a right that they had. A member who presses a button for admins reads
+  "Only an owner or admin of the workspace can use this.", and a page for admins has the same sentence.
 - The step in the `workflow/invariants.ts` that `create-clockify-addon` writes returns when nobody is free. It acted
   as the installing user then.
 - The guide says that a job of the installation runs after `startTwin` has returned, and that `twin.addPerson` sends
