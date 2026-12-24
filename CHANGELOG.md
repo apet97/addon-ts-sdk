@@ -755,7 +755,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   installation. Before, they said that nothing is installed.
 - `startLocalHost` closes its server and gives `fetch` back when the add-on does not compile, so a test run ends and shows
   the error. The first screenshots taken in parallel share one Chrome. Before, the second one stayed open after `close()`,
-  and the process did not end.
+  and the process did not end. `page()` opens the page also while `url()` or `screenshot()` signs a URL. Before, it could
+  answer an empty 204.
 - `create-clockify-addon --tunnel` no longer says that the new add-on is live while an older process of it answers. It
   refuses a port that is in use, and it stops at once when the add-on or cloudflared ends during the start. When a signal
   such as SIGKILL ends one of them, the command closes the rest and names the signal. Before, it waited forever, and
