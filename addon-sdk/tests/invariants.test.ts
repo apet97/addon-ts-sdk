@@ -942,6 +942,44 @@ describe("checkInvariants and the Clockify twin", { timeout: 60_000 }, () => {
     );
   });
 
+  it("repeats a delivery with an idempotency key of its own, as Clockify does", async () => {
+    const keys: unknown[] = [];
+    const suite = recorded(false);
+    const report = await checkInvariants({
+      ...bareWorld,
+      addon: defineAddon({
+        key: "key-recorder",
+        name: "Key recorder",
+        baseUrl: "https://recorder.example",
+        store: "sqlite",
+        webhooks: {
+          entries: webhook({
+            events: "NEW_TIME_ENTRY",
+            async handler(ctx) {
+              keys.push(ctx.request.headers["idempotency-key"]);
+              await ctx.storage.put("entries", (ctx.payload as { id: string }).id, true);
+            },
+          }),
+        },
+      }),
+      ...suite,
+      faults: [],
+      steps: suite.steps.map((step) => ({
+        ...step,
+        run(world: InvariantWorld) {
+          world.repeatWebhooks();
+          return step.run(world);
+        },
+      })),
+      runs: 1,
+      length: 1,
+    });
+    expect(report.ok, formatInvariantReport(report)).toBe(true);
+    expect(keys.length).toBeGreaterThan(1);
+    expect(keys).not.toContain(undefined);
+    expect(new Set(keys).size).toBe(keys.length);
+  });
+
   it("ends a queued rate limit before the redelivery, but reports a delivery Clockify gave up on", async () => {
     const limited = await checkInvariants({
       ...bareWorld,

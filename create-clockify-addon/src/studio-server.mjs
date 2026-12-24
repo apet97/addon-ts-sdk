@@ -322,7 +322,7 @@ export async function main(load, port) {
         const sent = await emulator.sendWebhook(
           hook.event,
           { ...input.payload, workspaceId: emulator.workspaceId },
-          { path: hook.path, idempotencyKey: input.idempotencyKey },
+          { path: hook.path },
         );
         return note(
           input.again ? `${hook.event} again` : hook.event,

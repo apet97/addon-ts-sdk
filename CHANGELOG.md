@@ -732,6 +732,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- A repeated delivery has a new idempotency key, as Clockify sends it. "Send again" in the Studio and `repeatWebhooks` of
+  the invariants kept the old key, so a handler that drops a key that it has seen looked right.
 - `--workflow start` takes `--json`, as the help says.
 - `npm run spec:check` and step 1 of `--workflow verify` refuse a changed `verify:steps`, `format:check` or `planted`
   again, and regeneration restores them. `verify` starts `verify:steps` from code, which the check did not follow.

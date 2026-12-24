@@ -86,4 +86,4 @@ The rows about splits and undo are measured in a developer workspace. The row ab
 
 The handler type is `WebhookHandler<"webhooks.<id>">`. `ctx` has `workspaceId`, `addonId`, `publicOrigin`, `parentOrigin`, `claims`, `request`, `clockify`, `settings`, `jobs`, `links`, `db`, `storage`, `outside`, `variables`, `secrets`, `now`, `payload`, `event`, `receivedAt`. `context.md` says what each of them is.
 
-Run `npm run verify`. The signed test sends each event example and expects success. `npm run studio` sends an example again with the same idempotency key, to show a repeated delivery.
+Run `npm run verify`. The signed test sends each event example and expects success. `npm run studio` sends an example again, with a new idempotency key as Clockify does: the key names an attempt, not an event.
