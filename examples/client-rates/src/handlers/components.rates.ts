@@ -6,7 +6,12 @@ import {
   viewerCalendar,
   workspaceCurrency,
 } from "@apet97/clockify-addon-sdk/define";
-import { sql, sqlInt, sqlText } from "@apet97/clockify-addon-sdk/stores/sql";
+import {
+  sql,
+  sqlInt,
+  sqlText,
+  type SqlRow,
+} from "@apet97/clockify-addon-sdk/stores/sql";
 import {
   date,
   form,
@@ -55,6 +60,10 @@ const handler: ComponentHandler<"components.rates"> = async (ctx) => {
   const person = (id: string) =>
     id === EVERYBODY ? "Everybody" : (names.get(id) ?? id);
   const day = (at: number) => dayIn(at, timeZone);
+  const works = new Set(active.map(({ id }) => id));
+  /** The add-on writes no own rate for a person who left. */
+  const waits = ({ userId, shared }: HandMade) =>
+    userId !== EVERYBODY && !shared && !works.has(userId);
 
   const saved = (await clientRates(db, workspaceId)).sort(
     (a, b) =>
@@ -100,7 +109,9 @@ const handler: ComponentHandler<"components.rates"> = async (ctx) => {
           label: "Decide",
           value: (row) =>
             row.allowed
-              ? "The client's rate comes within an hour."
+              ? waits(row)
+                ? "The client's rate waits until the person is active again."
+                : "The client's rate comes within an hour."
               : form({
                   id: `use-${row.projectId}-${row.userId || "everybody"}`,
                   action: "/actions/use",
@@ -116,7 +127,7 @@ const handler: ComponentHandler<"components.rates"> = async (ctx) => {
   const open = toDecide.filter(({ allowed }) => !allowed).length;
   const gaps = await db.run(
     sql(
-      "SELECT project_id, user_id, project_name, reason FROM gaps WHERE workspace_id = ? ORDER BY project_name, project_id, user_id",
+      "SELECT g.project_id, g.user_id, g.project_name, g.reason, p.client_id FROM gaps g LEFT JOIN known_projects p ON p.workspace_id = g.workspace_id AND p.project_id = g.project_id WHERE g.workspace_id = ? ORDER BY g.project_name, g.project_id, g.user_id",
       [workspaceId],
     ),
   );
@@ -130,10 +141,18 @@ const handler: ComponentHandler<"components.rates"> = async (ctx) => {
   );
   const log = await db.run(
     sql(
-      "SELECT change_id, sent_at, project_name, user_id, old_amount, old_currency, new_amount, new_currency, since_at, joined FROM changes WHERE workspace_id = ? AND done = 1 ORDER BY sent_at DESC, joined, change_id LIMIT ? OFFSET ?",
+      "SELECT c.change_id, c.sent_at, c.project_name, c.user_id, c.old_amount, c.old_currency, c.new_amount, c.new_currency, c.since_at, c.joined, p.client_id FROM changes c LEFT JOIN known_projects p ON p.workspace_id = c.workspace_id AND p.project_id = c.project_id WHERE c.workspace_id = ? AND c.done = 1 ORDER BY c.sent_at DESC, c.joined, c.change_id LIMIT ? OFFSET ?",
       [workspaceId, logPart.limit, logPart.offset],
     ),
   );
+  /** It tells two projects with the same name apart. */
+  const clientNow = {
+    label: "Client now",
+    value: ({ client_id: id }: SqlRow) =>
+      id === null
+        ? "The project is deleted."
+        : clientName(sqlText(id, "client_id")) || "none",
+  };
   const run = await lastRun(db, workspaceId);
   const time = new Intl.DateTimeFormat("en-GB", {
     dateStyle: "medium",
@@ -211,7 +230,7 @@ const handler: ComponentHandler<"components.rates"> = async (ctx) => {
                 id: "since",
                 name: "Counts from",
                 description:
-                  "The rate changes billable time from this day on, also time that is on an invoice or waits for approval. A person's own rate comes before the one for everybody.",
+                  "The rate changes billable time from this day on, also time that is on an invoice or waits for approval. On a project that came from another client, it counts from the move at the earliest. A person's own rate comes before the one for everybody, and with task rates switched on, a task's own rate comes before both.",
                 value: day(ctx.now()),
                 required: true,
               }),
@@ -288,6 +307,7 @@ const handler: ComponentHandler<"components.rates"> = async (ctx) => {
             label: "Reason",
             value: (row) => reasons[sqlText(row.reason, "reason") as Reason],
           },
+          clientNow,
         ],
       }),
       table({
@@ -325,6 +345,7 @@ const handler: ComponentHandler<"components.rates"> = async (ctx) => {
             label: "Counts from",
             value: (row) => day(sqlInt(row.since_at, "since_at")),
           },
+          clientNow,
         ],
       }),
     ],

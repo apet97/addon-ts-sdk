@@ -146,7 +146,8 @@ export interface Written extends Place {
 }
 /**
  * creating: the add-on sends the entry now. unsure: Clockify did not say whether it made the entry. written: the entry
- * is `entryId`. out: the person left the event out.
+ * is `entryId`. out: the person left the event out, and `written` is empty. Or they had an equal entry of their own, and
+ * `written` is its hash.
  */
 export type State = "creating" | "unsure" | "written" | "out";
 export interface Row extends Written {

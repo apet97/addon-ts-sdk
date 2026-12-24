@@ -41,6 +41,8 @@ export interface Submission {
   readonly entries: readonly Entry[];
   /** The client of the project of each entry in the timesheet, null for an entry without one. */
   readonly clients: ReadonlySet<string | null>;
+  /** A request without a type holds the expenses of the period too. No link page shows them. */
+  readonly hasExpenses: boolean;
 }
 
 /** What a walk over the list says about one approval request. */
@@ -51,7 +53,7 @@ export type Found =
 
 /**
  * Why a recorded decision is not applied in Clockify. waiting: other clients of the timesheet did not approve yet.
- * partial: the timesheet has time that no approver checks. unconfirmed: Clockify gave no answer, or none yet.
+ * partial: the request has time or expenses that no approver checks. unconfirmed: Clockify gave no answer, or none yet.
  */
 export const OUTCOMES = [
   "waiting",
@@ -96,6 +98,7 @@ export function submission(item: Listed): Submission {
     periodStart: instant(range.start, "dateRange.start"),
     periodEnd: instant(range.end, "dateRange.end"),
     clients: new Set(all.map(({ project }) => project?.clientId || null)),
+    hasExpenses: Boolean(item.expenses?.length),
     entries: all.flatMap(({ project, ...entry }) => {
       if (!project?.clientId) return [];
       const interval = known(entry.timeInterval, "timeInterval");

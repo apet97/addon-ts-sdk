@@ -130,6 +130,27 @@ test("after an admin saves a new token, the next run sends each message that wai
   );
 });
 
+test("a token without a scope that the add-on needs is not saved, and the form names the scope", async (t) => {
+  const { slack, call, outside, tab } = await startOffice(t, { token: false });
+  const save = async (scopes: string) => {
+    outside.answer = (request) =>
+      request.path.endsWith("/auth.test")
+        ? Response.json({ ok: true }, { headers: { "x-oauth-scopes": scopes } })
+        : slack.receive(request);
+    const body = { token: slack.token };
+    return call("/actions/connect", { method: "POST", body });
+  };
+  const refused = await save("chat:write,users:read");
+  assert.equal(refused.status, 400, JSON.stringify(refused.body));
+  assert.match(
+    JSON.stringify(refused.body),
+    /lacks the bot scope users:read\.email\./,
+  );
+  assert.match((await tab()).text, /Slack is not connected/);
+  const saved = await save("chat:write,users:read,users:read.email,im:write");
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+});
+
 test("a token that an admin saves during a run counts for the other messages of this run", async (t) => {
   const { runs, slack, call } = await startOffice(t, {
     seed: { users: people(2) },
@@ -516,6 +537,41 @@ test("a timesheet that somebody approves between two reads of a run is submitted
   assert.deepEqual(
     slack.messages.map(({ to }) => to),
     [OWNER, id(2)],
+  );
+});
+
+test("a week that was submitted with expenses and no time is no timesheet", async (t) => {
+  const { runs, slack, clock, user } = await startOffice(t, {
+    seed: { users: [manager(1, OWNER), person(2)] },
+  });
+  clock.state.approvals.length = 0;
+  const { expenses } = clock.state as unknown as { expenses: object[] };
+  const [category] = (
+    clock.state as unknown as { expenseCategories: { id: string }[] }
+  ).expenseCategories;
+  expenses.splice(0, expenses.length, {
+    id: "f".repeat(24),
+    workspaceId: "000000000000000000000001",
+    userId: OWNER,
+    date: "2026-12-15T00:00:00Z",
+    projectId: "000000000000000000000a01",
+    categoryId: category!.id,
+    notes: "Train",
+    quantity: 60,
+    billable: true,
+    total: 60,
+  });
+  // The person names no type, so Clockify makes a request for time and expenses.
+  const { status, body } = await user("POST", "/approval-requests", {
+    periodStart: "2026-12-14T00:00:00Z",
+    period: "WEEKLY",
+  });
+  assert.equal(status, 201, JSON.stringify(body));
+  await runs(MORNING[0]!, WEDNESDAY);
+  // On Monday the owner still has to submit the time, like everybody. On Wednesday no timesheet waits for the manager.
+  assert.deepEqual(
+    slack.messages.map(({ to }) => to),
+    [OWNER, OTHER, ...ids(1, 2)],
   );
 });
 

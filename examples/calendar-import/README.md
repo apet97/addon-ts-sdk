@@ -50,6 +50,9 @@ The next accept of the old or of the new week changes the one entry of the event
 
 - Moved, longer, shorter or renamed: the entry changes. "The entry moves from 2026-12-07 to 2026-12-09."
 - Deleted: the entry is deleted. The plan shows "Deleted" first.
+- You stop working on a weekday, or the event has no length any more: the entry of this day is deleted, also on a past
+  day, and it does not move to another day. The plan says "The event is still there, but you do not work on this day
+  now." first.
 - A series that moves as a whole, or from one event on: each entry moves with it inside its week. For a monthly or
   yearly series it moves inside its month or year.
 
@@ -60,6 +63,10 @@ only on the opened days.
 the page says "You changed this entry in Clockify, so it stays as it is.", and no later change of the event touches it.
 When they deleted it, it does not come back. The billable flag and custom fields are different: what the person set
 there stays, and the entry still moves with its event. Only a rule with another project sets the billable flag again.
+
+**An entry of your own.** When you have an equal entry already, the event gets no second one, also after the event
+moves or you correct your entry. The add-on does not change your entry. The page then says "You had an entry of your own
+for this event, so it gets no second one.", and **Bring in** offers the event as a new entry.
 
 **Leave out** keeps a new event out of Clockify, also after it or its series moved. **Bring in** takes this back, and it
 also brings back an event whose entry was deleted. An event of several days has a line and a button for each day.
@@ -106,6 +113,8 @@ also brings back an event whose entry was deleted. An event of several days has 
 - It cannot tell an event that the person declined from an accepted one. A rule or **Leave out** decides.
 - An event that the calendar service does not list counts as deleted. Some services list only the last months, so look at
   the lines with "Deleted" before you accept an old week.
+- The page names a task as the rule did when you saved it. It keeps the old name of a task that somebody renamed, and
+  the entries still get the right task. Save the rule again with the new name.
 - An event of more than a year is not read. A person can have 200 rules.
 - It goes one way, and only when the person accepts. An edit in Clockify does not change the calendar.
 - A very large calendar is not read, with more than about 50,000 events, or with 5,000 that repeat each week. The page

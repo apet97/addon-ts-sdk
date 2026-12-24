@@ -196,5 +196,23 @@
     "file": "src/handlers/components.rates.actions.save.ts",
     "from": "!client || client.archived",
     "to": "!client"
+  },
+  {
+    "bug": "a first client that does not get the hours before",
+    "file": "src/lib/sync.ts",
+    "from": "!before?.clientId || before",
+    "to": "!before || before"
+  },
+  {
+    "bug": "a promise for a person who left",
+    "file": "src/handlers/components.rates.ts",
+    "from": "!works.has(userId)",
+    "to": "!userId"
+  },
+  {
+    "bug": "two projects with one name that look the same",
+    "file": "src/handlers/components.rates.ts",
+    "from": "clientName(sqlText(id, \"client_id\")) || \"none\"",
+    "to": "\"none\""
   }
 ]

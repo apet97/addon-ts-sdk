@@ -946,6 +946,44 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   run. The migration imports the other rows, then stops with `ENTRY_EDITED` and names the row.
 - The example retainer-pace says on its page and in its README that its amounts are for unrounded time when the workspace
   rounds the time in reports. The hours beside them are rounded.
+- `approval-nudges` takes a week with expenses and no time for no timesheet. Clockify makes a request of the type
+  `TIMESHEET_AND_EXPENSE` for it, so the person got no reminder to submit time that they logged later, and the manager
+  got one about a timesheet that did not exist.
+- `approval-nudges` reads the scopes that Slack names for a token. When one that it needs is missing, the form refuses
+  the token and names the scope. Before, it saved the token, and every reminder failed later.
+- `approval-payroll` reopens a week whose time changed while an export was under way that the payroll system then
+  refused, lost or did not take. Before, the week stayed locked: a new export sent the old hours, and nothing told the
+  payroll officer.
+- `approval-payroll` tells two people with the same name apart in the lines of a week, by their email address. The
+  export keeps the plain name.
+- `budget-alerts` no longer counts work that is planned for later today. The hourly recompute read the report up to the
+  end of the day, so an entry in the evening could send an alert in the morning.
+- `budget-alerts` shows when the last recompute succeeded, and says so when none has succeeded for two hours. Before,
+  the tab showed old numbers as the present ones.
+- `client-approval` does not approve a request that also holds expenses. No client sees them on the link page, so the
+  add-on records the decision, and a manager approves the request in Clockify. Before, the approval of the time approved
+  the expenses too.
+- `client-approval` applies an approval also after an admin cleared or changed the name of the approver. The settings
+  page says what a change does to timesheets that wait already.
+- The link page of `client-approval` says that each line is rounded on its own when an entry has seconds. Before, a
+  client saw lines that did not add up to the total.
+- `calendar-import` gives the true reason when an entry goes because the person no longer works on its day, or because
+  the event has no length any more. It said that the calendar does not have the event, or moved the entry to another day
+  of the event.
+- `calendar-import` remembers that a person has an equal entry of their own for an event. The event gets no second entry
+  when it moves or when the person corrects the entry. The page says so, and **Bring in** offers the event again.
+- The plan of `calendar-import` names the task of each entry. Before, a change of the task had the same text before and
+  after.
+- `client-rates` gives a project that gets its first client the rate from the typed day. Before, the rate counted only
+  from the moment when the project got the client, and no later save reached its earlier hours. The form says that a
+  rate counts from the move at the earliest on a project that came from another client.
+- `client-rates` no longer promises "The client's rate comes within an hour." for a person who left. The row and the
+  answer say that the rate waits until the person is active again.
+- The log and the missing rates of `client-rates` have the column "Client now", because two clients can have projects
+  with the same name.
+- The page and the README of `client-rates` say that a task's own rate comes before the client's while the workspace
+  uses task rates, and that Clockify takes the rates of a template over to a new project. The README called both
+  unknown.
 - The example csv-time-import and the shape `import` store a preview on D1 also when the file has 12 rows or more. One
   statement had up to 900 values, and D1 takes at most 100.
 - The example csv-time-import and the shape `import` send a tag once when a row of the file names it twice. The README says

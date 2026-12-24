@@ -21,6 +21,7 @@ import {
 } from "./events.js";
 import { followSeries } from "./series.js";
 import {
+  addRow,
   addressOf,
   adopt,
   follow,
@@ -68,7 +69,11 @@ export const refusalKey = ({ occurrence, day, write, after }: Line) =>
   hash([occurrence, day, write, after && fingerprint(after)]);
 
 /** A stored row whose event has the key that the calendar gives it now. `key` is the stored one. */
-type Known = Row & { readonly key: string };
+type Known = Row & {
+  readonly key: string;
+  /** The person's own entry for this event is still there, as it was. */
+  readonly equal?: boolean;
+};
 
 const NEEDED = {
   project: "a project",
@@ -116,6 +121,10 @@ async function settle(
   const settled = [];
   for (const row of rows) {
     const { key, day, state, next, entryId } = row;
+    if (state === "out" && row.written) {
+      settled.push({ ...row, equal: Boolean(equalTo(row.written)) });
+      continue;
+    }
     if (!entryId && state !== "out") {
       // No equal entry was there before the create, so an equal one now is the entry of this event.
       const made = equalTo(row.written);
@@ -153,19 +162,25 @@ function problemOf(
     : `The project or a tag of the rule ${keyword} is archived or gone. Add the rule again with another one.`;
 }
 
-/** What the page says about an event that gets no entry because of its row. */
+const EQUAL = "You have an equal entry already, so there is no second one.";
+
+/** What the page says about an event that gets no entry because of its row. `written` is what the entry would be. */
 function withheld(
   row: Known | undefined,
+  written: string | undefined,
   now: number,
 ): Pick<Line, "note" | "choice"> {
   if (!row) return { note: "The event stays out." };
+  if (row.equal && row.written === written) return { note: EQUAL };
   if (isSending(row, now))
     return {
       note: "The entry is being written now. Open the page again in two minutes.",
     };
   const note =
     row.state === "out"
-      ? "You left it out."
+      ? row.written
+        ? "You had an entry of your own for this event, so it gets no second one."
+        : "You left it out."
       : row.state === "written"
         ? "You deleted its entry in Clockify, so it gets no new one."
         : "Clockify did not say whether it made this entry. Look for it in Clockify. Bring the event in only when it is not there.";
@@ -250,17 +265,22 @@ export async function loadPlan(
   const lines: Line[] = [];
   const problems = new Map<string, string>();
   const source: ImportPiece<Content>[] = [];
+  /** Why an event that is still in the calendar needs no entry on a day any more. */
+  const off = new Map<string, string>();
   for (const { key, title, times, none } of events) {
     if (!relevant.has(key)) continue;
     const without = (day: string, note: string) => {
       if (inside(day)) lines.push({ occurrence: key, day, title, note });
     };
-    for (const { day, note } of none) without(day, note);
     const mine = new Map(
       rows
         .filter(({ occurrence }) => occurrence === key)
         .map((row) => [row.day, entries.get(row.entryId ?? "")]),
     );
+    for (const { day, note, why } of none) {
+      if (why) off.set(placeOf({ occurrence: key, day }), why);
+      if (!why || !mine.get(day)) without(day, note);
+    }
     const rule = ruleFor(rules, title);
     // An event that no rule matches any more keeps the project and the tags of its entry.
     let kept = [...mine.values()].find((entry) => entry !== undefined);
@@ -285,21 +305,38 @@ export async function loadPlan(
     }
   }
 
-  const plan = planImport({
-    // Every day of each event, so that an event that leaves the shown days keeps its one entry.
-    window: { from: "0000-01-01", to: "9999-12-31" },
+  const compare = (
+    pieces: readonly ImportPiece<Content>[],
+    stored: readonly Known[],
+  ) =>
+    planImport({
+      // Every day of each event, so that an event that leaves the shown days keeps its one entry.
+      window: { from: "0000-01-01", to: "9999-12-31" },
+      source: pieces,
+      stored: stored.map(({ occurrence, day, entryId, written }) => ({
+        occurrence,
+        day,
+        entryId: entryId ?? "",
+        written,
+      })),
+      current: entries,
+      fingerprint,
+      // The rows name the event that they belong to now: `followSeries` found the new one of a series that moved.
+      seriesOf: () => null,
+    });
+  const plan = compare(
     source,
-    stored: rows.map(({ occurrence, day, entryId, written }) => ({
-      occurrence,
-      day,
-      entryId: entryId ?? "",
-      written,
-    })),
-    current: entries,
-    fingerprint,
-    // The rows name the event that they belong to now: `followSeries` found the new one of a series that moved.
-    seriesOf: () => null,
-  });
+    rows.filter((row) => !off.has(placeOf(row))),
+  );
+  // Compared apart from the rest, because the event did not move from such a day to another one.
+  const ended = compare(
+    [],
+    rows.filter((row) => off.has(placeOf(row))),
+  );
+  /** Why an entry has no event on its day any more. */
+  const whyOf = (place: Place) =>
+    off.get(placeOf(place)) ??
+    "The calendar does not have the event on this day.";
   const add = (line: Omit<Line, "title">, otherDay = line.day) => {
     if (!inside(line.day) && !inside(otherDay)) return;
     const problem = line.after && problems.get(line.occurrence);
@@ -312,14 +349,20 @@ export async function loadPlan(
       ...(line.write && problem && { problem }),
     });
   };
-  for (const { occurrence, day, entry } of plan.create)
-    if (inside(day) && takeEqual(fingerprint(entry)))
-      add({
+  for (const { occurrence, day, entry } of plan.create) {
+    const written = fingerprint(entry);
+    if (inside(day) && takeEqual(written)) {
+      // Stored, so that the event gets no second entry when it moves or when the person corrects theirs.
+      await addRow(owner, {
         occurrence,
         day,
-        note: "You have an equal entry already, so there is no second one.",
+        state: "out",
+        origin,
+        written,
+        changedAt: ctx.now(),
       });
-    else
+      add({ occurrence, day, note: EQUAL });
+    } else
       add({
         occurrence,
         day,
@@ -328,14 +371,15 @@ export async function loadPlan(
         note: "New entry.",
         choice: { to: "out", occurrence, day },
       });
-  for (const { occurrence, day, entryId } of plan.remove)
+  }
+  for (const { occurrence, day, entryId } of [...plan.remove, ...ended.remove])
     add({
       occurrence,
       day,
       write: "delete",
       entryId,
       before: entries.get(entryId),
-      note: "The calendar does not have the event on this day. The entry is deleted.",
+      note: `${whyOf({ occurrence, day })} The entry is deleted.`,
     });
   for (const { occurrence, day, entry, entryId, was } of plan.update) {
     const before = entries.get(entryId);
@@ -361,8 +405,13 @@ export async function loadPlan(
         was.day,
       );
   }
-  const wanted = new Set(source.map(placeOf));
-  for (const { occurrence, day, entryId, by, moved: to } of plan.left) {
+  const wanted = new Map(
+    source.map((piece) => [placeOf(piece), fingerprint(piece.entry)]),
+  );
+  for (const { occurrence, day, entryId, by, moved: to } of [
+    ...plan.left,
+    ...ended.left,
+  ]) {
     const place = { occurrence, day };
     const there = wanted.has(placeOf(place));
     // The row stays at its old place. The next plan finds the new place again, also after another move.
@@ -372,7 +421,7 @@ export async function loadPlan(
         before: entries.get(entryId),
         note: there
           ? "You changed this entry in Clockify, so it stays as it is."
-          : "The calendar does not have the event on this day. You changed the entry in Clockify, so it stays.",
+          : `${whyOf(place)} You changed the entry in Clockify, so it stays.`,
       });
       if (to)
         add({
@@ -386,6 +435,7 @@ export async function loadPlan(
         day: to?.day ?? day,
         ...withheld(
           rows.find((row) => placeOf(row) === placeOf(place)),
+          wanted.get(placeOf(to ?? place)),
           ctx.now(),
         ),
       });

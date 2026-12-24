@@ -21,7 +21,8 @@ The page lists the weeks, their total hours, their status and who did what. Ever
 Only managers and payroll officers also see the lines, each person's hours, of a week that waits for an approval or a
 confirmation. The add-on checks each step against the verified user of the request, not against what the page shows.
 It names the people who did something as the last save of the settings found them, because not everyone who opens the
-page may list the people of the workspace. Two people with the same name also have their email address there.
+page may list the people of the workspace. Two people with the same name also have their email address there, and in
+the lines of a week.
 
 An entry belongs to the week in which it starts (UTC), with all its hours, also when it runs past midnight on Sunday.
 The page rounds to hundredths of an hour so that the lines add up to the total. One line can be up to a hundredth off.
@@ -81,12 +82,13 @@ The kit's `ctx.deliver` sends the batch and records the attempt before it sends.
 about the batch itself, such as 400 or 422, refuses it, and a payroll officer can try again. After a 429, a refused
 connection or an answer about the address, such as 401 or 404, nobody has the batch: it waits, and the next hourly run
 after that checks the time and sends it, ten times at most. A 5xx answer, a lost connection or a process that stops
-during the send may have exported it: the add-on asks `GET <address>/<batch ID>` instead of sending again. The payroll system answers 200 when it has the batch and 404 only when it never accepted it and
-will not accept it later. After a 404 the export counts as refused, and a payroll officer can try again. Until the
-payroll system answers, the page says that the export's answer was lost, and the hourly check asks again. It asks only
-at the address that the batch went to, because another system cannot say what the first one has. When an admin changes
-the address before the answer is there, the week stays open and goes to no other system. Save the first address again to
-let the add-on ask.
+during the send may have exported it: the add-on asks `GET <address>/<batch ID>` instead of sending again. The payroll
+system answers 200 when it has the batch and 404 only when it never accepted it and will not accept it later. After a
+404 the export counts as refused, and a payroll officer can try again. When time changed while the export was under way,
+the week is then reopened, as before any export. Until the payroll system answers, the page says that the export's
+answer was lost, and the hourly check asks again. It asks only at the address that the batch went to, because another
+system cannot say what the first one has. When an admin changes the address before the answer is there, the week stays
+open and goes to no other system. Save the first address again to let the add-on ask.
 
 Only `https` addresses on public hosts receive exports. Tests set `OUTSIDE_LOCAL_ORIGIN` to a loopback
 origin, which gets every export; never set it in production.

@@ -380,6 +380,62 @@ test("a payroll system that asks to wait gets the week later, with the time as i
   }
 });
 
+test("time that changes during a send that brings nothing reopens the week, and the new hours are exported once", async () => {
+  for (const fault of ["fail-before", "refuse", "wait"] as const) {
+    await using world = await lab();
+    await world.configure();
+    world.sink.faults.push(fault);
+    world.sink.during(() => lengthen(world));
+    await world.throughConfirm(WEEK);
+    await world.idle();
+    assert.equal((await world.period(WEEK))?.stage, "confirmed", fault);
+    // The payroll officer tries a refused export again at once, or the hourly check sends the one that waits.
+    if (fault === "refuse")
+      await world.act(PAYROLL, "/actions/retry", { period: WEEK });
+    else await world.hourly();
+    await world.idle();
+    assert.equal((await world.period(WEEK))?.stage, "changed", fault);
+    assert.equal(world.sink.commitsOf(WEEK), 0, fault);
+    await world.throughConfirm(WEEK);
+    await world.idle();
+    await world.hourly();
+    const exported = (await world.period(WEEK))!;
+    assert.equal(exported.stage, "exported", fault);
+    assert.equal(exported.changedAfterExport, undefined, fault);
+    assert.equal(world.sink.commitsOf(WEEK), 1, fault);
+    assert.equal(
+      world.sink.received.at(-1)?.lines.find(({ userId }) => userId === WORKER)
+        ?.seconds,
+      17 * 3600,
+      fault,
+    );
+  }
+});
+
+test("the lines tell two people with the same name apart, and the export keeps the plain name", async () => {
+  await using world = await lab();
+  const users = world.clock.state.users as unknown as {
+    id: string;
+    name: string;
+  }[];
+  for (const user of users)
+    if (user.id === WORKER || user.id === WORKER2) user.name = "Ana Horvat";
+  await world.configure();
+  await world.act(MANAGER, "/actions/prepare", { period: WEEK });
+  await world.idle();
+  const html = await (
+    await world.clock.sendComponent("/components/payroll", { user: MANAGER })
+  ).text();
+  assert.match(html, /Ana Horvat \(wes@example\.com\)<\/th><td>16\.00</);
+  assert.match(html, /Ana Horvat \(wren@example\.com\)<\/th><td>19\.00</);
+  await world.throughConfirm(OTHER_WEEK);
+  await world.idle();
+  assert.deepEqual(
+    world.sink.received[0]?.lines.map(({ name }) => name).toSorted(),
+    ["Ana Horvat", "Ana Horvat", "Mina Manager"],
+  );
+});
+
 /** Confirm a week, and stop the process while the payroll system keeps the batch and gives no answer. */
 async function stopWhileSending(world: Lab) {
   await world.configure();

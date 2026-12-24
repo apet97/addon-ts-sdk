@@ -31,8 +31,9 @@ const handler: ActionHandler<"components.rates.actions.use"> = async (ctx) => {
       ),
     ),
   );
+  const own = chosen.some(({ userId, shared }) => userId && !shared);
   return {
-    message: `The client's rate replaces ${chosen.length === 1 ? "this rate" : `these ${chosen.length} rates`}. ${await startRun(db, ctx.workspaceId, ctx.jobs)}`,
+    message: `The client's rate replaces ${chosen.length === 1 ? "this rate" : `these ${chosen.length} rates`}. ${await startRun(db, ctx.workspaceId, ctx.jobs)}${own ? " For a person who left, it waits until they are active again." : ""}`,
   };
 };
 export default handler;

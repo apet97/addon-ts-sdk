@@ -158,7 +158,7 @@
   {
     "bug": "an equal entry of the person gets a second one",
     "file": "src/lib/plan.ts",
-    "from": "inside(day) && takeEqual(fingerprint(entry))",
+    "from": "inside(day) && takeEqual(written)",
     "to": "inside(day) && takeEqual(day)"
   },
   {
@@ -268,5 +268,29 @@
     "file": "src/lib/store.ts",
     "from": "=> state === \"creating\" && now - changedAt < SENDING_MS;",
     "to": "=> state === \"creating\" && changedAt <= now;"
+  },
+  {
+    "bug": "the entry of a day off that moves to another day of the event",
+    "file": "src/lib/plan.ts",
+    "from": "rows.filter((row) => !off.has(placeOf(row))),",
+    "to": "rows,"
+  },
+  {
+    "bug": "a false reason for the end of an entry",
+    "file": "src/lib/plan.ts",
+    "from": "off.get(placeOf(place)) ??",
+    "to": "off.get(place.day) ??"
+  },
+  {
+    "bug": "an entry of the person that the page calls left out",
+    "file": "src/lib/plan.ts",
+    "from": "        origin,\n        written,\n        changedAt",
+    "to": "        origin,\n        written: \"\",\n        changedAt"
+  },
+  {
+    "bug": "a plan that does not name a task of a rule",
+    "file": "src/handlers/components.calendar.ts",
+    "from": "tasks.get(entry.taskId) ??",
+    "to": "tasks.get(entry.start) ??"
   }
 ]

@@ -20,7 +20,7 @@ export function database(db: SqlDatabase | undefined): SqlDatabase {
   return db;
 }
 
-/** What the add-on last read about a project. `movedAt` is 0 while it saw only one client. */
+/** What the add-on last read about a project. `movedAt` is when the project left a client, 0 for never. */
 export interface KnownProject {
   readonly name: string;
   readonly clientId: string;

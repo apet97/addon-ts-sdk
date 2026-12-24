@@ -111,8 +111,11 @@ export async function exportJob(ctx: Job) {
   const at = ctx.now();
   const result = await update(ctx.storage, start, (current) => {
     if (current?.export?.attempt !== attempt) return "stale";
+    // Nobody has the batch after all, so a change that came while it was sent is one before any export. Without the
+    // flag, the next look at the time finds it and reopens the week.
+    const kept: Period = { ...current, changedAfterExport: undefined };
     const refused = (reason: string): Period => ({
-      ...current,
+      ...kept,
       export: { attempt, status: "refused", reason, at },
       history: [
         ...current.history,
@@ -133,7 +136,7 @@ export async function exportJob(ctx: Job) {
         if (sent.until === null) return refused(sent.reason);
         if (sent.mayHaveArrived) return "sending";
         return {
-          ...current,
+          ...kept,
           export: { attempt, status: "queued", reason: sent.reason, at },
         };
       case "unknown":

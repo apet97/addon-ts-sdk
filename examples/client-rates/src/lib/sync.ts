@@ -70,7 +70,10 @@ const valueOf = (project: Project, userId: string) =>
   (userId === EVERYBODY ? project : memberOf(project, userId))?.hourlyRate
     ?.amount ?? 0;
 
-/** The project as it is now, and since when it belongs to its client. */
+/**
+ * The project as it is now, and when it last left a client. Hours without a client were nobody else's, so a project that
+ * gets its first client gives them to this one.
+ */
 function knownNow(
   project: Project,
   before: KnownProject | undefined,
@@ -81,7 +84,10 @@ function knownNow(
     name: project.name,
     clientId,
     archived: project.archived,
-    movedAt: !before ? 0 : before.clientId === clientId ? before.movedAt : now,
+    movedAt:
+      !before?.clientId || before.clientId === clientId
+        ? (before?.movedAt ?? 0)
+        : now,
   };
 }
 

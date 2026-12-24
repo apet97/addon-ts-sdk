@@ -7,11 +7,16 @@ type Slack = Context["actions.connect"]["outside"]["slack"];
 /** The name of the bot token in `ctx.secrets`. */
 export const TOKEN = "slackToken";
 
+/** The bot scopes that the add-on needs: to find a person by the email address, and to write to them. */
+export const SCOPES = ["chat:write", "users:read", "users:read.email"];
+
 /** What Slack says in the body. It answers 200 for a failure too. */
 interface Answer {
   readonly ok?: boolean;
   readonly error?: string;
   readonly user?: { readonly id?: string };
+  /** The scopes of the token, which Slack names in a header. */
+  readonly scopes?: readonly string[];
 }
 
 /** Ask Slack one thing. A failure comes back as `error`, whatever went wrong. */
@@ -24,7 +29,12 @@ export async function ask(
     const response = await slack.fetch(path, {
       headers: { authorization: `Bearer ${token}` },
     });
-    if (response.ok) return (await response.json()) as Answer;
+    const scopes = response.headers.get("x-oauth-scopes")?.split(/, */);
+    if (response.ok)
+      return {
+        ...((await response.json()) as Answer),
+        ...(scopes && { scopes }),
+      };
     await response.body?.cancel();
     return { ok: false, error: `HTTP ${response.status}` };
   } catch {

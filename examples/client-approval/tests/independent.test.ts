@@ -138,6 +138,7 @@ async function start(t: TestContext, entries: readonly Seed[]) {
 
   // The entries that a request covers: those of the period that had ended at the submission. A later entry is not in it.
   const covered = new Map<string, readonly string[]>();
+  const expensed = new Set<string>();
   const inside = ({ id, dateRange, owner }: Approval) => {
     let ids = covered.get(id);
     if (!ids) {
@@ -199,7 +200,9 @@ async function start(t: TestContext, entries: readonly Seed[]) {
               isLocked: false,
             };
           }),
-          expenses: [],
+          expenses: expensed.has(approvalRequest.id)
+            ? [{ id: "0000000000000000000000f1", total: 480_000 }]
+            : [],
         })),
       );
       const meanwhile = overlap;
@@ -315,6 +318,8 @@ async function start(t: TestContext, entries: readonly Seed[]) {
       return request;
     },
     /** The person submits the pending week again: the same request then also holds what ended since. */
+    /** The request also holds an expense, as one that names no type can. */
+    expense: ({ id }: Approval) => void expensed.add(id),
     submitAgain({ id }: Approval) {
       covered.delete(id);
     },
@@ -605,6 +610,61 @@ test("A manager decides in Clockify when a timesheet has time for no client or f
     );
   }
   assert.deepEqual(app.patches, []);
+});
+
+test("A manager decides in Clockify when a request also holds expenses, because no approver sees them", async (t) => {
+  const app = await start(t, BEN_ACME);
+  const ben = await app.submit(BEN);
+  const link = (await app.links())["Ben/Acme"];
+  // The expense joins the request after the approver opened the page.
+  await app.open(link);
+  app.expense(ben);
+  assert.match((await app.decide(link)).text, /not applied in Clockify/);
+  assert.match(
+    await app.status("Ben", "Acme"),
+    /Decision recorded, not applied.*expenses, which no approver sees/i,
+  );
+  assert.equal(ben.status.state, "PENDING");
+  assert.deepEqual(app.patches, []);
+});
+
+test("An approval counts and a link works after an admin clears the name of the approver", async (t) => {
+  for (const cleared of ["after", "before"]) {
+    const app = await start(t, BEN_WEEK);
+    const ben = await app.submit(BEN);
+    const links = await app.links();
+    const clear = () =>
+      app.post("/actions/save", { ["client-" + ACME]: "Jane" });
+    if (cleared === "before") await clear();
+    await app.answer(links["Ben/Beta"]);
+    if (cleared === "after") await clear();
+    await app.answer(links["Ben/Acme"]);
+    assert.equal(ben.status.state, "APPROVED", cleared);
+    assert.deepEqual(
+      app.patches.map(({ state }) => state),
+      ["APPROVED"],
+    );
+  }
+});
+
+test("The page says that lines are rounded when an entry has seconds", async (t) => {
+  const call = (minute: number): Seed => [
+    BEN,
+    SITE,
+    `2026-12-07T09:${minute}:00Z`,
+    `2026-12-07T09:${minute + 10}:20Z`,
+    "Call",
+  ];
+  const app = await start(t, [call(10), call(25), call(40)]);
+  await app.submit(BEN);
+  const { text } = await app.open((await app.links())["Ben/Acme"]);
+  assert.match(text, /Total: 0:31\. Each line is rounded on its own/);
+  const even = await start(t, BEN_ACME);
+  await even.submit(BEN);
+  assert.doesNotMatch(
+    (await even.open((await even.links())["Ben/Acme"])).text,
+    /rounded/,
+  );
 });
 
 test("An approval of time that changes afterwards does not count until the approver approves the new time", async (t) => {

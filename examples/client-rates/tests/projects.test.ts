@@ -171,7 +171,7 @@ test("a person who reaches a private project through a group gets no membership,
       false,
     );
   assert.deepEqual(await lab.rows(MISSING), [
-    ["Reached", "Other User", PRIVATE],
+    ["Reached", "Other User", PRIVATE, "Acme"],
   ]);
   await lab.user("POST", `/projects/${reached}/memberships`, {
     userIds: [lab.other],
@@ -208,7 +208,9 @@ test("a project that Clockify does not answer for stops no other one, and the pa
       ids.map((id) => lab.rate(id)),
       [0, 6000, 6000],
     );
-    assert.deepEqual(await lab.rows(MISSING), [["First", "Everybody", reason]]);
+    assert.deepEqual(await lab.rows(MISSING), [
+      ["First", "Everybody", reason, "Acme"],
+    ]);
     const page = await lab.clock.sendComponent("/components/rates");
     assert.match(await page.text(), /It did not reach every project\./);
     broken = "";
@@ -469,4 +471,87 @@ test("a removal leaves no row, and the rates stay in Clockify", async (t) => {
   await lab.clock.sendLifecycle("DELETED");
   for (const name of tables) assert.equal(await count(name), 0, name);
   assert.equal(lab.rate(project), 7000);
+});
+
+test("a project that gets its first client gives the typed day also to its earlier hours", async (t) => {
+  const lab = await startLab(t);
+  const acme = await lab.client("Acme");
+  const other = await lab.client("Other");
+  await lab.save(acme, 60, undefined, "2026-12-01");
+  const late = await lab.project("");
+  const left = await lab.project(other);
+  await lab.edit(left, { clientId: "" });
+  await lab.clock.advance(3_600_000);
+  await lab.edit(late, { clientId: acme });
+  await lab.edit(left, { clientId: acme });
+  /** The day of the last write to each project. */
+  const days = async () =>
+    Object.fromEntries(
+      (await lab.rows(LOG)).reverse().map((row) => [row[1], row[5]] as const),
+    );
+  const names = [late, left].map(
+    (id) => lab.state.projects.find((project) => project.id === id)!.name,
+  );
+  const [first, second] = names as [string, string];
+  assert.deepEqual(await days(), {
+    [first]: "2026-12-01",
+    // The hours before the project left the other client stay that client's.
+    [second]: "2026-12-16",
+  });
+  await lab.save(acme, 70, undefined, "2026-12-02");
+  assert.deepEqual(await days(), {
+    [first]: "2026-12-02",
+    [second]: "2026-12-16",
+  });
+});
+
+test("an allowed rate of a person who left waits, and the page and the answer say so", async (t) => {
+  const lab = await startLab(t);
+  const acme = await lab.client("Acme");
+  const id = await lab.project(acme, { name: "Open", isPublic: true });
+  await lab.save(acme, 80, lab.other);
+  await lab.setRate(id, lab.other, 9000);
+  await lab.hour();
+  leaves(lab.state.users, lab.other);
+  const button = await lab.use(`use-${id}-${lab.other}`);
+  assert.equal(
+    (await button.press()).body.message,
+    "The client's rate replaces this rate. The add-on writes to the projects now. For a person who left, it waits until they are active again.",
+  );
+  await lab.hour();
+  assert.equal(lab.rate(id, lab.other), 9000);
+  assert.equal(
+    (await lab.rows(HAND))[0]?.[5],
+    "The client's rate waits until the person is active again.",
+  );
+});
+
+test("the log and the missing rates tell projects with the same name of two clients apart", async (t) => {
+  let refused = "";
+  const lab = await startLab(t, {
+    transport: async (request, next) =>
+      refused && request.method === "PUT" && request.url.includes(refused)
+        ? Response.json({ message: "No.", code: 501 }, { status: 400 })
+        : next(request),
+  });
+  const acme = await lab.client("Acme");
+  const beta = await lab.client("Beta");
+  const site = await lab.project(acme, { name: "Website" });
+  refused = await lab.project(beta, { name: "Website" });
+  await lab.save(acme, 60);
+  await lab.save(beta, 90);
+  assert.deepEqual(
+    (await lab.rows(MISSING)).map(([name, , , client]) => [name, client]),
+    [["Website", "Beta"]],
+  );
+  refused = "";
+  await lab.hour();
+  const clients = async () =>
+    (await lab.rows(LOG)).map((row) => [row[1], row[4], row[6]]);
+  assert.deepEqual(await clients(), [
+    ["Website", "90.00 USD", "Beta"],
+    ["Website", "60.00 USD", "Acme"],
+  ]);
+  await lab.edit(site, { clientId: "" });
+  assert.deepEqual((await clients())[0], ["Website", "none", "none"]);
 });

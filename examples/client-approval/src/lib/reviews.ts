@@ -51,7 +51,7 @@ export const NOT_APPLIED: Readonly<
   Record<Exclude<Outcome, "waiting">, string>
 > = {
   partial:
-    "the timesheet has time that no approver checks: time for no client or for a client without an approver. Approve or reject the request in Clockify.",
+    "the timesheet has time that no approver checks: time for no client or for a client without an approver. Or it has expenses, which no approver sees. Approve or reject the request in Clockify.",
   unconfirmed: "Clockify did not confirm it. Check the request in Clockify.",
   forbidden:
     "the add-on has no permission to change approval requests. Approve or reject the request in Clockify.",
@@ -368,8 +368,8 @@ function outdated(item: Review, submission: Submission) {
  * Bring the reviews of one approval request in line with Clockify. For a pending request, supersede the reviews of
  * older submissions, end the reviews of clients without time in the timesheet, prepare a review for each named
  * approver, mark approvals whose entries changed, and apply the approvals when no client is left to wait for.
- * Otherwise close the reviews. Returns the pending submission, if any, and whether some of its time has no approver:
- * time for no client or for a client without one. `found` is the request as the caller already read it. Only a
+ * Otherwise close the reviews. Returns the pending submission, if any, and whether a part of it has no approver:
+ * expenses, or time for no client or for a client without one. `found` is the request as the caller already read it. Only a
  * `confirmed` read, which follows another one, ends a review, marks an approval as changed or applies the approvals.
  */
 export async function sync(
@@ -422,17 +422,24 @@ export async function sync(
     ),
   ]);
   const named = await approvers(db, workspaceId);
-  const partial = [...submission.clients].some(
-    (clientId) => clientId === null || !named.has(clientId),
-  );
   const submitted = sql(
     "SELECT * FROM reviews WHERE workspace_id = ? AND request_id = ? AND submitted_at = ?",
     [workspaceId, requestId, submittedAt],
   );
-  if (
-    !confirmed &&
-    decisive((await db.run(submitted)).map(review), submission, partial)
-  )
+  const before = (await db.run(submitted)).map(review);
+  // The settings can lose an approver after the link was made. The link still works, and an approval still counts.
+  const checked = new Set([
+    ...named.keys(),
+    ...before
+      .filter(({ phase }) => phase !== "stopped")
+      .map(({ clientId }) => clientId),
+  ]);
+  const partial =
+    submission.hasExpenses ||
+    [...submission.clients].some(
+      (clientId) => clientId === null || !checked.has(clientId),
+    );
+  if (!confirmed && decisive(before, submission, partial))
     return sync(ctx, requestId, ended, undefined, true);
   const present = [...submission.clients].filter((id) => id !== null);
   const removed = await audited(db, workspaceId, now, "removed", "", (op) =>

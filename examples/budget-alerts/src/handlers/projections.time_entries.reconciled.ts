@@ -1,6 +1,5 @@
 import { listAll } from "@apet97/clockify-addon-sdk/define";
 import { sql, type SqlDatabase } from "@apet97/clockify-addon-sdk/stores/sql";
-import { dayIn } from "@apet97/clockify115-sdk/dates";
 import { roundMinorUnits } from "@apet97/clockify115-sdk/domain";
 import { reportAmounts } from "@apet97/clockify115-sdk/report-query";
 import {
@@ -34,7 +33,10 @@ type Handler =
 type Context = Parameters<Handler>[0];
 type Detailed = Parameters<Context["clockify"]["reports"]["detailed"]>[0];
 
-/** The report's bounds of a period, as a clock in the zone shows them: up to the end of today, or of the period. */
+/**
+ * The report's bounds of a period, as a clock in the zone shows them: up to now, or to the end of the period. A report
+ * has the amounts of entries that are planned for later too, and those do not count yet.
+ */
 function bounds(
   { firstDay, nextDay, hour }: Period,
   timeZone: string,
@@ -42,14 +44,15 @@ function bounds(
 ) {
   const at = (day: string) =>
     `${day}T${String(hour).padStart(2, "0")}:00:00.000Z`;
-  const today = `${dayIn(now, timeZone)}T23:59:59.999Z`;
+  const clock = new Date(now).toLocaleString("sv-SE", { timeZone });
+  const present = `${clock.replace(" ", "T")}.999Z`;
   const last =
     nextDay === null
-      ? today
+      ? present
       : new Date(Date.parse(at(nextDay)) - 1).toISOString();
   return {
     dateRangeStart: at(firstDay),
-    dateRangeEnd: last < today ? last : today,
+    dateRangeEnd: last < present ? last : present,
   };
 }
 

@@ -16,9 +16,9 @@ in the person's zone, from the week start in the member profile. The list of peo
 them, so the add-on reads each profile. Where a profile names none, the week start of the workspace counts.
 
 **Submitted** is a timesheet that waits for approval or is approved. A rejected or withdrawn one is not submitted, and a
-request for expenses alone is no timesheet. Clockify's list of people has no joining date, so a person who began this
-week gets a reminder too. Clockify takes no timesheet without time or expenses, so a person who never tracks time gets
-one each Monday. An admin can switch such people off.
+request for expenses alone is no timesheet, also when Clockify calls it one for time and expenses. Clockify's list of
+people has no joining date, so a person who began this week gets a reminder too. Clockify takes no timesheet without
+time or expenses, so a person who never tracks time gets one each Monday. An admin can switch such people off.
 
 **A day off** is a holiday of the person, a day that is no working day in the profile, or approved time off for the
 whole working day. The two halves are a day; half a day or some hours are not. The same hours in two requests count
@@ -108,7 +108,7 @@ workspace on the STANDARD plan or higher that uses approval.
    `wrangler.toml`. Keep that file, because the next deploy needs both. The Worker makes its tables at the first
    request.
 5. Install the add-on in Clockify with the manifest URL that the command printed last. Open **Time off**, then
-   **Reminders**, type the bot token, and select **Test and save**.
+   **Reminders**, type the bot token, and select **Test and save**. When the app lacks a scope, the form names it.
 
 The cron trigger in `wrangler.toml` starts the job. When the job never ran, is late or failed, the tab says so. Then
 `wrangler tail approval-nudges` shows the log.

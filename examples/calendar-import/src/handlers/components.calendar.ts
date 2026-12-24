@@ -51,8 +51,16 @@ const tagNames = ({ tags }: Settings, ids: readonly string[]) =>
     .map((id) => tags.get(id)?.name ?? "An archived or deleted tag")
     .join(", ");
 
+/** The names of the tasks that the rules name, by ID. The page reads no other task. */
+const taskNames = (rules: readonly Rule[]) =>
+  new Map(rules.flatMap(({ task }) => (task ? [[task.id, task.name]] : [])));
+
 /** An entry in one line, in the time zone of the person. */
-function entryText(settings: Settings, entry: Content) {
+function entryText(
+  settings: Settings,
+  tasks: ReadonlyMap<string, string>,
+  entry: Content,
+) {
   const at = (instant: string) =>
     new Date(instant).toLocaleString("sv-SE", {
       timeZone: settings.timeZone,
@@ -67,12 +75,18 @@ function entryText(settings: Settings, entry: Content) {
     `${start}–${sameDay ? end.slice(11) : end}`,
     entry.description,
     projectName(settings, entry.projectId),
+    ...(entry.taskId
+      ? [
+          `Task: ${tasks.get(entry.taskId) ?? "one that is in none of your rules"}`,
+        ]
+      : []),
     ...(tags ? [tags] : []),
   ].join(" · ");
 }
 
 function linesTable(
   settings: Settings,
+  tasks: ReadonlyMap<string, string>,
   { from, to, lines }: Plan,
   refusals: Readonly<Record<string, string>>,
 ) {
@@ -89,12 +103,14 @@ function linesTable(
       { label: "Event", value: ({ title }) => title },
       {
         label: "Entry now",
-        value: ({ before }) => before && entryText(settings, before),
+        value: ({ before }) => before && entryText(settings, tasks, before),
       },
       {
         label: "Entry after",
         value: ({ write, after }) =>
-          write === "delete" ? "Deleted" : after && entryText(settings, after),
+          write === "delete"
+            ? "Deleted"
+            : after && entryText(settings, tasks, after),
       },
       {
         label: "What happens",
@@ -230,6 +246,7 @@ const handler: ComponentHandler<"components.calendar"> = async (ctx) => {
   const { day, span } = parseQuery(fields, ctx.request.query);
   const connected =
     (await ctx.secrets.get(addressOf(ctx.userId))) !== undefined;
+  const rules = await readRules(ownerOf(ctx));
   const body: Html[] = [];
   if (connected) {
     body.push(
@@ -248,7 +265,7 @@ const handler: ComponentHandler<"components.calendar"> = async (ctx) => {
       if (plan) {
         body.push(
           html`<p>Times are in ${plan.timeZone}.</p>`,
-          linesTable(settings, plan, refusals?.value ?? {}),
+          linesTable(settings, taskNames(rules), plan, refusals?.value ?? {}),
         );
         const writes = plan.lines.filter(
           ({ write, problem }) => write && !problem,
@@ -296,7 +313,7 @@ const handler: ComponentHandler<"components.calendar"> = async (ctx) => {
         events. An admin cannot see them.
       </p>`,
     );
-  body.push(...rulesPart(settings, await readRules(ownerOf(ctx))));
+  body.push(...rulesPart(settings, rules));
   body.push(
     html`<h2>Your calendar</h2>`,
     form({

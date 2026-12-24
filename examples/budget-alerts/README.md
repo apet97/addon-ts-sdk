@@ -32,7 +32,8 @@ After each change, the add-on evaluates the time budgets of the projects that th
 each crossing from the stored entries, never from a payload, so a late delivery of an older version raises no alert.
 
 **Recompute.** After the hourly job corrected the copy, it reads the budgets of the projects and the money totals of
-each budget period from the detailed report, and evaluates every budget.
+each budget period from the detailed report, up to the present minute, and evaluates every budget. The tab shows when
+the last recompute succeeded. After two hours without one, it says that the use can be old.
 
 **Ended periods.** The use of a period can still change after its end: someone adds an entry for last week on Monday, a
 timer runs over the end, or the event of a change never came. A webhook evaluates only the period that runs. The next
