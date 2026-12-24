@@ -1406,7 +1406,8 @@ test("Each person sees and imports only their own calendar, and nobody else read
     "The rows of the member were read.",
   );
   assert.doesNotMatch(
-    kept.join("\n"),
+    // Encrypted text is random, so it can hold a short word such as "golf" by chance.
+    kept.join("\n").replace(/enc:v2::[\w+/=:-]+/g, "encrypted"),
     /doctor|golf|meeting|secret-\d|calendar\.example\.com/i,
   );
 });
