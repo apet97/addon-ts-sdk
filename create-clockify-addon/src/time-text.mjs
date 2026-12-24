@@ -1,3 +1,4 @@
+import { textReader } from "./code-texts.mjs";
 import { client, packageAround, sdk } from "./compile.mjs";
 import { bare, memberName, returned } from "./syntax.mjs";
 
@@ -32,6 +33,26 @@ export function timeText(ts, checker) {
     Boolean(
       symbol && textMember.test(symbol.name) && symbol.declarations?.some(ours),
     );
+  const { stepsOf } = textReader({ ts, checker, own: () => true });
+  /** Whether a step surely runs after a use of its variable: it stands behind it, and no loop comes back to the use. */
+  const isLater = (step, use) =>
+    step.pos >= use.end &&
+    ts.findAncestor(step, ts.isFunctionLike) ===
+      ts.findAncestor(use, ts.isFunctionLike) &&
+    !ts.findAncestor(
+      step,
+      (node) =>
+        ts.isIterationStatement(node, false) &&
+        node.pos <= use.pos &&
+        use.end <= node.end,
+    );
+  /** Whether a variable that held a time still holds one after a step. */
+  const keepsTime = ({ operatorToken, right }, seen) =>
+    [
+      ts.SyntaxKind.QuestionQuestionEqualsToken,
+      ts.SyntaxKind.BarBarEqualsToken,
+    ].includes(operatorToken.kind) ||
+    (operatorToken.kind === ts.SyntaxKind.EqualsToken && isTime(right, seen));
   function isTime(input, seen = new Set()) {
     const node = bare(ts, input);
     if (seen.has(node) || !isText(node)) return false;
@@ -68,16 +89,22 @@ export function timeText(ts, checker) {
       symbol = checker.getAliasedSymbol(symbol);
     const declaration = symbol?.valueDeclaration;
     if (!declaration) return false;
-    if (ts.isBindingElement(declaration))
-      return isMember(
-        checker
-          .getTypeAtLocation(declaration.parent)
-          .getProperty(
-            (declaration.propertyName ?? declaration.name).getText(),
-          ),
-      );
+    const before = [...seen];
+    const starts = ts.isBindingElement(declaration)
+      ? isMember(
+          checker
+            .getTypeAtLocation(declaration.parent)
+            .getProperty(
+              (declaration.propertyName ?? declaration.name).getText(),
+            ),
+        )
+      : ts.isVariableDeclaration(declaration) && any([declaration.initializer]);
+    // No comment accepts the finding, so a step that can give another text ends it.
     return (
-      ts.isVariableDeclaration(declaration) && any([declaration.initializer])
+      starts &&
+      stepsOf(declaration).every(
+        (step) => isLater(step, node) || keepsTime(step, new Set(before)),
+      )
     );
   }
   return (node) => {

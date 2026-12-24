@@ -783,6 +783,8 @@ export default handler;
         "  const open = ctx.now() >= Number(ctx.days(day).start);",
         "  const open = 0 < +dayIn(ctx.now(), zone);",
         "  const open = 0 < +new Date(ctx.now()).toISOString();",
+        "  let from = opening(15);\n  if (zone) from = opening(16);\n  const open = ctx.now() >= +from;",
+        '  let from = opening(15);\n  const open = ctx.now() >= +from;\n  from = "20261204";\n  void from;',
       ]) {
         const codes = (await report(body)).findings.map(({ code }) => code);
         if (codes.join() !== "E_TIME_TEXT") missed.push(body);
@@ -802,7 +804,23 @@ export default handler;
   it(
     "accepts a parsed time, a part of a day and the number in another text",
     async () => {
-      const { findings } = await report(`  const open = [
+      const { findings } = await report(`  let compact = dayIn(ctx.now(), zone);
+  compact = compact.replaceAll("-", "");
+  let hour = new Date(ctx.now()).toISOString();
+  hour = hour.slice(11, 13);
+  let { start } = localPeriod(day, { timeZone: zone });
+  start = start.slice(11, 13);
+  const parts: number[] = [];
+  let rest = opening(15);
+  while (rest) {
+    if (parts.length) parts.push(Number(rest));
+    rest = rest.slice(11, 13);
+  }
+  const open = [
+    Number(compact),
+    Number(hour),
+    Number(start),
+    parts.length,
     ctx.now() >= Date.parse(clockHourIn(day, 15, zone)),
     +new Date(opening(15)),
     Number(dayIn(ctx.now(), zone).slice(0, 4)),

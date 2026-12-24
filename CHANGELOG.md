@@ -1008,7 +1008,8 @@ answers`.
 - `create-clockify-addon --check` refuses a time that is text and becomes a number with `+` or `Number`, such as
   `ctx.now() < +clockHourIn(day, 15, zone)`, with `E_TIME_TEXT`. The type check accepts it, the result is `NaN`, and each
   comparison with it is false. `propose` refuses it in `workflow/invariants.ts`, where such a rule never fails.
-  Migration: write `Date.parse(text)`.
+  Migration: write `Date.parse(text)`. A variable that gets another text before the use, as in
+  `let hour = start; hour = hour.slice(11, 13); Number(hour)`, is no finding.
 - `ctx.storage.put` takes a value whose type is an `interface`. Before, TypeScript refused it as
   `JsonValue`, and its message did not name the way out. A Date, a function or `undefined` in the value is refused as before.
 - `--workflow propose` lists the open questions in two groups: those for the requester, and those with a usual value that
