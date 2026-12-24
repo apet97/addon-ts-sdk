@@ -19,7 +19,7 @@ Only the page handler draws the page. An action stores its result. When it succe
 - **Check the person.** Clockify checks the `ctx.clockify` calls of an action. It does not check your tables or what a job does. Compare the person with `ctx.userId`, use `isAdmin(ctx)`, or set `accessLevel` to `ADMINS`. When every member can do it, say why in `forOthers` of the action. `npm run ready` calls each action as a plain member with the ID of another person's record, and refuses a change to it (`actions.access`).
 - A page must call each action, or `npm run verify` refuses it (`E_ACTION_UNREACHABLE`). Draw a form with its path. When only a caller outside the pages uses it, name that caller in `calledBy` of the action. The proposal shows it.
 - A `table` or `list` without `total` must get all rows. `verify` refuses rows from `.slice(0, …)`, an SQL `LIMIT` or the first page of `ctx.storage.list` (`E_ROWS_CUT`).
-- Set `required: true` on a field that the `body` of the action declares without `?` (`E_FIELD_EMPTY`).
+- Set `required: true` on a field that the `body` of the action declares without `?` (`E_FIELD_EMPTY`). The page does not send a `readOnly` field: use `hidden()` for a value that nobody changes.
 - Ask for a day with `date()`, never with a text field that says `YYYY-MM-DD` (`E_DATE_TYPED`).
 
 ## What to write

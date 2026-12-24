@@ -8,6 +8,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Breaking
 
+- `--check` and `--ready` find mistakes that they passed before, so a green add-on can fail: see the entries about
+  `E_OUTSIDE_ADDRESS`, `E_CALL_UNFOLLOWED`, `E_PARTIAL_UPDATE`, `E_BARE_WRITE`, `E_FIELD_EMPTY`, `actions.access` and
+  `input.wrong` under "Fixed". Each message says what to change.
 - `create-clockify-addon` has one generator. The first command of its README made a project without a spec, tests, a scope
   check or `verify`, so whoever took it worked without the checks of this kit. `create-clockify-addon <directory>` alone,
   or with `--runtime`, `--features`, `--schema-version` or `--plan`, now makes nothing and shows the two ways to start:

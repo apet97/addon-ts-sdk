@@ -238,7 +238,8 @@ shows the new state. The generated page draws a form for each other action.
 only a caller outside the pages uses the action, name that caller in `calledBy`
 of the action in the spec. The proposal shows it. `--check` reports `E_FIELD_EMPTY`
 for a form field that a person may leave empty when the `body` of its action refuses
-an empty one: declare `string?`, or give the field `required: true`. It reports
+an empty one: declare `string?`, or give the field `required: true`. The page does
+not send a `readOnly` field at all: use `hidden()` for a value that nobody changes. It reports
 `E_DATE_TYPED` for a text field that asks for a day as YYYY-MM-DD: use `date()`. It reports
 `E_BODY_UNDECLARED` when the form of an action has a field that the `body` in the
 spec does not declare: the kit drops such a field. A form with a `secret` field
@@ -354,7 +355,7 @@ derive the exact sorted set from all handlers. If supplied, it must match.
 | `E_WEBHOOK_MODE`                                   | Remove `mode: "once"`. The event can repeat an earlier body for a new change. Read the record again in the handler.                                                                                                                                                                     |
 | `E_SCOPE_MISSING`, `E_SCOPE_UNUSED`                | Add the scope required by the named operation or remove the unused scope.                                                                                                                                                                                                               |
 | `E_SCOPE_CHECK_UNAVAILABLE`                        | The check cannot read the handlers: `typescript` is missing, or it cannot resolve the kit or the client from `src`. Run `npm install` in the project.                                                                                                                                   |
-| `E_CALL_UNFOLLOWED`                                | The check cannot see which resource the code uses. Write it by its name in a direct call of the function, or pass `ctx.clockify`.                                                                                                                                                       |
+| `E_CALL_UNFOLLOWED`                                | The check cannot see which resource the code uses. Write it by its name in a direct call of the function, or pass `ctx.clockify`. A type of your own for a place that gets the client must be the type of `ctx.clockify`.                                                               |
 | `E_CALL_DYNAMIC`                                   | A handler picks a Clockify operation by a computed name. Call each operation by its name, so that the check can prove the scopes.                                                                                                                                                       |
 | `E_RAW_TIME_WINDOW`                                | Read time entries with the helper the message names. Clockify reads a direct call's `start` and `end` on the caller's clock.                                                                                                                                                            |
 | `E_DECISION_CONTRADICTED`                          | The code shows another reading than `decisions` in the spec records. Change the code, or change the decision and get a new approval.                                                                                                                                                    |
