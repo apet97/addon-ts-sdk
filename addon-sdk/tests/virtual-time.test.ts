@@ -10,7 +10,13 @@ import { describe, expect, it } from "vitest";
 import { defineAddon, job, json, writeOnce } from "../src/define";
 import { createSqliteDatabase } from "../src/stores/sqlite";
 import { sql } from "../src/stores/sql";
-import { checkInvariants, formatInvariantReport, type InvariantWorld } from "../src/testing";
+import {
+  checkInvariants,
+  formatInvariantReport,
+  outsideReceiver,
+  type InvariantWorld,
+  type OutsideReceiver,
+} from "../src/testing";
 import { bareWorld } from "./bare-world";
 import { databaseOn, virtualTime, type DrivenClock } from "../src/testing/virtual-time";
 
@@ -43,6 +49,88 @@ function clockAt(start = START) {
   };
   return clock;
 }
+
+// First in this file: a timer that another test leaves behind is work, and then the clock takes more care.
+describe("the real time of a wait", { timeout: 20_000 }, () => {
+  it("is nothing for a long wait while the process does nothing else", async () => {
+    const time = await virtualTime(clockAt());
+    const began = performance.now();
+    for (let hour = 0; hour < 200; hour++) await time.sleep(3_600_000);
+    time.close();
+    // A pause of 50 ms before each would take 10 seconds.
+    expect(performance.now() - began).toBeLessThan(2_500);
+  });
+
+  it.each<[string, () => Promise<unknown>]>([
+    ["a timer", () => delay(25)],
+    ["a file", () => readFile("package.json")],
+    ["a hash", () => crypto.subtle.digest("SHA-256", new Uint8Array(5_000_000))],
+    ["a child process", () => promisify(execFile)("true")],
+  ])("lets %s that started on no clock end first", async (_, start) => {
+    const time = await virtualTime(clockAt());
+    const order: string[] = [];
+    await Promise.all([
+      start().then(() => order.push("work")),
+      time.sleep(3_600_000).then(() => order.push("wait")),
+    ]);
+    time.close();
+    expect(order).toEqual(["work", "wait"]);
+  });
+
+  /** Call a service on the clock, with the kit's deadline for a send. */
+  async function call(answer: OutsideReceiver["answer"]) {
+    const time = await virtualTime(clockAt());
+    await using service = await outsideReceiver(undefined);
+    service.answer = answer;
+    const send = () =>
+      fetch(service.origin, { method: "POST", signal: AbortSignal.timeout(10_000) }).then(
+        ({ status }) => status,
+        (error: Error) => error.name,
+      );
+    const began = performance.now();
+    const result = await time.run(send);
+    const spent = performance.now() - began;
+    const passed = time.now() - START;
+    // A call that has ended changes nothing for the next one.
+    service.answer = () => delay(100).then(() => 201);
+    const next = await time.run(send);
+    time.close();
+    return { result, passed, next, spent };
+  }
+
+  it.each<[string, OutsideReceiver["answer"]]>([
+    ["never answers", () => "no-answer"],
+    ["waits for the test", () => new Promise<never>(() => undefined)],
+  ])("is short for the deadline of a call when the service %s", async (_, answer) => {
+    const { spent, ...rest } = await call(answer);
+    expect(rest).toEqual({ result: "TimeoutError", passed: 10_000, next: 201 });
+    expect(spent).toBeLessThan(3_000);
+  });
+
+  it.each<[string, () => Promise<unknown>]>([
+    ["a timer", () => delay(300)],
+    [
+      "a child process",
+      () => promisify(execFile)(process.execPath, ["-e", "setTimeout(() => {}, 200)"]),
+    ],
+    [
+      "a key derivation",
+      () =>
+        new Promise((done) => scrypt("secret", "salt", 32, { N: 65_536, maxmem: 2 ** 27 }, done)),
+    ],
+    [
+      "another service",
+      async () => {
+        await using other = await outsideReceiver(undefined);
+        other.answer = () => delay(200).then(() => 200);
+        await fetch(other.origin);
+      },
+    ],
+  ])("is what the answer of a service needs that waits for %s", async (_, prepare) => {
+    const { spent: _spent, ...rest } = await call(() => prepare().then(() => 200));
+    expect(rest).toEqual({ result: 200, passed: 0, next: 201 });
+  });
+});
 
 describe("virtual time", { timeout: 20_000 }, () => {
   /**

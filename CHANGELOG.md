@@ -314,6 +314,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Changed
 
+- The clock of `checkInvariants` and `openTwin` waits less real time. It paused 50 ms before each wait of 5 s
+  or more, also when the process had no other work. When a stand-in for an outside service held a call, the clock waited
+  for the deadline of the call in real time. Now it pauses only for work that it cannot see, and it jumps to the deadline
+  of a held call. The add-on sees the same times as before.
 - `workflow/PROPOSAL.md` of an add-on without tables no longer says "Stored tables: none". It says that handlers can keep
   data in `ctx.storage` and `ctx.secrets`. The risk of an add-on that follows time entries without a job names the
   documented repeats of a refused delivery: at most four, the last one 72 hours later. Before, it said 24 hours. An
