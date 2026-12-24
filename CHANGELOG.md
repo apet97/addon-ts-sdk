@@ -740,6 +740,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- The bar with the result of an action no longer hides the control that has the keyboard's focus. It stays at the lower edge
+  of the page, and the browser took a control behind it for visible. `pageStyle` now keeps that strip free while the bar
+  has text.
 - The page script no longer sets `aria-busy` on a form that waits for its answer. "Working…" stands inside that form, and
   a screen reader may hold back the text of a busy element, so a person could hear nothing during a long action.
 - The step in the `workflow/invariants.ts` that `create-clockify-addon` writes returns when nobody is free. It acted

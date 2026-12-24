@@ -961,6 +961,7 @@ input:not([type="checkbox"],[type="radio"]),select,textarea{box-sizing:border-bo
 table{border-collapse:collapse;width:100%}
 caption{padding:0 0 4px;font-weight:500;text-align:start}
 th,td{padding:4px 8px;border-bottom:1px solid light-dark(#ddd,#3a3f44);text-align:start;vertical-align:top;max-width:min(24em,60vw)}
+:root:has([data-notice]:not(:empty)){scroll-padding-bottom:11em}
 td button{margin-top:0}
 nav{display:flex;flex-wrap:wrap;align-items:center;gap:0 8px}
 `;
