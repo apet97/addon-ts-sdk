@@ -33,6 +33,7 @@ Clockify itself protects this time, so an add-on that changes or deletes entries
 - `isLocked` of an entry shows a locked one before the click. No field shows an approved one, so a page cannot leave out its button.
 - A week that is only submitted can still be changed.
 - Nobody has measured whether Clockify refuses the owner's deletion of an approved entry. An add-on that deletes entries for others, or in a job, reads `approvals.list` first.
+- For a rule, a step of `checkInvariants` makes such time: `await world.approve(userId, at)` approves the person's week with that instant, and `world.lock(until)` sets the lock date. Both return `false` where the world cannot have it, such as on the plan FREE. Setting `isLocked` of an entry changes nothing.
 
 ## Read and write Clockify
 
