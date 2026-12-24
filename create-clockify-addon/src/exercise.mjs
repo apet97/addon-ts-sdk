@@ -1061,6 +1061,7 @@ export function createExercise(options) {
       id: id.replace(/^links\./, ""),
       path: link.path,
       feed: descriptor.feed,
+      submit: Boolean(descriptor.submit),
       uses,
     }));
     // A link can end when its form is sent, and later in the run each one has.

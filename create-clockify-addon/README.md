@@ -663,8 +663,10 @@ that a tool can read. The checks are:
   the page. A link page or a form that answers HTTP 500 fails, and so does a feed
   with a calendar (`text/calendar`) in which two events have the same `UID` or one
   ends before it starts. A link page to which
-  the run made no link is a warning, because nothing shows that it opens. An add-on
-  without `links` has no such line.
+  the run made no link is a warning, because nothing shows that it opens. So is a
+  link with `feed` and `submit` whose call no test of the project sent with success:
+  the check cannot know what the other system writes. An add-on without `links` has
+  no such line.
 - `names.escaped`: in the emulator, the name of each client, project, task and
   person and the description of each time entry end with `&lt;b&gt;"Avalon's"`. A
   page, a link page or an HTML message to an outside service that turns this into

@@ -2,6 +2,7 @@ import { mkdtemp, readFile, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cleanupCheck } from "./cleanup.mjs";
+import { linksCheck } from "./link-pages.mjs";
 import { removeFolder } from "./project-tools.mjs";
 import { routesCheck } from "./tested-routes.mjs";
 import { listsCheck } from "./traffic.mjs";
@@ -24,6 +25,7 @@ const judges = {
   "work.seen": workSeen,
   "lists.complete": listsCheck,
   "lifecycle.cleanup": cleanupCheck,
+  "links.open": linksCheck,
 };
 
 /** What the tests showed, by kind, from the lines of watch-tests.mjs. A test may still be writing the last line. */

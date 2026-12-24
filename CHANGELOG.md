@@ -1786,6 +1786,8 @@ run local:new`. Before, it named an `npx` command for packages that npm does not
   and a `// running-timers: <reason>` comment accepts a clock that no total takes, as in a warning about a long timer.
 - A `type` of the add-on's own data, such as the lines of a message, no longer stands for the check that leaves breaks and
   time off out of the rows of a detailed report. Only the `type` of a row does.
+- `links.open` of `--ready` warns about a link with `feed` and `submit` when no test of the project sent it a call with
+  success. Before, it passed an incoming call that always answered 500.
 - `actions.access` of `--ready` no longer passes an action that it could not try. An action whose declared body refused
   every value is a warning. A handler that reads `ctx.request.body`, or gives `ctx` to a function of the project, is tried
   with the forms of the pages, as one that reads `ctx.body`. Such an add-on passed although a plain member could change the

@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { openLinks } from "../../create-clockify-addon/src/link-pages.mjs";
+import { linksCheck, openLinks } from "../../create-clockify-addon/src/link-pages.mjs";
 
 /** The verdict about a feed that answers with these events. */
 const feedOf = async (...events: string[][]) => {
@@ -34,6 +34,34 @@ it("fails a calendar whose events replace each other or end before they start", 
   const backwards = await feedOf(["UID:a", "DTSTART:20261221T140000Z", "DTEND:20261221T090000Z"]);
   expect(backwards.status).toBe("fail");
   expect(backwards.message).toContain("ends before it starts");
+});
+
+it("warns about a feed that takes calls until a test of the project sent one with success", async () => {
+  const path = "/links/deals";
+  const link = { id: "deals", path, feed: true };
+  const visitor = {
+    workspaceId: "w",
+    header: "x-link",
+    ask: async () => ({ response: Response.json({ ok: true }), text: "", broke: false }),
+  } as never;
+  const made = new Map([["deals", { id: "deals", workspaceId: "w", credential: "key" }]]);
+  const check = await openLinks([{ ...link, submit: true }], made, visitor);
+  expect(check).toMatchObject({
+    status: "warn",
+    message: expect.stringMatching(
+      /cannot know what the sender writes: POST \/links\/deals\. .*twin\.open/,
+    ),
+  });
+  const after = (method: string) =>
+    linksCheck(check.found, { route: [{ test: "deals.test.ts", method, path }] });
+  expect(after("GET")).toMatchObject({ status: "warn" });
+  expect(after("POST")).toEqual({
+    id: "links.open",
+    status: "pass",
+    message:
+      "Each link page opens for a person who has only the link. Your own tests show the calls of another system.",
+  });
+  expect(await openLinks([link], made, visitor)).toMatchObject({ status: "pass" });
 });
 
 it("passes a calendar with a changed date of a series and with times in two zones", async () => {

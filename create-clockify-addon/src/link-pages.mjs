@@ -1,4 +1,5 @@
 import { pageUse } from "./page-use.mjs";
+import { routesShown } from "./tested-routes.mjs";
 import { verdict } from "./verdict.mjs";
 
 /** What the SDK gives its codec as the context of a link. */
@@ -152,8 +153,8 @@ async function openLink(link, { header, world, origin, ask }) {
  * Open the links that the add-on made as the person who got them does, with the link and without a login, and fill in the
  * form that a link page shows.
  *
- * `links` holds the link slots of the plan, each with its `path` and whether it is a `feed`, and `made` the links of this
- * run. `visitor` has the `workspaceId` of the links to open, the name of the `header` that carries a link, the `origin` of the add-on, what the person knows
+ * `links` holds the link slots of the plan, each with its `path`, whether it is a `feed` and whether it has a `submit`, and
+ * `made` the links of this run. `visitor` has the `workspaceId` of the links to open, the name of the `header` that carries a link, the `origin` of the add-on, what the person knows
  * (`world`), and `ask(label, path, init)`, which sends a request of a stranger and returns the `response`, a `text` about
  * it, and whether the add-on `broke`.
  */
@@ -162,6 +163,10 @@ export async function openLinks(links, made, visitor) {
   const warnings = [];
   const unseen = [];
   const forms = [];
+  /** The feeds that take a call. Only the sender knows what it writes, so this run sends none. */
+  const calls = links
+    .filter(({ feed, submit }) => feed && submit)
+    .map(({ path }) => ({ method: "POST", path }));
   for (const { id, path, feed } of links) {
     const newest = newestLinks(made, id, visitor.workspaceId);
     if (!newest.length) unseen.push(id);
@@ -174,16 +179,33 @@ export async function openLinks(links, made, visitor) {
     else if (last?.refused) warnings.push(last.refused);
     if (last?.taken) forms.push(id);
   }
-  return verdict("links.open", {
-    failures,
-    failed:
-      "These links break or give a wrong calendar for a person who opens them without a login:",
-    warnings,
-    warned:
-      "These links refused a person without a login, right after the add-on made them:",
-    unseen: unseen.length
-      ? `The add-on made no link to these pages in this run, so nothing shows that they open: ${unseen.join(", ")}. Open one in a test of your own.`
-      : undefined,
-    passed: `Each link page opens for a person who has only the link${forms.length ? `, and takes its form (${forms.join(", ")})` : ""}.`,
-  });
+  return linksCheck({ failures, warnings, unseen, forms, calls });
+}
+
+/** The verdict about the links. A test of the project can show that a feed takes the call of its sender. */
+export function linksCheck(found, tests) {
+  const { failures, warnings, unseen, forms, calls } = found;
+  const shown = routesShown(tests?.route ?? [], calls);
+  const untried = calls
+    .map(({ method, path }) => `${method} ${path}`)
+    .filter((name) => !shown.has(name));
+  const open = [
+    unseen.length &&
+      `The add-on made no link to these pages in this run, so nothing shows that they open: ${unseen.join(", ")}. Open one in a test of your own.`,
+    untried.length &&
+      `Nothing shows that the add-on takes these calls of another system, because this check cannot know what the sender writes: ${untried.join(", ")}. Send one in a test of your own, with twin.open(url, body), and check the answer.`,
+  ].filter(Boolean);
+  return {
+    ...verdict("links.open", {
+      failures,
+      failed:
+        "These links break or give a wrong calendar for a person who opens them without a login:",
+      warnings,
+      warned:
+        "These links refused a person without a login, right after the add-on made them:",
+      unseen: open.join(" ") || undefined,
+      passed: `Each link page opens for a person who has only the link${forms.length ? `, and takes its form (${forms.join(", ")})` : ""}${calls.length ? ". Your own tests show the calls of another system" : ""}.`,
+    }),
+    ...(untried.length && { found }),
+  };
 }
