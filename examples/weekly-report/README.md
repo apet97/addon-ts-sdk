@@ -11,6 +11,8 @@ each user. It keeps the reports on an admin page and can send each one, signed, 
 - **Report.** A job runs every hour. When a week is due, it reads the detailed report of that week and stores the
   result once. A later change in Clockify does not change a stored report.
 - **Page.** It shows the newest 52 weeks, and the projects and users of the newest report.
+- **Stored.** It keeps the newest 104 reports, with the time and the amount of each user, and deletes older ones. An
+  uninstall deletes all of them.
 - **Delivery.** It posts each report as JSON, with an `x-weekly-report-id` header and an `x-weekly-report-signature`
   header of `t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<body>">`. The ID is the same in each send of one report.
 
