@@ -751,6 +751,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - An `onError` that rejects no longer stops a Node add-on. An alert to a service that was down was an unhandled
   rejection, which ends the process. Now one redacted line has the error and the reason why `onError` failed. The same
   line comes when `onError` throws, where nothing was logged before.
+- When a view, an action, a link or its form fails in the add-on itself after a write or a started job, the answer says
+  so: "The add-on failed before it finished. 1 change is already saved in Clockify. Check Clockify before you try again."
+  It was a bare 500, and the page asked the person to try again, which can make the record twice.
 - The step in the `workflow/invariants.ts` that `create-clockify-addon` writes returns when nobody is free. It acted
   as the installing user then.
 - The guide says that a job of the installation runs after `startTwin` has returned, and that `twin.addPerson` sends

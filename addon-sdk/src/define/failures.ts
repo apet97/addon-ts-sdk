@@ -187,7 +187,8 @@ export const failedPage = (
 
 /**
  * Answer a Clockify failure that a page, view, action, link or feed handler lets through. An error that is not
- * Clockify's is thrown again, except for a page, where a person would read "Internal Server Error".
+ * Clockify's is thrown again, with two exceptions: a page, where a person would read "Internal Server Error", and a
+ * request that changed something already, because its answer must say so.
  *
  * A failure that passes by itself answers 503 with `Retry-After`, so that a machine caller tries again. Every other
  * one answers a status without `Retry-After`: 400 with Clockify's message for a write that the client did not send,
@@ -212,14 +213,15 @@ export async function answerFailure(
     reply = { status: 404, message: "Clockify has no record with that ID." };
   } else {
     const failure = await clockifyFailure(error);
-    if (!failure && !reader.page) throw error;
+    if (!failure && !reader.page && !check) throw error;
     reportAddonError(onError, error, { source: "router", request });
     reply = failure
       ? answer(failure, !check, reader)
       : {
           status: SERVER_ERROR,
-          message:
-            "The add-on could not show this page. Open it again later. If it fails again, tell the add-on developer.",
+          message: reader.page
+            ? "The add-on could not show this page. Open it again later. If it fails again, tell the add-on developer."
+            : "The add-on failed before it finished.",
         };
     check = done(writes, failure && asked(failure));
   }
