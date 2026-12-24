@@ -123,7 +123,10 @@ function watchedFetch(now, send = globalThis.fetch) {
 const serviceHeader = "x-addon-outside-service";
 /** The fetch that notes the messages to outside services. The kit takes the global one when an add-on starts. */
 let outsideFetch;
+/** The clock of the add-on that started last. The tests of one file can each start one at a time of its own. */
+let outsideNow;
 function watchOutside(now) {
+  outsideNow = now;
   if (!record || globalThis.fetch === outsideFetch) return;
   const send = globalThis.fetch;
   outsideFetch = globalThis.fetch = async (input, init) => {
@@ -133,9 +136,9 @@ function watchOutside(now) {
     const request = new Request(input, init);
     if (request.method !== "GET")
       saw(
-        `${request.method} ${steadyPath(new URL(request.url).pathname, now())} of outside.${service}`,
+        `${request.method} ${steadyPath(new URL(request.url).pathname, outsideNow())} of outside.${service}`,
         await cloneOf(request).text(),
-        now(),
+        outsideNow(),
       );
     return send(request);
   };

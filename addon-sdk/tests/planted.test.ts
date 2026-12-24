@@ -526,6 +526,11 @@ describe("the list of helpers that get a bug", () => {
           return {
             async handle() {
               const headers = { "x-addon-outside-service": "chat" };
+              if (env.now) {
+                const body = new Date(env.now()).toISOString();
+                await send("http://127.0.0.1/hooks/time", { method: "POST", headers, body });
+                return { status: 200, body: "" };
+              }
               await send("http://127.0.0.1/hooks/team", { method: "POST", headers, body: "Ana: 3 h" });
               await send("http://127.0.0.1/other", { method: "POST", body: "no service" });
               const entries = "https://api.example/v1/workspaces/${workspace}/time-entries/";
@@ -540,7 +545,11 @@ describe("the list of helpers that get a bug", () => {
         fetch: globalThis.fetch,
         db: { dialect: "sqlite", queries: () => 7 },
       });
-      await app.handle({ method: "GET", path: "/panel", headers: {} });`,
+      await app.handle({ method: "GET", path: "/panel", headers: {} });
+      // Another test of the same file starts the add-on at a time of its own.
+      const now = () => Date.parse("2026-03-04T05:06:07Z");
+      const other = await watchedAddon(() => addon)({}).instantiate({ fetch: globalThis.fetch, now });
+      await other.handle({ method: "GET", path: "/other", headers: {} });`,
     );
     const { status, stderr } = spawnSync(process.execPath, [join(folder, "run.mjs")], {
       encoding: "utf8",
@@ -553,6 +562,8 @@ describe("the list of helpers that get a bug", () => {
       [`PUT /v1/workspaces/${workspace}/time-entries/${first}`]: ["one"],
       [`PUT /v1/workspaces/${workspace}/time-entries/${second}`]: ["two"],
       "GET /panel answered 200": ["queries 7"],
+      "POST /hooks/time of outside.chat": ["~now"],
+      "GET /other answered 200": [""],
     });
   });
 
