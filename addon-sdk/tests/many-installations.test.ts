@@ -11,7 +11,7 @@ import { countedD1 } from "./counted-d1";
 
 /*
  * What the schedule costs an add-on that many workspaces installed, and whether each of them gets its jobs. One cron run
- * of a Worker serves all of them, and Cloudflare ends it after 1,000 D1 queries, on a paid plan.
+ * of a Worker serves all of them, and Cloudflare ends it after 1,000 D1 queries, on the free plan.
  */
 const HOUR = 3_600_000;
 const D1_QUERIES = 1_000;
@@ -208,6 +208,18 @@ describe("an add-on in many workspaces", { timeout: 120_000 }, () => {
       expect(last).toEqual(Array(3).fill("query-limit"));
       expect(logged.filter((message) => message.startsWith("Job sync stopped"))).toHaveLength(3);
       expect(logged.filter((message) => message.startsWith("D1_ERROR"))).toEqual([]);
+      // The operator can have the paid plan, which allows 10,000. So the receipt says whose limit this is.
+      d1.invocation(D1_QUERIES);
+      const receipts = await d1.db.run({
+        sql: "SELECT DISTINCT error FROM clockify_job_receipts WHERE error LIKE '%limit of D1%'",
+        params: [],
+      });
+      expect(receipts).toEqual([
+        {
+          error:
+            "The run stopped before the limit of D1: Cloudflare allows 1,000 queries in one invocation of a Worker on the free plan. The kit counts with it on each plan.",
+        },
+      ]);
     },
   );
 

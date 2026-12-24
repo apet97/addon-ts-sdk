@@ -1,6 +1,8 @@
 import { writeFile } from "node:fs/promises";
-import { expect, it } from "vitest";
-import { handlerFile, ready, readinessTimeoutMs } from "./readiness-projects";
+import { beforeEach, expect, it } from "vitest";
+import { handlerFile, ready, readinessTimeoutMs, steadyWalk } from "./readiness-projects";
+
+beforeEach(steadyWalk);
 
 /** A Worker that stores the people of the workspace each day. */
 const spec = {

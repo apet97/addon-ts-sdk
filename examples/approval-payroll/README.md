@@ -32,6 +32,11 @@ The export holds whole seconds. A running timer counts as 0 hours until it is st
 break, a holiday and time off are entries of another type and add nothing. Deactivated members are paid for the time
 they have in the week, and people without a time entry in it have no line.
 
+Clockify gives a person's entries in pages of 200. When somebody deletes an entry while the add-on reads a week with more
+than one page, another entry can be on neither page. So the add-on reads such a week until two reads in a row give the
+same rows. After 5 reads without that, the preparation or the export fails, nobody gets a week with part of the time, and
+the hourly check starts it again.
+
 ## Changes after approval
 
 Clockify sends the add-on a webhook when an entry is created, edited, stopped or deleted. The add-on then reads that

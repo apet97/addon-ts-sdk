@@ -279,8 +279,12 @@ function link(sdk) {
   }
 }
 
-/** Make both packages importable from the checkout. Change only what is not current. */
+/**
+ * Make both packages importable from the checkout. Change only what is not current. False when it links a build that no
+ * record knows: a build takes minutes, and npm ci removes the record, so it does not build again by itself.
+ */
 function setup(sdk) {
+  let known = true;
   if (!existsSync(join(root, "node_modules")))
     throw new Error(
       "Run npm ci first: local:setup links the Clockify SDK into node_modules.",
@@ -307,13 +311,10 @@ function setup(sdk) {
       )
     )
       buildSdk(sdk.dir);
-    // A build takes minutes, and npm ci removes the record, so this only says it.
-    else if (!isRecorded(sdk))
-      console.log(
-        "No record says that its build is current. If clockify-ts-sdk changed since you built it, run npm run pair:build first.",
-      );
+    else known = isRecorded(sdk);
   }
   link(sdk);
+  return known;
 }
 
 /** `npm run build` needs both packages. Say how to get them when they are missing. */
@@ -397,11 +398,17 @@ try {
     );
     // The fetched checkout is built only by the setup, so there pair:build repairs as the setup does.
     const fetched = sdk.mode === "fetched";
-    if (command === "setup" || (command === "build" && fetched)) setup(sdk);
+    const known =
+      command === "setup" || (command === "build" && fetched)
+        ? setup(sdk)
+        : undefined;
     if (attesting) attest(sdk, command === "build" && !fetched);
     else
       console.log(
-        'Ready. Run npm run build. Then create an add-on next to this checkout (its node_modules links to this one, so skip npm install):\n  npm run local:new -- ../my-addon --request "<what the add-on should do>"',
+        (known
+          ? "Ready. Run npm run build."
+          : "Not ready: no record says that the build of clockify-ts-sdk is current. Run npm run pair:build, then npm run build. Skip pair:build only when clockify-ts-sdk did not change since you built it.") +
+          ' Then create an add-on next to this checkout (its node_modules links to this one, so skip npm install):\n  npm run local:new -- ../my-addon --request "<what the add-on should do>"',
       );
   }
 } catch (error) {

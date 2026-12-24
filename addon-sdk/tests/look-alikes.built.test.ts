@@ -30,8 +30,10 @@ const webhook = {
 const job = { ...base, jobs: { notes: { every: "day", uses: [...uses, "users.list"] } } };
 
 const imports = `import { listAll, timeEntriesIn, writeOnce } from "@apet97/clockify-addon-sdk/define";
+import { mapPage, type PaginatedRequest } from "@apet97/clockify115-sdk/iter";
 import { runWrite } from "@apet97/clockify115-sdk/write-outcome";
-void [listAll, timeEntriesIn, writeOnce, runWrite];
+void [mapPage, listAll, timeEntriesIn, writeOnce, runWrite];
+void (0 as unknown as PaginatedRequest);
 type Clockify = Parameters<typeof timeEntriesIn>[0];
 type Entry = { id: string; userId: string; description?: string; timeInterval: { start: string; end?: string | null } };
 const later = (at: string, minutes: number) => new Date(Date.parse(at) + minutes * 60_000).toISOString();
@@ -217,5 +219,93 @@ describe("an add-on that makes a record for a time entry", { timeout: 300_000 },
     );
     expect(found("records.alike")).toMatchObject({ status: "fail" });
     expect(report.ready).toBe(false);
+  });
+});
+
+/** Books five minutes for the receipt of each expense, on the day of the expense. */
+const receipts = {
+  ...base,
+  key: "receipt-time",
+  name: "Receipt time",
+  webhooks: { expenses: { events: ["EXPENSE_CREATED"], uses } },
+};
+const receiptJob = {
+  ...receipts,
+  webhooks: undefined,
+  jobs: { receipts: { every: "day", uses: [...uses, "expenses.list"] } },
+};
+/** `same` tells which entries count as the one of this expense, and `text` is the description of the new one. */
+const bookReceipt = (text: string, next = "return") => `const day = expense.date.slice(0, 10);
+  const [start, end] = [day + "T09:00:00Z", day + "T09:05:00Z"];
+  const description = ${text};
+  if ((await near(ctx.clockify, expense.userId, start)).some((other) => other.description === description)) ${next};
+  ${reason}
+  await ctx.clockify.timeEntries.createForUser({ userId: expense.userId, body: { start, end, description } });`;
+const expenseType = "{ id: string; userId: string; date: string; total: number; notes?: string }";
+const onExpense = (text: string) =>
+  project(
+    receipts,
+    "webhooks.expenses",
+    "Webhook",
+    `const expense = ctx.payload as ${expenseType};\n  ${bookReceipt(text)}`,
+  );
+const eachExpense = (text: string) =>
+  project(
+    receiptJob,
+    "jobs.receipts",
+    "Job",
+    `const expenses = await listAll(({ page, "page-size": size }: PaginatedRequest) =>
+    mapPage(ctx.clockify.expenses.list({ page, "page-size": size }), (answer) => answer.expenses?.expenses ?? []));
+  for (const expense of expenses as ${expenseType}[]) {
+    ${bookReceipt(text, "continue")}
+  }
+  return {};`,
+  );
+
+describe("an add-on that makes a record for an expense", { timeout: 300_000 }, () => {
+  it("fails when it takes an expense with the day and the total of another one for that one", async () => {
+    const wrong = {
+      "in a webhook": onExpense('"Receipt over " + expense.total'),
+      "in a job": eachExpense('"Receipt over " + expense.total'),
+    };
+    await each(wrong, ({ checks }, name) =>
+      expect(checks, name).toEqual([
+        {
+          id: "records.alike",
+          status: "fail",
+          message: expect.stringMatching(
+            /^The add-on takes one expense for another one\. .* it made 1 new record\. With a second expense of the same person, with the same date and total but another ID and note, it made 1 in all, and with one that has another total 2\. .*Know an expense by its ID, /,
+          ),
+        },
+      ]),
+    );
+  });
+
+  it("passes when it knows the expense, or makes one record for each day on purpose", async () => {
+    const right = {
+      "by its ID in a webhook": onExpense('"Receipt " + expense.id'),
+      "by its ID in a job": eachExpense('"Receipt " + expense.id'),
+      "one for each day": onExpense('"Receipts"'),
+    };
+    await each(right, ({ checks }, name) =>
+      expect(checks, name).toMatchObject([
+        {
+          status: "pass",
+          message: expect.stringMatching(/^The add-on keeps two expenses of one person /),
+        },
+      ]),
+    );
+  });
+
+  it("warns when only two expenses that are equal in all fields are taken for one", async () => {
+    const { checks } = await check(
+      await onExpense('"Receipt over " + expense.total + " " + expense.notes'),
+    );
+    expect(checks).toMatchObject([
+      {
+        status: "warn",
+        message: expect.stringContaining("one expense for another one when the two are equal"),
+      },
+    ]);
   });
 });

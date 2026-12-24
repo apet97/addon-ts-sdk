@@ -1,9 +1,16 @@
 import { expect, it } from "vitest";
-import { project, ready, readinessTimeoutMs, writeHandlers } from "./readiness-projects";
+import {
+  project,
+  ready,
+  readinessTimeoutMs,
+  steadyWalk,
+  writeHandlers,
+} from "./readiness-projects";
 
 it(
   "runs a Worker add-on on D1 in miniflare and starts its scheduled job",
   async () => {
+    steadyWalk();
     // A copy of the spec is not `project`, so its handlers are written here.
     const worker = await ready({ ...project, runtime: "worker", store: "d1" }, writeHandlers);
     expect(worker.report.checks.filter((c) => c.status !== "pass").map((c) => c.id)).toEqual([

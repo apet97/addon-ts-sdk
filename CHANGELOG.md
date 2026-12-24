@@ -168,7 +168,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   have two entries at the same times, and then the work for the second one was never written, and every check passed. The
   new check `records.alike` runs the add-on with such a second entry, with one that starts a minute later, and with the
   same event twice. It fails when only the entry with the same times is left out, or when the event that comes twice adds
-  a record. It runs only for a job or a webhook that gets entries and makes a record without `ctx.processRow`.
+  a record. It runs only for a job or a webhook that gets entries and makes a record without `ctx.processRow`. It does the
+  same with two expenses of one day and total for a job or a webhook that gets expenses. An add-on that took one for the
+  other passed, with a note about time entries.
 - The type of the entry that `deliveredEntry` gives has no `tags`, `task`, `project` and `user`. Clockify answers this read
   with their IDs only (49 recorded reads), so a handler that looked for a tag in `entry.tags` compiled, passed every check
   and never did anything. Migration: compare `tagIds`, `taskId`, `projectId` and `userId`, and read `tags.list` to find a
@@ -910,10 +912,17 @@ values`, a place in the generated manifest.
   its last update, and names the commands. It wrote files that the older build refused, with type errors that did not
   name the build.
 - `npm run local:setup` refuses a `clockify-ts-sdk` checkout beside this one that does not contain the pinned commit, and
-  names `npm run pair:build` when no record says that the build of that checkout is current. It said "Ready", and the
-  build then deleted `addon-sdk/dist` and stopped.
+  ends with "Not ready" and `npm run pair:build` when no record says that the build of that checkout is current. It said
+  "Ready", and the build then deleted `addon-sdk/dist` and stopped.
 - The spec in the skill's recipe for hosted settings declares the operations that its handler calls. The copied recipe did
   not compile, and `--check` refused it. The recipe also says where the file is that the handler imports.
+- `jobs.people` sees each day of the week also for a job that runs once a day. When `--ready` started after 17:00 UTC, its
+  steps of 25 hours went over midnight and left one weekday out, and a job with too much to do on that day passed.
+- The receipt of a job that the kit stopped before the limit of D1, and the check `jobs.people`, say that 1,000 queries are
+  the limit of Cloudflare's free plan and that the kit counts with them on each plan. They gave it as the limit of every
+  Worker, although the paid plan allows 10,000.
+- The planted bugs of a PostgreSQL project name each schema that they could not drop at the end, with the statement that
+  drops it and the reason. They said nothing, and one schema that a session still held kept all the others there too.
 - `--workflow verify` removes the folder of its invariants run also when the signal that stops it arrives while the file in
   that folder is written. It sometimes ended with `ENOTEMPTY` and exit code 1.
 - A Hebrew or Arabic name no longer pulls a number to its other side. In a line such as `<name>, 15 Dec 2026` a
@@ -927,6 +936,10 @@ values`, a place in the generated manifest.
 - `approval-payroll`: the hourly check reads the week of a person again before it calls it changed. It reads half a
   year of a person in pages, and an entry that somebody deleted between two pages hid an entry of another week. That
   week lost its approval, or was flagged as changed after the export, although nobody had touched it.
+- `approval-payroll` never prepares or exports a week that lacks an entry of a person with more than 200 rows in it. When
+  another entry was deleted while the pages were read, both in the preparation and in the check before the export, the
+  batch had too few hours and nobody was told. The add-on now reads such a week until two reads in a row agree. When they
+  do not, the job fails and starts again in the next hour.
 - `approval-nudges` reminds the managers on Wednesday also when more than about 850 people have open timesheets and
   Clockify names the managers of one person only, because somebody is team manager of a user group. Each run stopped
   before the limit of D1 and the next one started again with the first person, so nobody got a message. A run now asks

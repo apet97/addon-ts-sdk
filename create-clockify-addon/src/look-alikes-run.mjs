@@ -7,8 +7,8 @@ import { capture, database } from "./probe.mjs";
 import { keepLocal, unmet, watchTraffic } from "./traffic.mjs";
 
 /**
- * Runs in a process of its own, in the folder of the project. The add-on gets events about two time entries of one
- * person, and this writes how many records it made, as JSON. `look-alikes.mjs` starts it and judges the answer.
+ * Runs in a process of its own, in the folder of the project. The add-on gets events about two time entries or two
+ * expenses of one person, and this writes how many records it made, as JSON. `look-alikes.mjs` starts it and judges the answer.
  */
 
 const minuteMs = 60_000;
@@ -23,11 +23,66 @@ const work = [
   { start: "2026-12-15T20:02:00Z", minutes: 600 },
   { start: "2026-12-15T09:02:00Z", minutes: 50 },
 ];
-/** The events that report a finished entry. */
-const reportsWork = /^(?:NEW_TIME_ENTRY|TIMER_STOPPED|TIME_ENTRY_UPDATED)$/;
 const iso = (at) => new Date(at).toISOString().replace(/\.\d+Z$/, "Z");
+/**
+ * The records that can look alike. `events` report one that is there. `records` are those of which one is tried after the
+ * other, `alike` has the same facts and another text, and `later` differs in one fact, but not in its day: an add-on can
+ * make one record for each day on purpose. `row` is the record in the state of the emulator.
+ */
+const kinds = {
+  entry: {
+    events: /^(?:NEW_TIME_ENTRY|TIMER_STOPPED|TIME_ENTRY_UPDATED)$/,
+    table: "entries",
+    records: work.map((each) => ({ ...each, text: "First work" })),
+    alike: (entry) => ({ ...entry, text: "Other work" }),
+    later: (entry) => ({
+      ...entry,
+      text: "Other work",
+      start: iso(Date.parse(entry.start) + minuteMs),
+    }),
+    row: ({ start, minutes, text }, { example, state }) => ({
+      ...example,
+      description: text,
+      projectId: state.projects[0].id,
+      tagIds: [state.tags[0].id],
+      billable: true,
+      timeInterval: {
+        start,
+        end: iso(Date.parse(start) + minutes * minuteMs),
+        duration: `PT${minutes}M`,
+      },
+    }),
+  },
+  expense: {
+    events: /^EXPENSE_(?:CREATED|UPDATED)$/,
+    table: "expenses",
+    // Cents: a small one, and one that is above each limit that an add-on may have.
+    records: [1_250, 1_250_000].map((total) => ({
+      total,
+      text: "First expense",
+    })),
+    alike: (expense) => ({ ...expense, text: "Other expense" }),
+    later: (expense) => ({
+      text: "Other expense",
+      total: expense.total + 100,
+    }),
+    row: ({ total, text }, { state }) => ({
+      workspaceId: state.projects[0].workspaceId,
+      projectId: state.projects[0].id,
+      taskId: null,
+      categoryId: state.expenseCategories?.[0]?.id ?? null,
+      date: "2026-12-15T00:00:00Z",
+      notes: text,
+      quantity: 1,
+      total,
+      billable: true,
+      fileId: null,
+      locked: false,
+    }),
+  },
+};
 
-export async function main(load, output, operations) {
+export async function main(load, output, { operations, kinds: wanted }) {
   const directory = process.cwd();
   const file = (name) => pathToFileURL(join(directory, name)).href;
   const json = async (name) =>
@@ -63,11 +118,11 @@ export async function main(load, output, operations) {
   let worlds = 0;
 
   /**
-   * Install the add-on in a new workspace, deliver `event` about each of `entries`, and let the scheduled jobs run once.
-   * An entry that comes twice is one entry. Gives the number of records that are there then and that nobody but the
+   * Install the add-on in a new workspace, deliver `event` about each of these records of one kind, and let the scheduled
+   * jobs run once. A record that comes twice is one record. Gives the number of records that are there then and that nobody but the
    * add-on made, and whether something went wrong, because such a number says nothing.
    */
-  async function recordsAfter(entries, event) {
+  async function recordsAfter({ table, row: rowFor }, records, event) {
     // The code can keep something in memory between two runs, so no run has an ID of another one.
     const world = (++worlds).toString(16).padStart(4, "0");
     const id = (kind, index = 0) =>
@@ -98,34 +153,37 @@ export async function main(load, output, operations) {
       const [example] = state.entries.splice(0);
       const known = new Set(rows().map((row) => row.id));
       const rowOf = new Map();
-      for (const entry of entries) {
-        if (rowOf.has(entry)) continue;
+      for (const record of records) {
+        if (rowOf.has(record)) continue;
         const row = {
-          ...example,
+          ...rowFor(record, { example, state }),
           id: id("e", rowOf.size),
           userId,
-          description: entry.description,
-          projectId: state.projects[0].id,
-          tagIds: [state.tags[0].id],
-          billable: true,
-          timeInterval: {
-            start: entry.start,
-            end: iso(Date.parse(entry.start) + entry.minutes * minuteMs),
-            duration: `PT${entry.minutes}M`,
-          },
         };
         known.add(row.id);
         // What comes again is the event as it was, also when the add-on has changed the entry since.
-        rowOf.set(entry, { row, reported: structuredClone(row) });
+        rowOf.set(record, { row, reported: structuredClone(row) });
       }
       const { calls } = await traffic.during("the events", async () => {
-        for (const entry of entries) {
-          const { row, reported } = rowOf.get(entry);
-          if (!state.entries.includes(row)) state.entries.push(row);
+        for (const record of records) {
+          const { row, reported } = rowOf.get(record);
+          if (!state[table].includes(row)) state[table].push(row);
           if (!event) continue;
-          const { payload } = exampleDeliveries(event.event, event.payload, {
-            entries: [reported],
-          }).at(-1);
+          const { payload: named } = exampleDeliveries(
+            event.event,
+            event.payload,
+            { [table]: [reported] },
+          ).at(-1);
+          // A delivery about an expense holds the whole expense, and "" for the receipt that it does not have.
+          const payload =
+            table === "expenses"
+              ? {
+                  ...named,
+                  ...reported,
+                  fileId: "",
+                  ...("expenseId" in named && { expenseId: reported.id }),
+                }
+              : named;
           const { ok, status } = await clock.sendWebhook(
             event.event,
             { ...payload, workspaceId: clock.workspaceId },
@@ -153,30 +211,31 @@ export async function main(load, output, operations) {
     }
   }
 
-  const events = webhookExamples.filter(({ event }) => reportsWork.test(event));
   const trials = [];
   const logs = capture();
   try {
-    for (const each of work)
-      for (const event of events.length ? events : [undefined]) {
-        const entry = { ...each, description: "First work" };
-        const alike = { ...each, description: "Other work" };
-        const later = {
-          ...alike,
-          start: iso(Date.parse(each.start) + minuteMs),
-        };
-        const first = await recordsAfter([entry], event);
-        trials.push({
-          event: event?.event,
-          first,
-          ...(first.made && {
-            equal: await recordsAfter([entry, { ...entry }], event),
-            again: await recordsAfter([entry, entry], event),
-            alike: await recordsAfter([entry, alike], event),
-            later: await recordsAfter([entry, later], event),
-          }),
-        });
-      }
+    for (const name of wanted) {
+      const kind = kinds[name];
+      const events = webhookExamples.filter(({ event }) =>
+        kind.events.test(event),
+      );
+      for (const record of kind.records)
+        for (const event of events.length ? events : [undefined]) {
+          const after = (...records) => recordsAfter(kind, records, event);
+          const first = await after(record);
+          trials.push({
+            kind: name,
+            event: event?.event,
+            first,
+            ...(first.made && {
+              equal: await after(record, { ...record }),
+              again: await after(record, record),
+              alike: await after(record, kind.alike(record)),
+              later: await after(record, kind.later(record)),
+            }),
+          });
+        }
+    }
   } finally {
     logs.restore();
     await storage.close?.();

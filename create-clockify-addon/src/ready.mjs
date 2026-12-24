@@ -150,7 +150,7 @@ export const readinessGuidance = {
   "lists.complete": "local check: lists are read to their last page",
   "input.wrong": "local check: wrong input gets an answer below 500",
   "records.alike":
-    "local check: two time entries with the same times are not taken for one",
+    "local check: two time entries or expenses that look alike are not taken for one",
   "updates.kept":
     "local check: an update keeps the fields that its body does not name",
   "pages.outage": "local check: pages answer while Clockify fails",

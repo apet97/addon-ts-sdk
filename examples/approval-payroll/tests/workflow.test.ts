@@ -570,6 +570,83 @@ for (const exported of [true, false])
     });
   });
 
+/**
+ * A worker with more rows in one week than one page holds, and a break as the newest row. Each time `during` says so, the
+ * break is deleted between two pages, so the first row of the second page moves to the first one. A new break comes after
+ * the second page, so that the next read has the same edge.
+ */
+async function longWeek(during: () => boolean) {
+  const pause = () => ({
+    ...entry(WORKER, WEEK, 6, 0.05, false, 20),
+    type: "BREAK" as const,
+  });
+  const world = await lab({
+    entries: [
+      ...Array.from({ length: 240 }, (_, index) =>
+        entry(WORKER, WEEK, index % 5, 0.05, true, 12 + index / 48),
+      ),
+      pause(),
+    ],
+  });
+  await world.configure();
+  const { fetch } = world.clock;
+  let gone = false;
+  Object.assign(world.clock, {
+    fetch: async (...sent: Parameters<typeof fetch>) => {
+      const response = await fetch(...sent);
+      const { url } = new Request(...sent);
+      if (!url.includes(`/user/${WORKER}/time-entries`)) return response;
+      const all = world.entries();
+      const page = new URL(url).searchParams.get("page");
+      if (page === "1" && during()) {
+        all.splice(
+          all.findIndex(({ type }) => type === "BREAK"),
+          1,
+        );
+        gone = true;
+      } else if (page === "2" && gone) {
+        all.push(pause());
+        gone = false;
+      }
+      return response;
+    },
+  });
+  await world.restart(0);
+  return world;
+}
+
+test("a week with more entries than a page is paid in full when an entry goes during the preparation and during the export", async () => {
+  let deletions = 0;
+  await using world = await longWeek(() => deletions-- > 0);
+  deletions = 1;
+  await world.act(MANAGER, "/actions/prepare", { period: WEEK });
+  await world.idle();
+  assert.ok(deletions < 1);
+  const digest = (await world.period(WEEK))?.digest;
+  await world.act(MANAGER, "/actions/approve", { period: WEEK, digest });
+  deletions = 1;
+  await world.act(PAYROLL, "/actions/confirm", { period: WEEK, digest });
+  await world.idle();
+  assert.ok(deletions < 1);
+  const paid = world.sink.received
+    .at(-1)
+    ?.lines.find(({ userId }) => userId === WORKER)?.seconds;
+  // 240 entries of 3 minutes and the two days of 8 hours that each worker has.
+  assert.equal(paid, 240 * 180 + 16 * 3600);
+});
+
+test("a week whose entries change during every read is not given to anybody for approval", async () => {
+  let changing = true;
+  await using world = await longWeek(() => changing);
+  await world.act(MANAGER, "/actions/prepare", { period: WEEK });
+  await world.idle();
+  assert.equal((await world.period(WEEK))?.stage, "preparing");
+  assert.match(world.errors.join("\n"), /changed during each/);
+  changing = false;
+  await world.hourly();
+  assert.equal((await world.period(WEEK))?.stage, "open");
+});
+
 test("two weeks are independent, and removal leaves no data", async () => {
   await using world = await lab();
   await world.configure();

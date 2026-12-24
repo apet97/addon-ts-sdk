@@ -15,7 +15,13 @@ import { routeAt, routesCheck } from "./tested-routes.mjs";
 import { listsCheck, unmet } from "./traffic.mjs";
 import { watchSecrets } from "./typed-secrets.mjs";
 import { verdict } from "./verdict.mjs";
-import { peopleCheck, weekHours, weekStep, workDone } from "./worker-load.mjs";
+import {
+  dayStep,
+  peopleCheck,
+  weekHours,
+  weekStep,
+  workDone,
+} from "./worker-load.mjs";
 import { jobsCheck, workSeen } from "./work-seen.mjs";
 import {
   bodyUse,
@@ -1317,10 +1323,7 @@ export function createExercise(options) {
       first = false;
       return newRuns(wanted);
     };
-    /**
-     * The schedules at each hour of a week, or on each day when a job runs once a day. Such a job has no hour of its
-     * own, so one step is 25 hours, which is also enough after a run that went on.
-     */
+    /** The schedules at each hour of a week, or on each day when a job runs once a day. */
     const week = () => {
       // The SDK reconciles a projection each hour.
       const everies = schedules.map(
@@ -1345,9 +1348,7 @@ export function createExercise(options) {
         unit: daily ? "day" : "hour",
         now: () => clock.now(),
         next: (step) =>
-          startAt(
-            daily ? from + (step + 1) * 25 * hourMs : weekStep(step, from),
-          ),
+          startAt(daily ? dayStep(step, from) : weekStep(step, from)),
         again: startAt,
         follow: () => startAt(clock.now() + shortest),
       };

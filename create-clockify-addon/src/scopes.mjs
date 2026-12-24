@@ -2029,12 +2029,21 @@ export async function checkAddonScopes(options = {}) {
         : `${id} is still the generated stub in ${file}, so it does nothing. Implement it, or remove it from addon.spec.json.`,
     });
   }
-  /** Whether a handler gets time entries, from an event or from a list. */
-  const getsEntries = (id) =>
-    slots[id].calls.some((operation) => entryReads.test(operation)) ||
-    [spec.webhooks?.[id.replace(/^webhooks\./, "")]?.events ?? []]
-      .flat()
-      .some((event) => entryEvent.test(event));
+  /** The records that a handler works on: those that its events are about, or else those that it reads. */
+  const recordsOf = (id) => {
+    const events = [
+      spec.webhooks?.[id.replace(/^webhooks\./, "")]?.events ?? [],
+    ].flat();
+    const those = (names, pattern) => names.some((name) => pattern.test(name));
+    const of = (names, entries, expenses) => [
+      ...(those(names, entries) ? ["entry"] : []),
+      ...(those(names, expenses) ? ["expense"] : []),
+    ];
+    const reported = of(events, entryEvent, /^EXPENSE_/);
+    return reported.length
+      ? reported
+      : of(slots[id].calls, entryReads, /^expenses\.(?:get|list)$/);
+  };
   const scopes = scopeFindings(plan, {
     catalog,
     used,
@@ -2051,7 +2060,9 @@ export async function checkAddonScopes(options = {}) {
     escapes,
     packages: [...external].sort(),
     messages: [...messages.values()],
-    unkeyed: [...unkeyed.values()].filter(({ item }) => getsEntries(item)),
+    unkeyed: [...unkeyed.values()]
+      .map((place) => ({ ...place, records: recordsOf(place.item) }))
+      .filter(({ records }) => records.length),
   };
 }
 

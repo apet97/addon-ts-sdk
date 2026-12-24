@@ -11112,7 +11112,10 @@ export declare const DEFAULT_MAX_CONCURRENT_ROWS: 24;
 export declare const MAX_CONCURRENT_ROWS: 32;
 export declare const DEFAULT_MAX_QUEUED_ROWS: 1024;
 export declare const INTERRUPTED_JOB_MESSAGE = "The process running this job stopped.";
-/** Cloudflare ends an invocation of a Worker after so many D1 queries, on a paid plan. */
+/**
+ * Cloudflare ends an invocation of a Worker after so many D1 queries on the free plan, and after 10,000 on a paid one. The
+ * kit counts with the lower limit on both: a Worker cannot see its plan, and a run that Cloudflare ends stores nothing.
+ */
 export declare const D1_QUERY_LIMIT = 1000;
 /** So many queries of its own can a run still send after the limit stopped it, to store how far it came. */
 export declare const LAST_QUERIES = 20;
