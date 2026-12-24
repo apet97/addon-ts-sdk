@@ -304,6 +304,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Changed
 
+- `--workflow preview` gives a Worker project the command of a test deployment,
+  `npm run deploy -- --config wrangler.test.toml`. Before, it uploaded a version of the deployed Worker, which applied
+  the new migrations to the database of its customers and told the author to replace its `ADDON_KEY`. `dist/preview` has
+  no `wrangler.toml` now. A missing `wrangler.test.toml` is a blocker that says how to make the file.
 - `create-clockify-addon` formats with Prettier 3.10.3 (before: 3.10.1), and a new project pins the same version. Both
   versions format the files of the examples the same way.
 - The SDK needs `jose` 6.3.1 or later (before: 6.2.12). It copies the header and the payload that it gives to a key
@@ -1715,6 +1719,10 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 
 ### Added
 
+- `npm run deploy -- --config wrangler.test.toml` (`deployAddon({ config })`) deploys a Worker add-on a second time, as
+  its own Worker with its own database, so that you can try the next version before customers get it. The file is a copy
+  of `wrangler.toml` with other names. The command refuses a file that has the Worker name, a database or the address of
+  `wrangler.toml`.
 - `ctx.deliver` takes `notReceived: true` when a person looked at the receiver and the message is not there. With a higher
   `attempt`, a message with the status `unknown` then goes out once more under its ID, also when the spec says `leave`.
   Before, only a new ID could send it, which a receiver cannot recognize as a repeat. The add-on itself still never sends

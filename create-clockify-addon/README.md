@@ -421,8 +421,16 @@ when the Worker has none (it makes no new key for a database that has installati
 `outside` and in `variables` from its environment, deploys with `wrangler deploy` to the Worker named in
 `wrangler.toml`, and checks that the deployed `/manifest` answers 200 and
 validates. It prints the URL to install by URL in Clockify and never prints a
-secret. Wrangler must be logged in (`wrangler login`). The steps, and the same
-recipe for Node, are in the
+secret. Wrangler must be logged in (`wrangler login`).
+
+To try the next version before customers get it, run `npm run deploy -- --config wrangler.test.toml`. It deploys
+another Worker with its own database and keeps its ID and URL in that file. Make the file once: copy
+`wrangler.toml`, give the copy another `name` and `database_name`, put the placeholder
+`00000000-0000-0000-0000-000000000000` back into `database_id`, and remove `PUBLIC_BASE_URL`, the routes and
+`CLOCKIFY_PARENT_ORIGIN`. The command refuses a file that has the Worker name, a database or the address of
+`wrangler.toml`.
+
+The steps, and the same recipe for Node, are in the
 [deployment guide](https://github.com/apet97/addon-ts-sdk/blob/main/docs/guides/deployment-and-operations.md#deploy-a-workers-project).
 
 ### Planted bugs
@@ -1004,7 +1012,7 @@ approval marked `mode: "unattended"`, which the audit reports as a warning and t
 blocker. `verify` runs `npm run verify` with the generated scripts, then the approved
 `workflow/invariants.ts` from its own runner, so an edited invariants test cannot hide a broken
 rule. It fails when the emulator refused a request of the add-on with 501, and when a [planted bug](#planted-bugs) goes unnoticed. `preview` writes `dist/preview/` with a self-contained bundle and `preview.json` holding the
-exact deploy commands, and fails until verify and the audit have passed for the current code;
+exact deploy commands (for a Worker, those of a [test deployment](#deploy)), and fails until verify and the audit have passed for the current code;
 `--dry-run` starts a Node bundle offline and compares its manifest. The functions `startAddonRequest`, `proposeAddon`, `approveAddon`,
 `generateApprovedAddon`, `verifyAddon`, `auditAddon`, `buildPreview` and `runWorkflow` do the same
 from code. The [request guide](https://github.com/apet97/addon-ts-sdk/blob/main/docs/guides/request-to-addon.md) explains each step.

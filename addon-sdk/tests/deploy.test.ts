@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { AddonSpecError, deployAddon } from "create-clockify-addon";
 import { withWorkerVar } from "../../create-clockify-addon/src/wrangler-toml.mjs";
 import { migrate, sql } from "../src/stores/sql";
@@ -17,8 +17,8 @@ const databaseId = "11111111-2222-3333-4444-555555555555";
 
 /**
  * A stand-in wrangler on the project's PATH. It logs each call, knows the D1 database unless databases.json lists
- * others, finds no Worker, and fails the deploy after echoing the secrets file, so the test can see what leaks. The
- * database has no table, unless remote.json holds the migrations and installations.json the installations.
+ * others, finds no Worker, and fails the deploy after echoing the secrets file, so the test can see what leaks. With
+ * url.txt, the deploy succeeds and prints that address. The database has no table, unless remote.json holds the migrations and installations.json the installations.
  */
 const fakeWrangler = `#!/bin/sh
 dir=$(cd "$(dirname "$0")/../.." && pwd)
@@ -38,7 +38,7 @@ case "$1 $2" in
       if [ "$1" = --secrets-file ]; then cat "$2" | tee "$dir/secret.seen"; fi
       shift
     done
-    echo "deploy refused by the fake" >&2; exit 1 ;;
+    cat "$dir/url.txt" 2>/dev/null || { echo "deploy refused by the fake" >&2; exit 1; } ;;
 esac
 `;
 
@@ -254,6 +254,98 @@ describe("create-clockify-addon --deploy", { timeout: 300_000 }, () => {
     await writeFile(at("wrangler.toml"), text.replace(databaseId, placeholder));
     await writeFile(at("databases.json"), "Unauthorized");
     expect(await deploy()).toContain("wrangler d1 list failed");
+    expect(await calls()).not.toContain("d1 create");
+  });
+
+  it("deploys a test Worker from a file of its own and leaves the live one alone", async () => {
+    const { directory, at, calls } = await project({ verify: "true" });
+    const template = await readFile(at("wrangler.toml"), "utf8");
+    const liveUrl = "https://hours.example.com";
+    const live =
+      template
+        .replace(placeholder, databaseId)
+        .replace("\n[[", '\nroute = "hours.example.com/*"\n\n[[') +
+      `\n[vars]\nPUBLIC_BASE_URL = "${liveUrl}"\nCLOCKIFY_PARENT_ORIGIN = "https://app.clockify.me"\n`;
+    await writeFile(at("wrangler.toml"), live);
+    const config = "wrangler.test.toml";
+    const deploy = (log?: (line: string) => void) => deployAddon({ directory, config, log });
+
+    expect(await refusal(deploy())).toBe(
+      `To make ${config}, copy wrangler.toml and give the copy another name, another database_name and the database_id ${placeholder}. Remove PUBLIC_BASE_URL, the routes and CLOCKIFY_PARENT_ORIGIN from it.`,
+    );
+    const test = template.replaceAll('name = "deploy-test"', 'name = "deploy-test-2"');
+    for (const [text, shared] of [
+      [
+        live,
+        `the Worker name deploy-test and the database_name deploy-test and the database ID ${databaseId} and the address hours.example.com`,
+      ],
+      [
+        test.replace('name = "deploy-test-2"', "name = 'deploy-test'"),
+        "the Worker name deploy-test",
+      ],
+      [
+        test.replace('database_name = "deploy-test-2"', 'database_name = "deploy-test"'),
+        "the database_name deploy-test",
+      ],
+      [test.replace(placeholder, databaseId), `the database ID ${databaseId}`],
+      [
+        `${test}\n[[routes]]\npattern = "hours.example.com"\ncustom_domain = true\n`,
+        "the address hours.example.com",
+      ],
+    ] as const) {
+      await writeFile(at(config), text);
+      expect(await refusal(deploy())).toContain(`${config} has ${shared} of wrangler.toml, so`);
+    }
+    expect(await refusal(deployAddon({ directory, config: "../wrangler.test.toml" }))).toContain(
+      "must be a file beside wrangler.toml",
+    );
+    expect(await calls()).toBe("");
+
+    // A comment changes nothing.
+    await writeFile(at(config), `# A copy of deploy-test, hours.example.com\n${test}`);
+    await writeFile(
+      at("databases.json"),
+      JSON.stringify([{ uuid: databaseId, name: "deploy-test" }]),
+    );
+    const testId = databaseId.replace("1", "9");
+    const wrangler = await readFile(at("node_modules/.bin/wrangler"), "utf8");
+    await writeFile(
+      at("node_modules/.bin/wrangler"),
+      wrangler.replace(`database_id = "${databaseId}"`, `database_id = "${testId}"`),
+    );
+    const url = "https://deploy-test-2.hours.workers.dev";
+    await writeFile(at("url.txt"), url);
+    const asked = vi.fn(async (address: string) => {
+      expect(address).toBe(`${url}/manifest`);
+      return Response.json({});
+    });
+    vi.stubGlobal("fetch", asked);
+    onTestFinished(() => void vi.unstubAllGlobals());
+    const lines: string[] = [];
+    expect(await deploy((line) => lines.push(line))).toMatchObject({
+      worker: "deploy-test-2",
+      url,
+    });
+    expect(asked).toHaveBeenCalledOnce();
+    expect(lines.join("\n")).toContain("Deploying for a developer workspace");
+    expect(await readFile(at("wrangler.toml"), "utf8")).toBe(live);
+    const written = await readFile(at(config), "utf8");
+    expect(written).toContain(`database_id = "${testId}"`);
+    expect(written).toContain(`PUBLIC_BASE_URL = "${url}"`);
+    expect(await readFile(at("dist/deploy/wrangler.toml"), "utf8")).toContain(testId);
+    const ran = (await calls()).split("\n");
+    expect(ran.slice(0, 4)).toEqual([
+      `d1 list --json --config ${config}`,
+      `d1 create deploy-test-2 --config ${config}`,
+      `secret list --name deploy-test-2 --format json --config ${config}`,
+      `d1 execute deploy-test-2 --remote --json --command SELECT COUNT(*) AS installations FROM clockify_installations --config ${config}`,
+    ]);
+    expect(
+      ran.slice(4).every((call) => call.startsWith("deploy --config dist/deploy/wrangler.toml ")),
+    ).toBe(true);
+    // The next deploy of the same file keeps its database and its address.
+    await rm(at("wrangler.log"));
+    await deploy();
     expect(await calls()).not.toContain("d1 create");
   });
 

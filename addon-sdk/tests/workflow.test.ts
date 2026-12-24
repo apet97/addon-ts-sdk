@@ -450,7 +450,7 @@ describe("request-to-add-on workflow", { timeout: 300_000 }, () => {
     );
   });
 
-  it("packages a Worker preview with its wrangler.toml and names the placeholder D1 database as a blocker", async () => {
+  it("leads a Worker preview to a test deployment with its own Worker and database", async () => {
     const { directory, at } = await started();
     await symlink(modules, at("node_modules"), "dir");
     await writeFile(
@@ -478,32 +478,14 @@ describe("request-to-add-on workflow", { timeout: 300_000 }, () => {
     expect(preview.blockers).toEqual([
       "Verification has not passed for the approved files and the current code. Run --workflow verify until it passes.",
       "The approval by Reviewer was recorded unattended (--unattended), so no person confirmed it at a terminal. Have a person run --workflow approve at a terminal before deploying.",
-      "wrangler.toml has the placeholder of the D1 database ID. Run npx wrangler d1 create tag-short-entries and write the ID that it prints there. This is the database for the preview.",
-      'Set PUBLIC_BASE_URL = "https://<preview URL>" under [vars] in wrangler.toml. The preview URL is https://preview-<name>.<workers.dev subdomain>.workers.dev.',
+      "To make wrangler.test.toml, copy wrangler.toml and give the copy another name, another database_name and the database_id 00000000-0000-0000-0000-000000000000. Remove PUBLIC_BASE_URL, the routes and CLOCKIFY_PARENT_ORIGIN from it.",
     ]);
-    expect(preview.deploy.at(-1)).toBe(
-      "npx wrangler versions upload --config dist/preview/wrangler.toml --preview-alias preview",
-    );
-    const wrangler = await readFile(at("dist/preview/wrangler.toml"), "utf8");
-    expect(wrangler.indexOf("no_bundle = true")).toBeLessThan(wrangler.indexOf("["));
-    expect(wrangler).toContain('main = "worker.js"');
+    // A version of the deployed Worker would apply the new migrations to the database of its customers.
+    expect(preview.deploy).toEqual(["npm run deploy -- --config wrangler.test.toml"]);
+    expect(preview.files).toEqual(["worker.js", "manifest.json"]);
 
-    // The project's own [vars] table, with the preview URL, is joined rather than repeated.
     const project = await readFile(at("wrangler.toml"), "utf8");
-    await writeFile(
-      at("wrangler.toml"),
-      project.replace("00000000-0000-0000-0000-000000000000", "preview-db") +
-        '\n[vars]\nPUBLIC_BASE_URL = "https://preview-tag.example.workers.dev"\n',
-    );
-    const ready = await buildPreview({ directory });
-    expect(ready.blockers).toEqual([
-      "Verification has not passed for the approved files and the current code. Run --workflow verify until it passes.",
-      "The approval by Reviewer was recorded unattended (--unattended), so no person confirmed it at a terminal. Have a person run --workflow approve at a terminal before deploying.",
-    ]);
-    const joined = await readFile(at("dist/preview/wrangler.toml"), "utf8");
-    expect(joined.match(/^\[vars\]/gm)).toHaveLength(1);
-    expect(joined).toContain(
-      '[vars]\nCLOCKIFY_PARENT_ORIGIN = "https://developer.clockify.me"\nDEVELOPER_MODE = "true"\nPUBLIC_BASE_URL = "https://preview-tag.example.workers.dev"',
-    );
+    await writeFile(at("wrangler.test.toml"), project.replaceAll("tag-short-entries", "tag-test"));
+    expect((await buildPreview({ directory })).blockers).toEqual(preview.blockers.slice(0, 2));
   });
 });
