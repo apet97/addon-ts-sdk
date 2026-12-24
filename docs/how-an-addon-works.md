@@ -84,6 +84,7 @@ These are the statuses that the SDK itself answers. A guide adds only the detail
   `defineAddon` page, action, link or feed. See
   [When Clockify fails in a route](guides/production-kit.md#when-clockify-fails-in-a-route).
 - `503 Service Unavailable`: a `defineAddon` add-on shuts down, or Clockify must send a delivery again.
+  A Worker that cannot start, for example without its parent origin, answers every request so.
 
 See [Routing and Middleware](../addon-sdk/docs/routing.md) for dispatch and adapters, and
 [Token Signature Verification](../addon-sdk/docs/token-validation.md) for the credentials.
