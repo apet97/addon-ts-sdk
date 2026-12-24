@@ -773,7 +773,7 @@ describe("the proposal", () => {
   );
 
   it(
-    "leads to a Worker preview with a command for each secret and a blocker for each other variable",
+    "leads to a Worker preview that names each secret for the deploy and a blocker for each other variable",
     async () => {
       const { directory } = await proposed({ outside, runtime: "worker", store: "d1" });
       await approveAddon({ directory, by: "creator-outside test", unattended: true });
@@ -781,10 +781,11 @@ describe("the proposal", () => {
       await link(directory);
       await writeFile(join(directory, `src/handlers/${slot}.ts`), both);
       const preview = await buildPreview({ directory });
-      for (const name of ["ADDON_KEY", "MAIL_API_URL", "MAIL_API_KEY"])
-        expect(preview.deploy.join("\n")).toContain(`secret put ${name} --config`);
-      expect(preview.deploy.join("\n")).not.toContain("MAIL_FROM");
-      expect(preview.blockers).toContain("Set MAIL_FROM under [vars] in wrangler.toml.");
+      expect(preview.deploy).toEqual([
+        "Set MAIL_API_URL, MAIL_API_KEY in the environment of the next command. It stores them in the test Worker.",
+        "npm run deploy -- --config wrangler.test.toml",
+      ]);
+      expect(preview.blockers).toContain("Set MAIL_FROM under [vars] in wrangler.test.toml.");
     },
     timeoutMs,
   );

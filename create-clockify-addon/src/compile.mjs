@@ -548,7 +548,13 @@ const seen = [
   `  Helper: ${seenExample}`,
   `  entryFingerprint comes from "${sdk}/define". The text changes when anybody changes a field of the entry, custom fields included. A person who deletes from a page saw the entry as it was then: put the text into a hidden field beside the entry, and compare it in \`read\` of writeOnce, directly before the delete.`,
 ];
+const unbilled = (record) => [
+  `  Clockify saves ${record} without billable as not billable, also on a billable project, and it is then missing from the client's invoice. Send the billable flag of the project, from projects.get or projects.list.`,
+];
 const notes = {
+  "timeEntries.create": unbilled("an entry"),
+  "timeEntries.createForUser": unbilled("an entry"),
+  "expenses.create": unbilled("an expense"),
   "timeEntries.delete": seen,
   "timeEntries.deleteMany": seen,
   "invoiceItems.import": [

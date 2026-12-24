@@ -304,6 +304,11 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Changed
 
+- The generated `wrangler.toml` turns on `[observability]`, so Cloudflare keeps the log of the Worker. The operations
+  guide told authors to keep that table, and no project had it. Add it by hand to a project that `npm run deploy` has
+  changed.
+- The note of a new handler with `timeEntries.create`, `timeEntries.createForUser` or `expenses.create` in `uses` says
+  that Clockify saves the record as not billable when the call sends no `billable`, also on a billable project.
 - `--workflow preview` gives a Worker project the command of a test deployment,
   `npm run deploy -- --config wrangler.test.toml`. Before, it uploaded a version of the deployed Worker, which applied
   the new migrations to the database of its customers and told the author to replace its `ADDON_KEY`. `dist/preview` has

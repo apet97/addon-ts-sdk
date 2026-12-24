@@ -3,7 +3,8 @@ import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import { AddonSpecError, deployAddon } from "create-clockify-addon";
+import { AddonSpecError, deployAddon, generateFromSpec } from "create-clockify-addon";
+import { workerConfig } from "../../create-clockify-addon/src/workflow.mjs";
 import { withWorkerVar } from "../../create-clockify-addon/src/wrangler-toml.mjs";
 import { migrate, sql } from "../src/stores/sql";
 import { createSqliteDatabase } from "../src/stores/sqlite";
@@ -489,6 +490,22 @@ describe("create-clockify-addon --deploy", { timeout: 300_000 }, () => {
     await refusal(deployAddon({ directory, force: true, log: (line) => lines.push(line) }));
     expect(await calls()).toContain("--var DEVELOPER_MODE:true");
     expect(lines.join("\n")).toContain("Deploying for a developer workspace");
+  });
+
+  it("keeps the logs of a new Worker with and without a database, also in the copy that a deploy sends", async () => {
+    for (const store of ["d1", "memory"] as const) {
+      const directory = await mkdtemp(join(tmpdir(), "deploy-new-"));
+      onTestFinished(() => rm(directory, { recursive: true, force: true }));
+      await generateFromSpec({
+        directory,
+        spec: { specVersion: 2, key: "logs", name: "Logs", runtime: "worker", store },
+      });
+      const text = await readFile(join(directory, "wrangler.toml"), "utf8");
+      const table = "\n\n[observability]\nenabled = true\n";
+      expect(text.endsWith(table), store).toBe(true);
+      for (const sent of [text, withWorkerVar(text, "PUBLIC_BASE_URL", "https://a.example")])
+        expect(workerConfig(sent, "worker.js"), store).toContain(table);
+    }
   });
 
   it("writes a variable into the one [vars] table, also when a person wrote the table", () => {
