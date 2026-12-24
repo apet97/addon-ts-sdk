@@ -82,15 +82,16 @@ import {
 async function alert(...[error, context]: Parameters<AddonErrorReporter>) {
   const text = formatAddonError(error, context);
   console.error(text);
-  await fetch(ALERT_URL, {
+  const answer = await fetch(ALERT_URL, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ text }),
     signal: AbortSignal.timeout(10_000),
   });
+  if (!answer.ok) throw new Error(`The alert got HTTP ${answer.status}.`);
 }
 ```
 
-`formatAddonError` hides the same texts. On Node, pass `onError: alert`. On Workers, pass `onError: (error, context) => waitUntil(alert(error, context))` with `waitUntil` from `cloudflare:workers`, or Cloudflare can cancel the request. Read `ALERT_URL` from the environment, as a secret. Send at most one alert for each `context.job` and hour, because a job can fail at each run. An `AddonStorageError` is a storage failure that the SDK describes, such as stored credentials that the codec cannot read.
+`formatAddonError` hides the same texts. An alert that fails gives one line in the log. On Node, pass `onError: alert`. On Workers, pass `onError: (error, context) => waitUntil(alert(error, context))` with `waitUntil` from `cloudflare:workers`, or Cloudflare can cancel the request. Read `ALERT_URL` from the environment, as a secret. Send at most one alert for each `context.job` and hour, because a job can fail at each run. An `AddonStorageError` is a storage failure that the SDK describes, such as stored credentials that the codec cannot read.
 
 Never replace `ADDON_KEY`: the add-on could then read no installation. To change it, start once with the new key in `ADDON_KEY_NEW` beside it. The start saves everything with the new key and says so in the log. Then put the new key in `ADDON_KEY` and remove `ADDON_KEY_NEW`. A codec of your own does this with `createRotatingClockifyTokenCodec(newCodec, oldCodec)`.
