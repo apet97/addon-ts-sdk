@@ -18,10 +18,10 @@ import {
 import { helperBugs, helpersWithoutBug } from "../../create-clockify-addon/src/planted/helpers.mjs";
 import { plantedCheck, plantedVerdict } from "../../create-clockify-addon/src/planted/report.mjs";
 import {
+  bySpeed,
   commonIds,
   effectOf,
   hiddenDifference,
-  quickFirst,
   testScript,
   visibleDifference,
   withoutRandomIds,
@@ -1084,6 +1084,60 @@ test("runs everything", () => void [a.today(), a.long(28_800), a.short(60)]);`),
     expect([...one, ...two].toSorted()).toEqual(all);
   });
 
+  it("runs a slow file twice at once in one of the parts, and in another one only when a bug or a place needs it", async () => {
+    const runs = join(await mkdtemp(join(tmpdir(), "planted-runs-")), "runs");
+    onTestFinished(() => rm(dirname(runs), { recursive: true, force: true }));
+    // The name of checkInvariants makes a file slow by nature.
+    const slow = (body: string) =>
+      testFile(`import { appendFileSync } from "node:fs";
+import { createServer } from "node:net";
+import { setTimeout as delay } from "node:timers/promises";
+import * as a from "../src/a.js";
+test("as slow as checkInvariants", async () => {
+  appendFileSync(${JSON.stringify(runs)}, "run\\n");
+  ${body}
+});`);
+    const files = {
+      "src/a.ts": `export const long = (seconds: number) => seconds > 28_800;
+export const short = (seconds: number) => seconds < 60;
+`,
+      "tests/quick.test.ts": testFile(`import { long, short } from "../src/a.js";
+test("both limits", () => assert.deepEqual([long(28_800), short(60)], [false, false]));`),
+      // Another process on this port makes it fail.
+      "tests/slow.test.ts": slow(`const server = createServer();
+  await new Promise<void>((done, failed) => server.once("error", failed).listen(48732, "127.0.0.1", done));
+  await delay(1_500);
+  server.close();`),
+    };
+    const parts = async (directory: string) => [
+      await checkPlantedBugs({ directory, part: { number: 1, of: 2 } }),
+      await checkPlantedBugs({ directory, part: { number: 2, of: 2 } }),
+    ];
+    const reports = await parts(await project(files));
+    expect(reports.map(({ noticed }) => noticed)).toEqual([1, 1]);
+    // One part finds that the file needs the port for itself: two runs at once, and one alone. The other part needs no run.
+    expect(reports.flatMap(({ skipped }) => skipped)).toMatchObject([
+      { test: "tests/slow.test.ts", unstable: true },
+    ]);
+    expect((await readFile(runs, "utf8")).split("\n").length - 1).toBe(3);
+
+    const needed = await parts(
+      await project({
+        ...files,
+        "tests/quick.test.ts": testFile(`import { long } from "../src/a.js";
+test("calls one and checks nothing", () => void long(1));`),
+        "tests/slow.test.ts": slow(
+          "assert.deepEqual([a.long(28_800), a.short(60)], [false, false]);",
+        ),
+      }),
+    );
+    for (const report of needed)
+      expect(report).toMatchObject({
+        ...{ planned: 1, tried: 1, noticed: 1 },
+        ...{ unreached: [], untested: [], skipped: [], slow: [] },
+      });
+  });
+
   it("says that a part has no bug, and takes no part for an answer about all bugs", async () => {
     const directory = await project(quiet);
     const creator = join(repository, "create-clockify-addon/bin/create-clockify-addon.mjs");
@@ -1204,7 +1258,7 @@ test("slow", async () => {
     expect(lines.at(-1)).toMatch(/^Planted bugs: 1 of 3 tried, 1 noticed, 0 missed/);
   });
 
-  it("starts the test files last that play many records or start a Worker, when there is a time limit", async () => {
+  it("takes the test files for slow that play many records or start a Worker", async () => {
     const directory = await project({
       "tests/builds.test.ts": 'import { build } from "esbuild";\n',
       "tests/days.test.ts": 'import { day } from "./data.js";\n',
@@ -1222,9 +1276,12 @@ test("slow", async () => {
       "stores",
       "totals",
     ].map((name) => `tests/${name}.test.ts`);
-    expect(
-      await quickFirst({ directory, tests: [builds, days, invariants, stores, totals] }),
-    ).toEqual([days, totals, builds, invariants, stores]);
+    expect(await bySpeed({ directory, tests: [builds, days, invariants, stores, totals] })).toEqual(
+      [
+        [days, totals],
+        [builds, invariants, stores],
+      ],
+    );
   });
 
   it("ends at the time limit without a failure, and says so when it tried no bug", async () => {
