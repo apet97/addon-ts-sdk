@@ -152,3 +152,6 @@ answered from the behaviour model's observed outcomes for that role and plan. A 
 any evidence answers 501, so pick a role and plan that the operations you use were recorded with, or
 treat the 501 as a gap to record. `state().refusals` and the report's `refusals` list each such
 request. `openHostSession({ decisions: "recorded" })` allows only recorded answers.
+
+The host has no limit of requests in one second, because the twin's clock moves only with `advance`.
+`checkInvariants` tries the add-on against Clockify's 429.

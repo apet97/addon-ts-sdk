@@ -732,6 +732,15 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- The local host and Add-on Studio have no limit of requests in one second. The twin's clock stands still there, so the
+  51st request of a session got a 429, and so did each one after it, until the host started again.
+- The local host and the Studio show an add-on page at `/pto`, `/locations` or `/screenshots`. Before, the emulator took
+  these paths, and `--host` reported 200 for a page whose screenshot showed a 403.
+- After an uninstall and a new installation, `state()` of the local host and the Studio's stored state show the new
+  installation. Before, they said that nothing is installed.
+- `startLocalHost` closes its server and gives `fetch` back when the add-on does not compile, so a test run ends and shows
+  the error. The first screenshots taken in parallel share one Chrome. Before, the second one stayed open after `close()`,
+  and the process did not end.
 - `create-clockify-addon --tunnel` no longer says that the new add-on is live while an older process of it answers. It
   refuses a port that is in use, and it stops at once when the add-on or cloudflared ends during the start. When a signal
   such as SIGKILL ends one of them, the command closes the rest and names the signal. Before, it waited forever, and

@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
@@ -173,6 +173,96 @@ describe("local Clockify host", { timeout: 300_000 }, () => {
     expect(basic).not.toContain("DISABLE_MANUAL_MODE");
     await expect(host.switch({ role: "guest" as never })).rejects.toThrow(/Choose a role/);
     await expect(host.switch({ timeZone: "Mars/Olympus" })).rejects.toThrow(/IANA/);
+  });
+
+  it("answers more requests than one second of Clockify allows, because its clock stands still", async () => {
+    const host = await started({ plan: "PRO" });
+    await host.install();
+    const answers = new Set<number>();
+    for (let opened = 0; opened < 60; opened++)
+      answers.add((await host.page("/components/notes")).status);
+    expect([...answers]).toEqual([200]);
+  });
+
+  it("knows the installation that follows an uninstall", async () => {
+    const host = await started();
+    await host.install();
+    const first = host.identity.addonId;
+    await host.uninstall();
+    await host.install();
+    expect((await host.state()).installation).toBe("ACTIVE");
+    expect(host.identity.addonId).not.toBe(first);
+  });
+
+  it("serves an add-on page at a path of a Clockify service to a browser, with the calls of that page", async () => {
+    const host = await started({
+      addon: defineAddon({
+        key: "host-paths",
+        name: "Host paths",
+        store: "sqlite",
+        components: {
+          pto: component.sidebar({
+            path: "/pto",
+            uses: ["workspaces.get"],
+            handler: () => new Response("<p>Days off</p>"),
+            actions: {
+              save: action({ path: "/pto/save/:id", handler: ({ request }) => request.params }),
+            },
+          }),
+        },
+      }),
+    });
+    await host.install();
+    const url = await host.url("/pto");
+    const page = await fetch(url);
+    expect([page.status, await page.text()]).toEqual([200, "<p>Days off</p>"]);
+    const headers = {
+      "x-addon-token": new URL(url).searchParams.get("auth_token")!,
+      "content-type": "application/json",
+      origin: host.origin,
+    };
+    const saved = await fetch(`${host.origin}/pto/save/7`, { method: "POST", headers, body: "{}" });
+    expect([saved.status, await saved.json()]).toEqual([200, { id: "7" }]);
+    // Clockify's own paths still go to the emulator, and only with a token.
+    const workspace = `${host.origin}/api/v1/workspaces/${host.identity.workspaceId}`;
+    expect((await fetch(workspace)).status).toBe(403);
+    expect((await fetch(workspace, { headers })).status).toBe(200);
+  });
+
+  it("gives the network back and closes its server when the add-on does not compile", async () => {
+    const original = globalThis.fetch;
+    const servers = () =>
+      process.getActiveResourcesInfo().filter((name) => name === "TCPServerWrap").length;
+    const before = servers();
+    const page = { handler: () => new Response("") };
+    const addon = defineAddon({
+      key: "host-two",
+      name: "Host two",
+      store: "memory",
+      components: { one: component.sidebar(page), two: component.sidebar(page) },
+    });
+    await expect(startLocalHost({ addon })).rejects.toThrow(/At most one sidebar/);
+    expect(globalThis.fetch).toBe(original);
+    await expect.poll(servers).toBe(before);
+  });
+
+  it("starts one Chrome for screenshots that begin together, and tries again after a failed start", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "host-chrome-"));
+    onTestFinished(() => rm(directory, { recursive: true, force: true }));
+    const chrome = join(directory, "chrome");
+    await writeFile(chrome, `#!/bin/sh\necho started >> '${directory}/starts'\nexit 1\n`, {
+      mode: 0o755,
+    });
+    const starts = async () =>
+      (await readFile(join(directory, "starts"), "utf8")).trim().split("\n").length;
+    const host = await started({ chrome });
+    await host.install();
+    const shot = () => host.screenshot("/components/notes");
+    const together = await Promise.allSettled([shot(), shot()]);
+    expect(together.map(({ status }) => status)).toEqual(["rejected", "rejected"]);
+    expect(await starts()).toBe(1);
+    await expect(shot()).rejects.toThrow("Chrome did not start.");
+    expect(await starts()).toBe(2);
   });
 
   it("accepts --offline with --host on the command line", () => {

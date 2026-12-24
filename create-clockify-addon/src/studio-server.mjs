@@ -14,7 +14,6 @@ import {
   hideSecrets,
   openHostSession,
   respond,
-  servicePath,
   toRequest,
 } from "./host.mjs";
 
@@ -407,12 +406,7 @@ export async function main(load, port) {
     }
     if (!session)
       return reply({ message: failure ?? "The add-on is not running." }, 503);
-    const request = toRequest(incoming, origin);
-    if (servicePath.test(url.pathname))
-      return incoming.headers["x-addon-token"]
-        ? session.emulator.fetch(request)
-        : reply({ message: "Send the add-on token in X-Addon-Token." }, 403);
-    const response = await session.app.fetchHandler(request);
+    const response = await session.route(toRequest(incoming, origin));
     if (pages.some(({ path }) => path === url.pathname))
       note(`Page ${url.pathname}`, response.status);
     return response;

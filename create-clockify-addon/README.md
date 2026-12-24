@@ -824,7 +824,7 @@ by default `http://127.0.0.1:4747/__studio`. Set another port with `--port`,
 or `--port 0` for a free one. The add-on, its pages and the Clockify emulator
 share that origin, so no account, tunnel or Marketplace listing is needed. The
 emulator answers under `/api/v1`, `/report/v1`, `/pto`, `/locations` and
-`/screenshots`, so add-on routes there cannot be reached in the Studio. It
+`/screenshots`, except where the add-on has a route of its own. It
 answers only calls that carry an add-on token, and the Studio refuses requests
 from other sites. The page:
 
