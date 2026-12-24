@@ -805,8 +805,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   seconds after its time limit, after a stop or after Ctrl-C.
 - The check of the queries sees a statement that names `workspace_id` without limiting it: in `ORDER BY`, `GROUP BY`
   or `RETURNING`, in a join of two tables, and in `INSERT … SELECT`.
-- `E_EXPENSE_UNITS` finds a division or a product by 100 also behind a constant, a unary plus, `toFixed` and
-  `parseFloat`.
+- `E_EXPENSE_UNITS` finds a value times 100 also when the 100 is a constant with a name, and behind a unary plus,
+  `toFixed`, `parseFloat`, `Math.max` and `Math.min`.
 - The planted bugs are judged by more of what an add-on does: `npm run planted` tells two records in the path of a
   write apart, sees the messages to outside services, and leaves the kit its count of the queries of D1.
 - The strict check no longer takes the `timeZone` of a `WorkingPerson`, or of another object that the add-on fills,
