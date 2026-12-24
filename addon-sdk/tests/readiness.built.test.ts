@@ -1,11 +1,8 @@
 import { spawnSync } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import { checkAddonReadiness, type ReadinessCheck } from "create-clockify-addon";
 import { expect, it, onTestFinished, vi } from "vitest";
-import {
-  checkAddonReadiness,
-  type ReadinessCheck,
-} from "../../create-clockify-addon/src/index.mjs";
 import { excerpt } from "../../create-clockify-addon/src/ready.mjs";
 import {
   auditHandler,
