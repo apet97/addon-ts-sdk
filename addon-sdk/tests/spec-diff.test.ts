@@ -32,8 +32,8 @@ vi.mock("../../create-clockify-addon/src/invariants-check.mjs", async (importOri
     ...check,
     loadInvariants: (directory: string, plan: Plan) =>
       once("suite", directory, plan, () => check.loadInvariants(directory, plan)),
-    invariantFindings: (typescript: unknown, directory: string, plan: Plan) =>
-      once("findings", directory, plan, () => check.invariantFindings(typescript, directory, plan)),
+    checkedInvariants: (typescript: unknown, directory: string, plan: Plan) =>
+      once("checked", directory, plan, () => check.checkedInvariants(typescript, directory, plan)),
   };
 });
 
