@@ -70,6 +70,19 @@ describe("the table of times", () => {
     });
   });
 
+  it("takes the CPU time of a file that shows it, also when another run showed only how long it took", () => {
+    const cpu = (seconds: number) =>
+      line("test:creator:1 (Node 24.x)", `CPU time of tests/twin.test.ts: ${seconds} s`);
+    // Beside three other files, a file takes longer than its own work. A file that starts four processes takes shorter.
+    const { times } = run(
+      { 11: first, 12: second + cpu(300), 13: first + cpu(320) },
+      "11",
+      "12",
+      "13",
+    );
+    expect(times).toMatchObject({ tests: { "a-kit-test": 90, twin: 310 } });
+  });
+
   it("stays as it is when a run has no log or the runs show no times for projects", () => {
     const third = line("ci:sdk (Node 24.x)", file("a-kit-test", "2 tests", 90_000));
     for (const args of [["11", "13"], ["14"], [], ["11; echo"]]) {
