@@ -20,10 +20,13 @@ import { refuse } from "../schema.mjs";
 import { nothingNoticed } from "./report.mjs";
 import { dropSchemas } from "./schemas.mjs";
 import {
+  edgeBugs,
   entryReaders,
   helperBugs,
   helperBugTexts,
   seedText,
+  unreachedText,
+  unshownText,
   zoneArgument,
 } from "./helpers.mjs";
 import { chooseSites, codeSites, plantSite, probeSites } from "./sites.mjs";
@@ -681,6 +684,7 @@ class Trials {
       ok: code === 0 && !failed && !late,
       // The process ended before a test did: the add-on did not load.
       loaded: tested || late || code === 0,
+      late,
       ms: Date.now() - started,
       output,
       sites,
@@ -1194,32 +1198,77 @@ export async function checkPlantedBugs({
       }
       return effect;
     };
+    const controls = new Map();
     /**
-     * Whether an entry that no test has would change nothing either, because the add-on itself leaves it out. Then no test
-     * can show the bug, and none is missing. A test that fails on such an entry, or an add-on that shows nothing at all,
-     * proves nothing.
+     * Whether the test file shows what the add-on does with the entries that it reads at this place: with more of them
+     * inside the same period, the test fails or somebody sees a difference. Each place and file is tried once.
+     */
+    const controlOf = (bug, file) => {
+      const { helper } = bug.planted;
+      const place = JSON.stringify([helper, bug.places]);
+      const planted = { helper, made: "control" };
+      const copies = controls.get(place) ?? {
+        copy: trials.copy({ ...bug, planted }),
+        files: new Map(),
+      };
+      controls.set(place, copies);
+      const tried =
+        copies.files.get(file.test) ??
+        (async () => {
+          const trial = { copy: await copies.copy };
+          const result = await against(trial, file);
+          // A test that only takes too long shows nothing.
+          const shows = result.ok
+            ? (await effectIn(trial, file, result))?.difference
+            : !result.late &&
+              (await pairOf(file)) &&
+              !(await against(trial, file)).ok;
+          return { shows: Boolean(shows), madeFor: result.madeFor };
+        })();
+      copies.files.set(file.test, tried);
+      return tried;
+    };
+    /**
+     * Whether an entry at the edge that no test has would change nothing either, because the add-on itself leaves it out.
+     * Then no test can show the bug, and none is missing. This needs a test file that does show the entries inside the
+     * period. For another bug than one at the edge, such an entry is the control itself and proves nothing.
      */
     const leavesOut = async (missing) => {
       const { bug, passed } = missing;
       if (!entryReaders.has(bug.planted?.helper)) return false;
       const reading = passed.filter(({ result }) => result.called);
-      if (!reading.length) return false;
-      const made = { ...bug.planted, made: true };
+      const { bug: name } = bug.planted;
+      let shown = false;
+      for (const { file } of reading) {
+        const { shows, madeFor } = await controlOf(bug, file);
+        if (trials.ended) return false;
+        shown ||= shows;
+        missing.example ??= seedText(name, madeFor);
+      }
+      missing.unshown = !shown;
+      if (!shown || !edgeBugs.has(name)) return false;
+      const made = { ...bug.planted, made: "edge" };
       const trial = { copy: await trials.copy({ ...bug, planted: made }) };
-      let shows = false;
       try {
         for (const { file } of reading) {
           const result = await against(trial, file);
-          if (!result.ok || (await effectIn(trial, file, result))) {
-            missing.example = seedText(bug.planted.bug, result.madeFor);
-            return false;
-          }
-          shows ||= result.applied && result.seen.size > 0;
+          if (!result.ok || (await effectIn(trial, file, result))) return false;
         }
-        return shows && !trials.ended;
+        return !trials.ended;
       } finally {
         removeCopy(trial.copy);
       }
+    };
+    /** What an entry reader's test may also lack: a use of the entries that somebody sees, and code that no test runs. */
+    const alsoMissing = ({ bug: { file, planted }, unshown }) => {
+      if (!entryReaders.has(planted?.helper)) return "";
+      const beside = report.unreached.filter(({ place }) =>
+        place.startsWith(`${file}:`),
+      );
+      return (
+        (unshown ? ` ${unshownText(noTest)}` : "") +
+        unreachedText(noTest, beside, project.sources.get(file))
+      );
     };
     /** Say what it means that no file noticed this bug. */
     const judge = async (trial) => {
@@ -1255,7 +1304,7 @@ export async function checkPlantedBugs({
       else if (!met && passed.length && !pointless)
         report.missed.push({
           ...unnoticed,
-          why: `${noTest} has ${needs}.`,
+          why: `${noTest} has ${needs}.${alsoMissing(trial)}`,
           ...(trial.example && { example: trial.example }),
         });
       else if (difference || kind === "declared")

@@ -795,10 +795,11 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - The skill starts with a whole `addon.spec.json` and a whole handler. It says that the path of a view or an action is served
   as it stands, that the generator needs no network beside its packages, and what a server written by hand must do itself.
   Authors who read about shapes and fields first wrote the server by hand, where `npm run verify` checks nothing.
-- `npm run planted` no longer asks for a test of an entry that the add-on leaves out itself. An add-on that reads all time
-  and then picks its days has no entry at the edge of what it read, and three right add-ons could not pass. The check now
-  hands the add-on such an entry. When it changes nothing that somebody can see, no test is missing.
-  Otherwise the message holds the lines of a test: the entry to save, the call and what to compare.
+- `npm run planted` no longer asks for a test of an entry at the edge of a period when the add-on leaves it out itself. An
+  add-on that reads all time and then picks its days has no entry there, and two right add-ons could not pass. The check
+  now hands the add-on such an entry, and as a control others inside the same period. No test is missing only when the
+  control changes something that somebody can see and the edge does not. Otherwise the message holds the lines of a test:
+  the clock, the entry to save, the call and what to compare. It also names the code beside the read that no test runs.
 - `E_RAW_SEND` and the page about outside services say how to take back a call whose answer was lost: store a record before
   the call, and delete it only when the service confirms. Authors stored the call after a good answer only, so an add-on
   forgot a call that the service had taken.

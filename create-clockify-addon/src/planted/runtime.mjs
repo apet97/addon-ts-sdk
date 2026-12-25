@@ -16,8 +16,9 @@ let called = false;
 let applied = false;
 /** Whether the add-on read periods at whose edge no entry can start, and one at whose edge an entry can. */
 const edges = { impossible: false, possible: false };
-/** The path that the add-on answers now. */
+/** The path that the add-on answers now, and the time zone in the token of that request. */
 let asked;
+let askedZone;
 let noted = false;
 const users = new Set();
 /** The add-on's ID in the emulator, which is a random one for each run. */
@@ -96,11 +97,12 @@ function remember(token) {
   try {
     // A Worker has no Buffer. An ID is ASCII, so it does not matter how atob reads other text.
     const claims = token.split(".")[1];
-    const { user, addonId } = JSON.parse(
+    const { user, addonId, timezone } = JSON.parse(
       atob(claims.replaceAll("-", "+").replaceAll("_", "/")),
     );
     if (typeof user === "string") users.add(user);
     if (typeof addonId === "string") addons.add(addonId);
+    if (user) askedZone = timezone || undefined;
   } catch {
     // Not a token.
   }
@@ -356,6 +358,7 @@ function keepKind(entry) {
     billable,
     description,
     entry.tagIds,
+    lengthOf(entry),
   ]);
   if (kinds.size < KINDS && !kinds.has(kind)) kinds.set(kind, entry);
 }
@@ -370,32 +373,80 @@ function keepWritten(body) {
   }
 }
 
-/** Where an entry has to start so that the bug takes it or loses it. */
-function madeStarts({ start, end }) {
-  const [from, to] = [Date.parse(start), Date.parse(end)];
-  if (planted.bug === "start") return [from];
-  if (planted.bug === "end") return [to];
-  if (planted.bug === "utc") return [from - HOUR, from, to - HOUR, to + HOUR];
-  const recent = addonNow() - 2 * HOUR;
-  return [recent >= from && recent < to ? recent : from + (to - from) / 2];
+/** How long the entry took. An add-on that looks for its own entry can compare its end too. */
+const lengthOf = ({ start, end, timeInterval = { start, end } }) => {
+  const length = Date.parse(timeInterval.end) - Date.parse(timeInterval.start);
+  return length > 0 ? length : HOUR;
+};
+
+/** The length as Clockify writes it, such as PT1H30M. */
+function durationOf(length) {
+  const seconds = Math.round(length / 1_000);
+  const parts = [
+    [Math.floor(seconds / 3_600), "H"],
+    [Math.floor(seconds / 60) % 60, "M"],
+    [seconds % 60, "S"],
+  ];
+  const text = parts.map(([n, unit]) => (n ? n + unit : "")).join("");
+  return `PT${text || "0S"}`;
 }
 
+/** The largest distance of a time zone from UTC, and how far from now the control has an entry on each day. */
+const ZONE_HOURS = 14;
+const CONTROL_DAYS = 31;
+const around = (at, count, step) =>
+  Array.from({ length: 2 * count + 1 }, (_, n) => at + (n - count) * step);
+
 /**
- * What the reader gives, and entries that the bug would take or lose if a test had them. When such an entry changes
- * nothing that somebody can see, the bug cannot either.
+ * Where the made entries start. At the edge, the bug takes them or loses them. The control has them inside the period:
+ * in its middle, on each day around now and at equal distances.
  */
+function madeStarts({ start, end }) {
+  const [from, to] = [Date.parse(start), Date.parse(end)];
+  if (planted.made === "control") {
+    const recent = addonNow() - 2 * HOUR;
+    const step = (to - from) / (CONTROL_DAYS + 1);
+    return [
+      ...around(recent, CONTROL_DAYS, DAY).filter((at) => at > from && at < to),
+      from + (to - from) / 2,
+      ...Array.from({ length: CONTROL_DAYS }, (_, n) => from + (n + 1) * step),
+    ];
+  }
+  if (planted.bug === "start") return [from];
+  if (planted.bug === "end") return [to];
+  return [from, to].flatMap((edge) => around(edge, ZONE_HOURS, HOUR));
+}
+
+/** The instants of a period for a test that the author can paste. */
+function instantsOf({ start, end }) {
+  const [from, to] = [Date.parse(start), Date.parse(end)];
+  const recent = addonNow() - 2 * HOUR;
+  const inside =
+    recent >= from && recent < to ? recent : from + (to - from) / 2;
+  return {
+    start: wholeSecond(from),
+    end: wholeSecond(to),
+    inside: wholeSecond(inside),
+  };
+}
+
+/** What the reader gives, and entries at the edge of the period or, as the control, inside it. */
 async function* withMade(right, userIds, window) {
   for await (const entry of right) {
     if (!running(entry)) keepKind(entry);
     yield entry;
   }
-  // Without an entry of the add-on's kind, the plain one proves nothing: a filter can leave out only that one.
-  applied ||= kinds.size > 0;
-  // For a test that the author can paste. A test that fails on the made entry ends its process before the exit above.
+  // A test that fails on the made entry ends its process before the exit above.
   if (record && !noted) {
     noted = true;
-    const start = wholeSecond(madeStarts(window)[0]);
-    write({ sites: {}, seen: [], madeFor: { start, path: asked } });
+    const now = wholeSecond(addonNow());
+    const madeFor = {
+      ...instantsOf(window),
+      now,
+      path: asked,
+      ...(asked && { timeZone: askedZone }),
+    };
+    write({ sites: {}, seen: [], madeFor });
   }
   const templates = kinds.size ? [...kinds.values()] : [plainEntry];
   let made = 0;
@@ -408,8 +459,8 @@ async function* withMade(right, userIds, window) {
           userId,
           timeInterval: {
             start: wholeSecond(start),
-            end: wholeSecond(start + HOUR),
-            duration: "PT1H",
+            end: wholeSecond(start + lengthOf(template)),
+            duration: durationOf(lengthOf(template)),
           },
         };
 }

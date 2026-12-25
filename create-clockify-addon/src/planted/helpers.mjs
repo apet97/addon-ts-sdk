@@ -162,28 +162,59 @@ export const zoneArgument = {
   workedDays: [1],
 };
 
+/** The bugs at the edge of a period. An add-on that leaves out the entries there itself cannot show them. */
+export const edgeBugs = new Set(["start", "end", "utc"]);
+
+export const unshownText = (noTest) =>
+  `${noTest} shows what the add-on does with the entries that it reads here: write one in which they change an answer, a write or a stored row.`;
+
+/**
+ * The code in the file of a reader of entries that no test runs. It can be the only code that uses what was read, as in
+ * an add-on that looks for its own entry after a write whose answer was lost.
+ */
+export function unreachedText(noTest, unreached, source) {
+  if (!unreached.length) return "";
+  const code = unreached
+    .slice(0, 3)
+    .map(({ place, code }) => `${place} \`${code}\``);
+  const lost = /\b(?:processRow|runWrite|writeOnce)\b/.test(source)
+    ? ' For what follows a write whose answer is lost, call twin.clock.inject({ kind: "disconnect-after-write", caller: "addon", remaining: 1 }) before the add-on writes, and check that the record exists once.'
+    : "";
+  return ` ${noTest} runs ${code.join(", ")} in the same file. If that code uses the entries, test it.${lost}`;
+}
+
 const seeds = {
-  start: "must count it",
-  end: "must not count it",
-  running: "must treat the timer as the request says",
+  start: ["start", "the period has an entry that starts there"],
+  end: ["end", "the period has no entry that starts there"],
+  running: ["inside", "the timer counts only if the request says so"],
+  user: ["inside", "the time of the two people stays apart"],
 };
 
 /**
- * The lines of a test with the entry that is missing, which begins at `start`, and the answer to compare. `path` is the
- * request that read the period. Without one, a job or an event read it.
+ * The lines of a test with the entry that is missing, and the answer to compare. `read` has the instants of a period that
+ * the add-on read at `now`: its `start`, its `end` and one `inside`. `path` is the request that read it, with a token of
+ * `timeZone`. Without one, a job or an event did.
  */
-export function seedText(bug, { start, path } = {}) {
-  if (!start || !Object.hasOwn(seeds, bug)) return;
-  const end = new Date(Date.parse(start) + 3_600_000).toISOString();
-  const entry = {
-    start,
+export function seedText(bug, { path, now, timeZone, ...read } = {}) {
+  if (bug === "utc")
+    return `In a test, give the workspace another zone with startTwin(t, { timeZone: "Pacific/Kiritimati" }), and save an entry close to each end of the period that the add-on reads there.`;
+  if (!read.start || !Object.hasOwn(seeds, bug)) return;
+  const [at, right] = seeds[bug];
+  const end = new Date(Date.parse(read[at]) + 3_600_000).toISOString();
+  const entry = JSON.stringify({
+    start: read[at],
     ...(bug !== "running" && { end: end.replace(".000Z", "Z") }),
     description: "Edge",
-  };
+  });
+  const save =
+    bug === "user"
+      ? `const [, other] = (await twin.user("GET", "/users")).body; await twin.user("POST", \`/user/\${other.id}/time-entries\`, ${entry});`
+      : `await twin.user("POST", "/time-entries", ${entry});`;
+  const twin = `const twin = await startTwin(t, ${JSON.stringify({ now, timeZone })});`;
   const act = path
     ? `const { body } = await twin.call(${JSON.stringify(path)}); Compare body with the right answer`
     : "Then run the job or send the event, and compare what the add-on stores or sends";
-  return `In a test: await twin.user("POST", "/time-entries", ${JSON.stringify(entry)}); ${act}: it ${seeds[bug]}.`;
+  return `In a test: ${twin} ${save} ${act}: ${right}.`;
 }
 
 /** For each bug: what it does, what to check, and what a test needs before the bug can show. */
