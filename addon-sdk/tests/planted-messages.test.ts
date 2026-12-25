@@ -6,16 +6,18 @@ import { unreachedText } from "../../create-clockify-addon/src/planted/helpers.m
 import { reader } from "./entry-reader";
 import { lazyProject } from "./lazy-addon";
 
-/** The view gives four numbers of entries. Each file reads its own period, and no entry of the test is at its edges. */
+/**
+ * The view gives three numbers of entries. Each file reads its own period, and no entry of the test is at its edges.
+ * planted-pasted-lines.test.ts has the plain reader, whose entries the view shows as they are.
+ */
 const handler = `import { json } from "@apet97/clockify-addon-sdk/define";
 import type { ViewHandler } from "../generated/handlers.js";
 import { fromAll } from "../lib/all.js";
-import { fromNoon } from "../lib/noon.js";
 import { nights } from "../lib/nights.js";
 import { unused } from "../lib/unused.js";
 
 const handler: ViewHandler<"views.lastWeek"> = async (ctx) =>
-  json({ users: [], all: await fromAll(ctx), noon: await fromNoon(ctx), nights: await nights(ctx), unused: await unused(ctx) });
+  json({ users: [], all: await fromAll(ctx), nights: await nights(ctx), unused: await unused(ctx) });
 export default handler;
 `;
 
@@ -31,10 +33,6 @@ it("gives the lines of a test also for an entry that the add-on leaves out itsel
       '{ start: "2000-01-01T00:00:00Z", end: "2100-01-01T00:00:00Z" }',
       "entry.timeInterval.start >= week.start && entry.timeInterval.start < week.end",
     ),
-  );
-  await writeFile(
-    join(directory, "src/lib/noon.ts"),
-    reader("fromNoon", "{ start: noon(week.start), end: noon(week.end) }", "entry.id"),
   );
   // Nobody sees what this one reads, as when only a lost answer needs it.
   await writeFile(
@@ -91,8 +89,6 @@ test("counts a night", async (t) => {
     ["src/lib/all.ts", false],
     ["src/lib/nights.ts", false],
     ["src/lib/nights.ts", false],
-    ["src/lib/noon.ts", false],
-    ["src/lib/noon.ts", false],
     ["src/lib/unused.ts", true],
     ["src/lib/unused.ts", true],
   ]);
@@ -122,12 +118,6 @@ test("counts a night", async (t) => {
       "start",
       "No test has an entry that starts at the first instant of the period.",
     ],
-    ["src/lib/noon.ts", "end", "No test has an entry that starts at the instant the period ends."],
-    [
-      "src/lib/noon.ts",
-      "start",
-      "No test has an entry that starts at the first instant of the period.",
-    ],
     [
       "src/lib/unused.ts",
       "end",
@@ -151,8 +141,8 @@ test("counts a night", async (t) => {
   const line =
     /^In a test: const twin = await startTwin\(t, \{"now":"[^"]+"(?:,"timeZone":"[^"]+")?\}\); await twin\.user\("POST", "\/time-entries", \{"start":"[-\d]{10}T(?:00|12):00:00Z","end":"[-\d]{10}T(?:01|13):00:00Z","description":"Edge"\}\); const \{ body \} = await twin\.call\("\/api\/last-week"\); .*: the period (has an|has no) entry that starts there\.$/;
   expect(examples.map((text) => line.exec(text)?.[1] ?? text).toSorted()).toEqual([
-    ...Array<string>(4).fill("has an"),
-    ...Array<string>(4).fill("has no"),
+    ...Array<string>(3).fill("has an"),
+    ...Array<string>(3).fill("has no"),
   ]);
   // A timer starts inside the period and has no end.
   for (const example of examplesOf(/running timer/))
