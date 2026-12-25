@@ -19,7 +19,12 @@ import { loadTypeScript, onStop, removeFolder } from "../project-tools.mjs";
 import { refuse } from "../schema.mjs";
 import { nothingNoticed } from "./report.mjs";
 import { dropSchemas } from "./schemas.mjs";
-import { helperBugs, helperBugTexts, zoneArgument } from "./helpers.mjs";
+import {
+  entryReaders,
+  helperBugs,
+  helperBugTexts,
+  zoneArgument,
+} from "./helpers.mjs";
 import { chooseSites, codeSites, plantSite, probeSites } from "./sites.mjs";
 
 const CODE_BUGS = 20;
@@ -1160,6 +1165,49 @@ export async function checkPlantedBugs({
         limit: ms * SLOWER + GRACE_MS,
       });
     const noTest = report.worker ? "No test in Node" : "No test";
+    /** The effect of a bug on what a file sees, with `result` as the first run on the copy with the bug. */
+    const effectIn = async (trial, file, result) => {
+      const pair = await pairOf(file);
+      if (trials.ended || !pair) return;
+      const ids = commonIds(pair[0].seen, pair[1].seen);
+      const shown = (run) => withoutRandomIds(run.seen, ids);
+      const runs = [pair.map(shown), [shown(result)]];
+      // Most bugs that no test notices show nothing in the first run, so nothing needs a second run.
+      let effect = effectOf(...runs);
+      for (let more = 0; effect && more < PAIRS; more++) {
+        // In turn, so both meet the same load: it decides how many states of a page a test sees until a job ends.
+        const right = await trials.run(probed, file.test, { whole: true });
+        const wrong = await against(trial, file);
+        if (trials.ended) return;
+        runs[0].push(shown(right));
+        runs[1].push(shown(wrong));
+        effect = effectOf(...runs);
+      }
+      return effect;
+    };
+    /**
+     * Whether an entry that no test has would change nothing either, because the add-on itself leaves it out. Then no test
+     * can show the bug, and none is missing. A test that fails on such an entry, or an add-on that shows nothing at all,
+     * proves nothing.
+     */
+    const leavesOut = async ({ bug, passed }) => {
+      if (!entryReaders.has(bug.planted?.helper)) return false;
+      const reading = passed.filter(({ result }) => result.called);
+      if (!reading.length) return false;
+      const made = { ...bug.planted, made: true };
+      const trial = { copy: await trials.copy({ ...bug, planted: made }) };
+      let shows = false;
+      try {
+        for (const { file } of reading) {
+          const result = await against(trial, file);
+          if (!result.ok || (await effectIn(trial, file, result))) return false;
+          shows ||= result.seen.size > 0;
+        }
+        return shows && !trials.ended;
+      } finally {
+        removeCopy(trial.copy);
+      }
+    };
     /** Say what it means that no file noticed this bug. */
     const judge = async (trial) => {
       const { bug, copy, passed, wavering } = trial;
@@ -1176,27 +1224,14 @@ export async function checkPlantedBugs({
       let difference;
       let undecided;
       for (const { file, result } of met ? passed : []) {
-        const pair = await pairOf(file);
+        const effect = await effectIn(trial, file, result);
         if (trials.ended) return;
-        if (!pair) continue;
-        const ids = commonIds(pair[0].seen, pair[1].seen);
-        const shown = (run) => withoutRandomIds(run.seen, ids);
-        const runs = [pair.map(shown), [shown(result)]];
-        // Most bugs that no test notices show nothing in the first run, so nothing needs a second run.
-        let effect = effectOf(...runs);
-        for (let more = 0; effect && more < PAIRS; more++) {
-          // In turn, so both meet the same load: it decides how many states of a page a test sees until a job ends.
-          const right = await trials.run(probed, file.test, { whole: true });
-          const wrong = await against(trial, file);
-          if (trials.ended) return;
-          runs[0].push(shown(right));
-          runs[1].push(shown(wrong));
-          effect = effectOf(...runs);
-        }
         difference = effect?.difference;
         if (difference) break;
         undecided ??= effect?.undecided;
       }
+      const pointless = !met && (await leavesOut(trial));
+      if (trials.ended) return;
       report.tried++;
       if (
         kind === "platform" &&
@@ -1204,7 +1239,7 @@ export async function checkPlantedBugs({
         !passed.some(({ result }) => result.called)
       )
         report.missed.push({ ...unnoticed, why: `${noTest} runs this code.` });
-      else if (!met && passed.length)
+      else if (!met && passed.length && !pointless)
         report.missed.push({ ...unnoticed, why: `${noTest} has ${needs}.` });
       else if (difference || kind === "declared")
         report.missed.push({ ...unnoticed, ...(difference && { difference }) });
@@ -1216,11 +1251,13 @@ export async function checkPlantedBugs({
       else if (undecided)
         report.undecided.push({ ...unnoticed, difference: undecided });
       else
-        report.unseen.push(
-          passed.length
-            ? unnoticed
-            : { ...unnoticed, why: "With it, the add-on does not load." },
-        );
+        report.unseen.push({
+          ...unnoticed,
+          ...(pointless && {
+            why: `${noTest} has ${needs}, and one would change nothing: the add-on leaves it out.`,
+          }),
+          ...(!passed.length && { why: "With it, the add-on does not load." }),
+        });
       return remove();
     };
 

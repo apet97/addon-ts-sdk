@@ -244,7 +244,7 @@ function watched(addon) {
     return created.get(emulator);
   };
   const environment = (env = {}) => {
-    const now = env.now ?? Date.now;
+    const now = (addonNow = env.now ?? Date.now);
     if (outside) watchOutside(now);
     let own = environments.get(env);
     if (!own)
@@ -309,6 +309,7 @@ const movedWindow = (window, ms) => ({
   start: moved(window.start, ms),
   end: moved(window.end, ms),
 });
+const wholeSecond = (at) => new Date(at).toISOString().replace(/\.\d+Z$/, "Z");
 const shift = { day: -1, week: -7 };
 const starts = (entry) => Date.parse(entry.timeInterval?.start ?? "");
 const running = (entry) => !entry.timeInterval?.end;
@@ -320,6 +321,67 @@ const stopped = (entry) => ({
     duration: "PT1H",
   },
 });
+
+/** The clock of the add-on that started last. */
+let addonNow = Date.now;
+/** One entry of each kind that a reader gave so far. What a filter of the add-on lets through, it lets through again. */
+const kinds = new Map();
+const KINDS = 8;
+const plainEntry = {
+  description: "Work",
+  projectId: null,
+  taskId: null,
+  tagIds: [],
+  billable: true,
+  type: "REGULAR",
+};
+
+/** Where an entry has to start so that the bug takes it or loses it. */
+function madeStarts({ start, end }) {
+  const [from, to] = [Date.parse(start), Date.parse(end)];
+  if (planted.bug === "start") return [from];
+  if (planted.bug === "end") return [to];
+  if (planted.bug === "utc") return [from - HOUR, from, to - HOUR, to + HOUR];
+  const recent = addonNow() - 2 * HOUR;
+  return [recent >= from && recent < to ? recent : from + (to - from) / 2];
+}
+
+/**
+ * What the reader gives, and entries that the bug would take or lose if a test had them. When such an entry changes
+ * nothing that somebody can see, the bug cannot either.
+ */
+async function* withMade(right, userIds, window) {
+  for await (const entry of right) {
+    const { type, projectId, taskId, billable, description } = entry;
+    const kind = JSON.stringify([
+      type,
+      projectId,
+      taskId,
+      billable,
+      !description,
+      entry.tagIds?.length,
+    ]);
+    if (kinds.size < KINDS && !running(entry) && !kinds.has(kind))
+      kinds.set(kind, entry);
+    yield entry;
+  }
+  applied = true;
+  const templates = kinds.size ? [...kinds.values()] : [plainEntry];
+  let made = 0;
+  for (const userId of await userIds())
+    for (const start of madeStarts(window))
+      for (const template of templates)
+        yield {
+          ...template,
+          id: `3ade${String(++made).padStart(20, "0")}`,
+          userId,
+          timeInterval: {
+            start: wholeSecond(start),
+            end: wholeSecond(start + HOUR),
+            duration: "PT1H",
+          },
+        };
+}
 
 /** Every item but the last one, as when a loop ends one page too early. */
 async function* withoutLast(items) {
@@ -360,6 +422,10 @@ async function* entries({
   window,
   wantsRunning,
 }) {
+  if (planted.made) {
+    yield* withMade(read(userIds, window, wantsRunning), userIds, window);
+    return;
+  }
   const start = Date.parse(window.start);
   const end = Date.parse(window.end);
   // Clockify keeps a start in whole seconds, so at any other instant the bug has nothing to lose or to take.

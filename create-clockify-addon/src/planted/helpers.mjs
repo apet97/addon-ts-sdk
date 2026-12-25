@@ -16,6 +16,13 @@ const entryBugs = [
   "user",
 ];
 
+/** The helpers that read time entries. The runtime can hand the add-on an entry that no test has. */
+export const entryReaders = new Set([
+  "timeEntriesIn",
+  "entriesStartingIn",
+  "entriesInPeriod",
+]);
+
 /** The bugs that each helper can have, by the module that exports it. */
 export const helperBugs = {
   [define]: {
