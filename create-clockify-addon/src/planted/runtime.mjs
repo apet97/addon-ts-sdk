@@ -57,6 +57,9 @@ const operators = {
 const note = (id, differs) =>
   (sites[id] = sites[id] || (differs ?? sites[id] ?? null));
 
+/** Notes that a piece of code runs. */
+export const reach = (id) => note(id, true);
+
 export function either(id, left, operator, right) {
   const [run, wrong] = operators[operator];
   const value = run(left, right);

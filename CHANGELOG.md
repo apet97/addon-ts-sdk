@@ -796,9 +796,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   as it stands, that the generator needs no network beside its packages, and what a server written by hand must do itself.
   Authors who read about shapes and fields first wrote the server by hand, where `npm run verify` checks nothing.
 - `npm run planted` no longer asks for a test of an entry at the edge of a period when the add-on leaves it out itself. An
-  add-on that reads all time and then picks its days has no entry there, and two right add-ons could not pass. The check
+  add-on that reads all time and then picks its days has no entry there, and the message did not say how to test that. The check
   now hands the add-on such an entry, and as a control others inside the same period. No test is missing only when the
-  control changes something that somebody can see and the edge does not. Otherwise the message holds the lines of a test:
+  control changes something that somebody can see, the edge does not, and no other code can use what was read: no second
+  user of the same read, and no code after it that no test runs. Otherwise the message holds the lines of a test:
   the clock, the entry to save, the call and what to compare. It also names the code beside the read that no test runs.
 - `E_RAW_SEND` and the page about outside services say how to take back a call whose answer was lost: store a record before
   the call, and delete it only when the service confirms. Authors stored the call after a good answer only, so an add-on

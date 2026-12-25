@@ -24,11 +24,13 @@ import {
   entryReaders,
   helperBugs,
   helperBugTexts,
+  otherUsersText,
   seedText,
   unreachedText,
   unshownText,
   zoneArgument,
 } from "./helpers.mjs";
+import { entryUsers, probePieces, unrunPieces } from "./entry-users.mjs";
 import { chooseSites, codeSites, plantSite, probeSites } from "./sites.mjs";
 
 const CODE_BUGS = 20;
@@ -364,11 +366,17 @@ function helperUses(ts, directory, program, names) {
       if (found) {
         const { helper, file } = found;
         const key = `${helper} ${file}`;
-        const use = uses.get(key) ?? { ...found, places: [], zone: false };
+        const use = uses.get(key) ?? {
+          ...found,
+          places: [],
+          nodes: [],
+          zone: false,
+        };
         const { line } = source.getLineAndCharacterOfPosition(
           node.getStart(source),
         );
         use.places.push(`${name}:${line + 1}`);
+        use.nodes.push(node);
         const call = callOf(node);
         use.zone ||= !zoneArgument[helper] || !call || !inUtc(call, helper);
         uses.set(key, use);
@@ -382,10 +390,10 @@ function helperUses(ts, directory, program, names) {
 
 /** The bugs in the kit's helpers that this add-on's code can meet. */
 function platformBugs(uses, spec) {
-  const bugs = uses.flatMap(({ module, helper, file, places, zone }) =>
+  const bugs = uses.flatMap(({ module, helper, file, places, nodes, zone }) =>
     helperBugs[module][helper]
       .filter((bug) => bug !== "utc" || zone)
-      .map((bug) => ({ helper, bug, file, places })),
+      .map((bug) => ({ helper, bug, file, places, nodes })),
   );
   const deletes = Object.entries(spec.webhooks ?? {})
     .filter(([, { events = [], event }]) =>
@@ -401,7 +409,7 @@ function platformBugs(uses, spec) {
     );
   if (deletes.length)
     bugs.push({ helper: "defineAddon", bug: "deletes", places: deletes });
-  return bugs.map(({ helper, bug, file, places }) => {
+  return bugs.map(({ helper, bug, file, places, nodes }) => {
     const { bug: does, check, needs } = helperBugTexts[bug];
     return {
       kind: "platform",
@@ -411,6 +419,7 @@ function platformBugs(uses, spec) {
       needs,
       planted: { helper, bug },
       file,
+      nodes,
       sources: new Map(),
     };
   });
@@ -896,6 +905,7 @@ async function load(directory) {
     sources,
     uses,
     typeErrors,
+    usersOf: entryUsers({ ts, program, directory }),
     // The runtime's module of a package that the project does not import may not resolve.
     modules: new Set([
       define,
@@ -1228,6 +1238,43 @@ export async function checkPlantedBugs({
       copies.files.set(file.test, tried);
       return tried;
     };
+    const readers = new Map();
+    /**
+     * The other code that can use what is read at this place: what none of these test files runs, or else the other uses of
+     * a read that several share. A visible effect in one use does not tell which of them showed it.
+     */
+    const otherUsersOf = (bug, reading) => {
+      const key = JSON.stringify([bug.planted.helper, bug.places]);
+      const known =
+        readers.get(key) ??
+        (async () => {
+          const { shared, pieces } = project.usersOf(bug.nodes);
+          const sources = new Map(
+            [...Map.groupBy(pieces, ({ file }) => file)].map(([file, some]) => [
+              file,
+              probePieces(
+                project.sources.get(file),
+                some,
+                runtimePath(file, "runtime.mjs"),
+              ),
+            ]),
+          );
+          const copy = await trials.copy({ sources });
+          const runs = await Promise.all(
+            reading.map(({ file }) =>
+              trials.run(copy, file.test, { whole: true }),
+            ),
+          );
+          removeCopy(copy);
+          const ran = new Set(
+            runs.flatMap(({ sites }) => [...(sites?.keys() ?? [])]),
+          );
+          const unrun = unrunPieces(pieces, ran);
+          return unrun.length ? unrun : shared;
+        })();
+      readers.set(key, known);
+      return known;
+    };
     /**
      * Whether an entry at the edge that no test has would change nothing either, because the add-on itself leaves it out.
      * Then no test can show the bug, and none is missing. This needs a test file that does show the entries inside the
@@ -1238,14 +1285,16 @@ export async function checkPlantedBugs({
       if (!entryReaders.has(bug.planted?.helper)) return false;
       const reading = passed.filter(({ result }) => result.called);
       const { bug: name } = bug.planted;
+      let read = false;
       let shown = false;
       for (const { file } of reading) {
         const { shows, madeFor } = await controlOf(bug, file);
         if (trials.ended) return false;
+        read ||= Boolean(madeFor);
         shown ||= shows;
         missing.example ??= seedText(name, madeFor);
       }
-      missing.unshown = !shown;
+      missing.unshown = read && !shown;
       if (!shown || !edgeBugs.has(name)) return false;
       const made = { ...bug.planted, made: "edge" };
       const trial = { copy: await trials.copy({ ...bug, planted: made }) };
@@ -1254,19 +1303,21 @@ export async function checkPlantedBugs({
           const result = await against(trial, file);
           if (!result.ok || (await effectIn(trial, file, result))) return false;
         }
-        return !trials.ended;
       } finally {
         removeCopy(trial.copy);
       }
+      missing.others = await otherUsersOf(bug, reading);
+      return !trials.ended && !missing.others.length;
     };
     /** What an entry reader's test may also lack: a use of the entries that somebody sees, and code that no test runs. */
-    const alsoMissing = ({ bug: { file, planted }, unshown }) => {
+    const alsoMissing = ({ bug: { file, planted }, unshown, others }) => {
       if (!entryReaders.has(planted?.helper)) return "";
       const beside = report.unreached.filter(({ place }) =>
         place.startsWith(`${file}:`),
       );
       return (
         (unshown ? ` ${unshownText(noTest)}` : "") +
+        (others?.length ? ` ${otherUsersText(noTest, others)}` : "") +
         unreachedText(noTest, beside, project.sources.get(file))
       );
     };

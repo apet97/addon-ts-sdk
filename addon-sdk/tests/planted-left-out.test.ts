@@ -232,3 +232,90 @@ test("pasted", async (t) => {
   const left = [...again.missed, ...again.unseen, ...again.undecided].map(({ bug }) => bug);
   for (const { bug } of kinds) expect(left.filter((text) => bug.test(text))).toEqual([]);
 }, 400_000);
+
+it("asks for the entry when code that no test runs can use what the view leaves out", async () => {
+  const directory = await lazyProject({
+    "views.lastWeek": `import { json } from "@apet97/clockify-addon-sdk/define";
+import type { ViewHandler } from "../generated/handlers.js";
+import { inner } from "../lib/inner.js";
+import { either } from "../lib/either.js";
+import { readAgain } from "../lib/again.js";
+
+const handler: ViewHandler<"views.lastWeek"> = async (ctx) => {
+  if (ctx.now() < 9) return json({ users: [], again: await readAgain(ctx) });
+  return json({ users: [], inner: await inner(ctx), either: await either(ctx) });
+};
+export default handler;
+`,
+  });
+  onTestFinished(() => rm(directory, { recursive: true, force: true }));
+  const lib = join(directory, "src/lib");
+  await mkdir(lib, { recursive: true });
+  const imports = `import type { ViewHandler } from "../generated/handlers.js";
+type Ctx = Parameters<ViewHandler<"views.lastWeek">>[0];
+`;
+  /** Reads from noon to noon. The entries at the two instants are in the list or not, which only its users decide. */
+  const list = `import { timeEntriesIn } from "@apet97/clockify-addon-sdk/define";
+${imports}
+export const noon = (ctx: Ctx, days: number) =>
+  new Date(ctx.now() - days * 86_400_000).toISOString().slice(0, 10) + "T12:00:00Z";
+export async function list(ctx: Ctx) {
+  const starts: string[] = [];
+  const window = { start: noon(ctx, 9), end: noon(ctx, 0) };
+  for await (const entry of timeEntriesIn(ctx.clockify, window, { types: "all" }))
+    starts.push(new Date(entry.timeInterval.start).toISOString());
+  return starts;
+}
+`;
+  const between = `const between = starts.filter(
+    (start) => Date.parse(start) > Date.parse(noon(ctx, 9)) && Date.parse(start) < Date.parse(noon(ctx, 0)),
+  );`;
+  await writeFile(join(lib, "shared.ts"), list);
+  await writeFile(
+    join(lib, "inner.ts"),
+    `${imports}import { list, noon } from "./shared.js";
+export async function inner(ctx: Ctx) {
+  const starts = await list(ctx);
+  ${between}
+  return between.length;
+}
+`,
+  );
+  await writeFile(
+    join(lib, "again.ts"),
+    `${imports}import { list } from "./shared.js";
+export async function readAgain(ctx: Ctx) {
+  const starts = await list(ctx);
+  return starts.length;
+}
+`,
+  );
+  // One user only, and one of its branches gives everything that it read.
+  await writeFile(
+    join(lib, "either.ts"),
+    `${list}
+export async function either(ctx: Ctx) {
+  const starts = await list(ctx);
+  if (ctx.now() < 9) return starts.length;
+  ${between}
+  return between.length;
+}
+`,
+  );
+  const { missed, unseen } = await checkPlantedBugs({ directory });
+  const edge = /starts exactly when/;
+  expect(unseen.filter(({ bug }) => edge.test(bug))).toEqual([]);
+  const named = missed
+    .filter(({ bug, why }) => edge.test(bug) && why)
+    .map(({ places, why }) => [
+      places[0]!.split(":")[0],
+      /can also reach (.*?), and no test/i.exec(why!)?.[1],
+    ])
+    .toSorted();
+  const shared = ["src/lib/shared.ts", expect.stringMatching(/src\/lib\/again\.ts:5 /)];
+  const either = [
+    "src/lib/either.ts",
+    expect.stringMatching(/src\/lib\/either\.ts:17 `return starts\.length;`/),
+  ];
+  expect(named).toEqual([either, either, shared, shared]);
+}, 300_000);

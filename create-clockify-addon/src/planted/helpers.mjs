@@ -168,6 +168,15 @@ export const edgeBugs = new Set(["start", "end", "utc"]);
 export const unshownText = (noTest) =>
   `${noTest} shows what the add-on does with the entries that it reads here: write one in which they change an answer, a write or a stored row.`;
 
+/** Other code that can use the entries of a read. What one user does with an entry says nothing about another one. */
+export const otherUsersText = (noTest, others) =>
+  `What the add-on reads here can also reach ${others
+    .slice(0, 3)
+    .map(({ place, code }) => `${place} \`${code}\``)
+    .join(
+      ", ",
+    )}, and ${noTest.replace(/^N/, "n")} shows that this code leaves out such an entry.`;
+
 /**
  * The code in the file of a reader of entries that no test runs. It can be the only code that uses what was read, as in
  * an add-on that looks for its own entry after a write whose answer was lost.
@@ -197,7 +206,7 @@ const seeds = {
  */
 export function seedText(bug, { path, now, timeZone, ...read } = {}) {
   if (bug === "utc")
-    return `In a test, give the workspace another zone with startTwin(t, { timeZone: "Pacific/Kiritimati" }), and save an entry close to each end of the period that the add-on reads there.`;
+    return `In a test, give the workspace another zone with startTwin(t, { timeZone: "Pacific/Kiritimati" }), and save an entry within an hour of each end of the period that the add-on reads there.${read.start ? ` In this run the period was from ${read.start} to ${read.end}.` : ""}`;
   if (!read.start || !Object.hasOwn(seeds, bug)) return;
   const [at, right] = seeds[bug];
   const end = new Date(Date.parse(read[at]) + 3_600_000).toISOString();
