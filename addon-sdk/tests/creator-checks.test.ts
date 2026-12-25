@@ -329,9 +329,9 @@ export default handler;
         'member.status && !["ACTIVE", "PENDING"].includes(member.status)',
         'member.status === "INACTIVE"',
       ]) {
-        const [first, ...others] = await found('status: "ALL"', body);
-        expect(first?.[0], body).toBe("E_PERSON_STATUS");
-        expect(first?.[1]).toContain('{ status: "ACTIVE", "include-roles": false }');
+        const [first = [], ...others] = await found('status: "ALL"', body);
+        expect(first[0], body).toBe("E_PERSON_STATUS");
+        expect(first[1]).toContain('{ status: "ACTIVE", "include-roles": false }');
         expect(others).toEqual([]);
         // The list of the active people already answers it.
         expect(await found('status: "ACTIVE"', body), body).toEqual([]);
