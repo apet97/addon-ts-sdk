@@ -43,6 +43,7 @@ const sourceFile = /\.[cm]?[jt]s$/;
 const define = "@apet97/clockify-addon-sdk/define";
 const clock = new URL("./clock.mjs", import.meta.url).href;
 const schemaWatch = new URL("./schema-watch.mjs", import.meta.url).href;
+const modules = new URL("./modules.mjs", import.meta.url).href;
 
 const slashes = (path) => path.split(sep).join("/");
 
@@ -600,6 +601,7 @@ class Trials {
       ...process.env,
       NO_COLOR: "1",
       NODE_COMPILE_CACHE: join(this.scratch, "compiled"),
+      CLOCKIFY_PLANTED_COMPILED: join(this.scratch, "modules"),
       CLOCKIFY_PLANTED_RECORD: record,
     };
     // These would make a test process talk to the test runner that this process may run in.
@@ -616,7 +618,12 @@ class Trials {
     env.CLOCKIFY_PLANTED_CLOCK = String(started - this.clock);
     const child = spawn(
       process.execPath,
-      [...this.project.flags, "--test-reporter=tap", test],
+      [
+        ...this.project.flags,
+        `--import=${modules}`,
+        "--test-reporter=tap",
+        test,
+      ],
       {
         cwd: copy,
         env,

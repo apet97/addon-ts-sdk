@@ -1,7 +1,8 @@
 // Usage: node scripts/ci-times.mjs <run> [<run> ...]
 // Writes scripts/ci-times.json from the logs of CI runs: how many seconds each test file took, and each example and shape
-// with its planted bugs. The jobs divide and order their work by these times. One runner can be half as fast as another, so
-// give more than one run, the newest last. The table gets the mean.
+// with its planted bugs. The jobs divide and order their work by these times. A file of the creator tests shows its CPU
+// time (addon-sdk/tests/cpu-time.setup.ts), and the table gets that. One runner can be half as fast as another, so give more
+// than one run, the newest last. The table gets the mean.
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 
@@ -14,7 +15,7 @@ if (!runs.length || !runs.every((run) => /^\d+$/.test(run))) {
   process.exit(2);
 }
 
-const measured = { tests: new Map(), projects: new Map() };
+const measured = { tests: new Map(), projects: new Map(), cpu: new Map() };
 const add = (kind, name, seconds) =>
   measured[kind].set(name, [...(measured[kind].get(name) ?? []), seconds]);
 const folderOf = (name) => name.split(" ")[0];
@@ -39,6 +40,9 @@ for (const run of runs) {
     const [, file, tests, ms] =
       /\stests\/(\S+)\.test\.ts \(([^)]*)\) (\d+)ms/.exec(line) ?? [];
     if (file) add("tests", file, ms / 1000);
+    const [, busy, used] =
+      /\sCPU time of tests\/(\S+)\.test\.ts: (\d+) s/.exec(line) ?? [];
+    if (busy) add("cpu", busy, Number(used));
     if (tests?.includes("failed"))
       console.log(`${file} failed in run ${run}: its time can be wrong.`);
     const [, list = ""] = /^verify:examples:\d.* Times: (.*)/.exec(line) ?? [];
@@ -58,10 +62,12 @@ for (const run of runs) {
   }
 }
 
+const { cpu, ...kinds } = measured;
+for (const [name, list] of cpu) kinds.tests.set(name, list);
 const mean = (list) =>
   Math.round(list.reduce((sum, one) => sum + one, 0) / list.length);
 const times = Object.fromEntries(
-  Object.entries(measured).map(([kind, names]) => [
+  Object.entries(kinds).map(([kind, names]) => [
     kind,
     Object.fromEntries(
       [...names]

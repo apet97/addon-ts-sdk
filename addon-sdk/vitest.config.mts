@@ -5,6 +5,8 @@ import { ByTime } from "./tests/by-time.mjs";
 const workerd = "tests/**/*.workerd.test.ts";
 const built = "tests/**/*.built.test.ts";
 const tests = new URL("tests/", import.meta.url);
+/** The projects of the CI jobs that divide their files. */
+const divided = { testTimeout: 300_000, setupFiles: ["./tests/cpu-time.setup.ts"] };
 
 // A test that runs the creator type-checks whole projects. These tests take most of the suite's time, so CI runs
 // them in jobs of their own. The content of a test file and of the helpers beside it that it imports decides, so a new
@@ -45,9 +47,9 @@ export default defineConfig({
         },
       },
       // These tests run the creator, tsc and whole add-ons.
-      { extends: true, test: { name: "creator", include: creator, testTimeout: 300_000 } },
+      { extends: true, test: { name: "creator", include: creator, ...divided } },
       { extends: true, test: { name: "workerd", include: [workerd] } },
-      { extends: true, test: { name: "built", include: [built], testTimeout: 300_000 } },
+      { extends: true, test: { name: "built", include: [built], ...divided } },
     ],
     coverage: {
       provider: "v8",

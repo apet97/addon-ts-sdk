@@ -49,7 +49,7 @@ import { plantedCheck, plantedVerdict } from "./planted/report.mjs";
 import { checkPlantedBugs } from "./planted/run.mjs";
 import { project, reachedScripts } from "./project.mjs";
 import { installAdvice } from "./install-advice.mjs";
-import { invariantFindings, loadInvariants } from "./invariants-check.mjs";
+import { checkedInvariants, loadInvariants } from "./invariants-check.mjs";
 import {
   addonLines,
   overwriteRisks,
@@ -579,8 +579,11 @@ function renderProposal(parts) {
   ].join("\n\n");
 }
 
-/** Read the request, spec and invariants and render the proposal, without writing. */
-async function draft(directory) {
+/**
+ * Read the request, spec and invariants and render the proposal, without writing. With `check`, the result also has the
+ * findings about the invariants for `requireNoFindings`. Both come from one start of the invariants.
+ */
+async function draft(directory, { check = false } = {}) {
   const [request, specText, invariantsText] = await Promise.all(
     [workflowFiles.request, workflowFiles.spec, workflowFiles.invariants].map(
       (name) => read(directory, name),
@@ -616,11 +619,20 @@ async function draft(directory) {
     );
   const asked = askedIn(request);
   const decisions = decisionsOf(spec, plan, asked);
-  const { suite, findings } = await loadInvariants(directory, plan);
+  const inspect = () =>
+    checkedInvariants(typescriptFor(directory), directory, plan);
+  const { suite, findings } = check
+    ? await inspect()
+    : await loadInvariants(directory, plan);
   if (!suite) {
-    const result = { spec, plan, decisions };
+    const result = {
+      spec,
+      plan,
+      decisions,
+      invariantFindings: check ? findings : (await inspect()).findings,
+    };
     // The full list comes first: a type error often says why the file does not load.
-    await requireNoFindings(directory, result);
+    requireNoFindings(directory, result);
     refuseFindings(findings, result);
   }
   // The answers belong in the rules, so the questions come before the rules exist.
@@ -708,6 +720,7 @@ async function draft(directory) {
     plan,
     decisions,
     untested,
+    ...(check && { invariantFindings: findings }),
   };
 }
 
@@ -772,7 +785,7 @@ function changesSince(approval, { reviewed, hashes, outline, directory }) {
  * Everything that a later step would refuse and that shows without generated code, as one list. A change to the
  * spec or the invariants after the approval costs the person a second one, so the proposal waits for these.
  */
-async function findingsOf(directory, { spec, plan }) {
+function findingsOf(directory, { spec, plan, invariantFindings }) {
   const rules = [
     planRule(directory, plan.manifest, spec),
     storageRule(spec.store),
@@ -785,13 +798,16 @@ async function findingsOf(directory, { spec, plan }) {
         code: "E_NOT_READY",
         message: `${id}: ${message}`,
       })),
-    ...(await invariantFindings(typescriptFor(directory), directory, plan)),
+    ...invariantFindings,
   ];
 }
 
-/** Refuse files with findings, before a person reads the proposal and again before the approval is recorded. */
-async function requireNoFindings(directory, result) {
-  const findings = await findingsOf(directory, result);
+/**
+ * Refuse a draft with findings, before a person reads the proposal and again before the approval is recorded. The draft
+ * was made with `check`.
+ */
+function requireNoFindings(directory, result) {
+  const findings = findingsOf(directory, result);
   if (findings.length) refuseFindings(findings, result);
 }
 
@@ -840,14 +856,14 @@ export async function proposeAddon({ directory = "." } = {}) {
     const text = await read(target, name);
     if (text?.trim()) await put(target, name, text);
   }
-  const result = await draft(target);
+  const result = await draft(target, { check: true });
   if (result.missing)
     refuse(
       "E_WORKFLOW",
       result.missing.join(", "),
       "Write these files first. Start with --workflow start.",
     );
-  await requireNoFindings(target, result);
+  requireNoFindings(target, result);
   await writeFile(join(target, workflowFiles.proposal), result.proposal);
   return {
     directory: target,
@@ -876,8 +892,8 @@ export async function proposeAddon({ directory = "." } = {}) {
 }
 
 /** Where the proposal and approval stand: the current digest, and why an approval does not cover it. */
-async function approvalState(directory) {
-  const current = await draft(directory);
+async function approvalState(directory, options) {
+  const current = await draft(directory, options);
   if (current.missing) return { current };
   const written = await read(directory, workflowFiles.proposal);
   const { approval } = current;
@@ -973,7 +989,7 @@ export async function approveAddon({
   const target = resolve(directory);
   if (typeof by !== "string" || !by.trim())
     refuse("E_WORKFLOW", "--by", "Name the person who reviewed the proposal.");
-  const state = await approvalState(target);
+  const state = await approvalState(target, { check: true });
   if (state.current.missing)
     refuse(
       "E_WORKFLOW",
@@ -988,7 +1004,7 @@ export async function approveAddon({
       `The proposal is missing or out of date. Run ${command(target, "propose")} and review it again.`,
     );
   // The text of the proposal does not show every change to the invariants or to a migration.
-  await requireNoFindings(target, state.current);
+  requireNoFindings(target, state.current);
   if (unattended !== true)
     await confirmAtTerminal({
       by: by.trim(),
@@ -1605,8 +1621,12 @@ export async function runWorkflow({ directory = ".", offline } = {}) {
         command(target, "propose"),
       );
     requireDecisions(state.current.decisions);
+    // A finding refuses the files before a person reads them. The approval checks them again.
     if (!state.approved && !proposed)
-      await requireNoFindings(target, state.current);
+      requireNoFindings(
+        target,
+        (await approvalState(target, { check: true })).current,
+      );
     done("proposal", `${workflowFiles.proposal} is current.`, {
       digest: state.current.digest,
     });

@@ -654,17 +654,23 @@ async function trial(directory, spec, generated, known) {
   }
 }
 
-/** The rules, steps and faults of the loaded invariants (`suite`), or why they do not load (`findings`). */
+/**
+ * The rules, steps and faults of the loaded invariants (`suite`), or why they do not load (`findings`). `checkedInvariants`
+ * gives the same suite.
+ */
 export const loadInvariants = (directory, plan) =>
   trial(directory, plan.spec, generatedFiles(directory, plan));
 
-/** Everything about the invariants and the migrations that a later step would refuse, without generated code. */
-export async function invariantFindings(ts, directory, plan) {
+/**
+ * The loaded invariants (`suite`), and everything about them and the migrations that a later step would refuse, without
+ * generated code (`findings`).
+ */
+export async function checkedInvariants(ts, directory, plan) {
   const generated = generatedFiles(directory, plan);
   const { program, source, names } = programOf(ts, directory, generated);
   const errors = typeErrors(ts, program, source);
   const known = knownOptions(ts, program, names);
-  return [
+  const findings = [
     ...errors.map((message) => ({
       code: "E_INVARIANTS_TYPES",
       message,
@@ -689,6 +695,10 @@ export async function invariantFindings(ts, directory, plan) {
       code: "E_INVARIANTS_NOT_COMPARED",
       message: `${rule} never says what it compared, so a run without a matching record would count as proved. Call world.compared(records.length, "the record that the rule needs") in its check.`,
     })),
-    ...(await trial(directory, plan.spec, generated, known)).findings,
   ];
+  const loaded = await trial(directory, plan.spec, generated, known);
+  return {
+    suite: loaded.suite,
+    findings: [...findings, ...loaded.findings],
+  };
 }
