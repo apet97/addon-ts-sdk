@@ -16,10 +16,10 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import {
-  freePort,
   packPeer,
   verifyOpenRoutes,
 } from "../create-clockify-addon/scripts/verify-spec-scaffolds.mjs";
+import { freePort } from "../create-clockify-addon/src/free-port.mjs";
 import { signalGroup } from "../create-clockify-addon/src/process-group.mjs";
 import { placeholderKey } from "../create-clockify-addon/src/spec-rules.mjs";
 import { startLocalRegistry } from "./local-registry.mjs";

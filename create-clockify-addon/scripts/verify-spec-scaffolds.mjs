@@ -14,7 +14,6 @@ import {
   writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -22,6 +21,7 @@ import { fileURLToPath } from "node:url";
 import { format } from "prettier";
 import { inspectRuntimeJavaScript } from "../../scripts/javascript-runtime-inspection.mjs";
 import schema from "../addon.spec.schema.json" with { type: "json" };
+import { freePort } from "../src/free-port.mjs";
 import { WRANGLER_COMPATIBILITY_DATE } from "../src/wrangler-date.mjs";
 
 const pairs = [
@@ -360,15 +360,6 @@ export function verifyWrangler(directory, variant) {
   );
   verifyWorkerBundle(bundleDirectory, variant);
   return bundleDirectory;
-}
-
-export async function freePort() {
-  const server = createServer().listen(0, "127.0.0.1");
-  await once(server, "listening");
-  const { port } = server.address();
-  server.close();
-  await once(server, "close");
-  return port;
 }
 
 /**

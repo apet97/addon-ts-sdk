@@ -9,7 +9,6 @@ import {
   rm,
   writeFile,
 } from "node:fs/promises";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
@@ -37,6 +36,7 @@ import {
   projectionTest,
 } from "./e2e.mjs";
 import { returningEvents } from "./events.mjs";
+import { freePort } from "./free-port.mjs";
 import { lateDeletionRisks } from "./late-deletions.mjs";
 import {
   isWorkerSecret,
@@ -1330,17 +1330,6 @@ export async function auditAddon({ directory = ".", signal } = {}) {
     );
   }
   return { ...report, checks };
-}
-
-function freePort() {
-  return new Promise((done, fail) => {
-    const server = createServer();
-    server.once("error", fail);
-    server.listen(0, "127.0.0.1", () => {
-      const { port } = server.address();
-      server.close(() => done(port));
-    });
-  });
 }
 
 /** Start the Node bundle offline with throwaway settings and compare its served manifest with manifest.json. */
