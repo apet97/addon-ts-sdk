@@ -363,8 +363,8 @@ function keepKind(entry) {
 /** An add-on that looks for its own entry knows it by what it wrote. */
 function keepWritten(body) {
   try {
-    const { start, end, ...entry } = JSON.parse(body);
-    if (start) keepKind({ ...plainEntry, ...entry });
+    const entry = JSON.parse(body);
+    if (entry.start) keepKind({ ...plainEntry, ...entry });
   } catch {
     // Not an entry.
   }
