@@ -20,17 +20,14 @@ import { refuse } from "../schema.mjs";
 import { nothingNoticed } from "./report.mjs";
 import { dropSchemas } from "./schemas.mjs";
 import {
-  edgeBugs,
   entryReaders,
   helperBugs,
   helperBugTexts,
-  otherUsersText,
   seedText,
   unreachedText,
   unshownText,
   zoneArgument,
 } from "./helpers.mjs";
-import { entryUsers, probePieces, unrunPieces } from "./entry-users.mjs";
 import { chooseSites, codeSites, plantSite, probeSites } from "./sites.mjs";
 
 const CODE_BUGS = 20;
@@ -366,17 +363,11 @@ function helperUses(ts, directory, program, names) {
       if (found) {
         const { helper, file } = found;
         const key = `${helper} ${file}`;
-        const use = uses.get(key) ?? {
-          ...found,
-          places: [],
-          nodes: [],
-          zone: false,
-        };
+        const use = uses.get(key) ?? { ...found, places: [], zone: false };
         const { line } = source.getLineAndCharacterOfPosition(
           node.getStart(source),
         );
         use.places.push(`${name}:${line + 1}`);
-        use.nodes.push(node);
         const call = callOf(node);
         use.zone ||= !zoneArgument[helper] || !call || !inUtc(call, helper);
         uses.set(key, use);
@@ -390,10 +381,10 @@ function helperUses(ts, directory, program, names) {
 
 /** The bugs in the kit's helpers that this add-on's code can meet. */
 function platformBugs(uses, spec) {
-  const bugs = uses.flatMap(({ module, helper, file, places, nodes, zone }) =>
+  const bugs = uses.flatMap(({ module, helper, file, places, zone }) =>
     helperBugs[module][helper]
       .filter((bug) => bug !== "utc" || zone)
-      .map((bug) => ({ helper, bug, file, places, nodes })),
+      .map((bug) => ({ helper, bug, file, places })),
   );
   const deletes = Object.entries(spec.webhooks ?? {})
     .filter(([, { events = [], event }]) =>
@@ -409,7 +400,7 @@ function platformBugs(uses, spec) {
     );
   if (deletes.length)
     bugs.push({ helper: "defineAddon", bug: "deletes", places: deletes });
-  return bugs.map(({ helper, bug, file, places, nodes }) => {
+  return bugs.map(({ helper, bug, file, places }) => {
     const { bug: does, check, needs } = helperBugTexts[bug];
     return {
       kind: "platform",
@@ -419,7 +410,6 @@ function platformBugs(uses, spec) {
       needs,
       planted: { helper, bug },
       file,
-      nodes,
       sources: new Map(),
     };
   });
@@ -700,7 +690,7 @@ class Trials {
       seen,
       called: parts.some((part) => part.called),
       applied: parts.some((part) => part.applied),
-      madeFor: parts.find((part) => part.madeFor)?.madeFor,
+      period: parts.find((part) => part.period)?.period,
     };
   }
 
@@ -905,7 +895,6 @@ async function load(directory) {
     sources,
     uses,
     typeErrors,
-    usersOf: entryUsers({ ts, program, directory }),
     // The runtime's module of a package that the project does not import may not resolve.
     modules: new Set([
       define,
@@ -1216,7 +1205,7 @@ export async function checkPlantedBugs({
     const controlOf = (bug, file) => {
       const { helper } = bug.planted;
       const place = JSON.stringify([helper, bug.places]);
-      const planted = { helper, made: "control" };
+      const planted = { helper, control: true };
       const copies = controls.get(place) ?? {
         copy: trials.copy({ ...bug, planted }),
         files: new Map(),
@@ -1233,91 +1222,31 @@ export async function checkPlantedBugs({
             : !result.late &&
               (await pairOf(file)) &&
               !(await against(trial, file)).ok;
-          return { shows: Boolean(shows), madeFor: result.madeFor };
+          return Boolean(shows);
         })();
       copies.files.set(file.test, tried);
       return tried;
     };
-    const readers = new Map();
     /**
-     * The other code that can use what is read at this place: what none of these test files runs, or else the other uses of
-     * a read that several share. A visible effect in one use does not tell which of them showed it.
+     * What helps the author to write the test that is missing for a bug in a reader of entries: the lines of that test, and
+     * whether any test shows what the add-on does with the entries.
      */
-    const otherUsersOf = (bug, reading) => {
-      const key = JSON.stringify([bug.planted.helper, bug.places]);
-      const known =
-        readers.get(key) ??
-        (async () => {
-          const { shared, pieces } = project.usersOf(bug.nodes);
-          const sources = new Map(
-            [...Map.groupBy(pieces, ({ file }) => file)].map(([file, some]) => [
-              file,
-              probePieces(
-                project.sources.get(file),
-                some,
-                runtimePath(file, "runtime.mjs"),
-              ),
-            ]),
-          );
-          const copy = await trials.copy({ sources });
-          const runs = await Promise.all(
-            reading.map(({ file }) =>
-              trials.run(copy, file.test, { whole: true }),
-            ),
-          );
-          removeCopy(copy);
-          const ran = new Set(
-            runs.flatMap(({ sites }) => [...(sites?.keys() ?? [])]),
-          );
-          const unrun = unrunPieces(pieces, ran);
-          return unrun.length ? unrun : shared;
-        })();
-      readers.set(key, known);
-      return known;
-    };
-    /**
-     * Whether an entry at the edge that no test has would change nothing either, because the add-on itself leaves it out.
-     * Then no test can show the bug, and none is missing. This needs a test file that does show the entries inside the
-     * period. For another bug than one at the edge, such an entry is the control itself and proves nothing.
-     */
-    const leavesOut = async (missing) => {
-      const { bug, passed } = missing;
-      if (!entryReaders.has(bug.planted?.helper)) return false;
-      const reading = passed.filter(({ result }) => result.called);
-      const { bug: name } = bug.planted;
-      let read = false;
+    const adviceOn = async ({ bug, passed }) => {
+      const reading = passed.filter(({ result }) => result.period);
+      if (!entryReaders.has(bug.planted?.helper) || !reading.length) return {};
       let shown = false;
-      for (const { file } of reading) {
-        const { shows, madeFor } = await controlOf(bug, file);
-        if (trials.ended) return false;
-        read ||= Boolean(madeFor);
-        shown ||= shows;
-        missing.example ??= seedText(name, madeFor);
-      }
-      missing.unshown = read && !shown;
-      if (!shown || !edgeBugs.has(name)) return false;
-      const made = { ...bug.planted, made: "edge" };
-      const trial = { copy: await trials.copy({ ...bug, planted: made }) };
-      try {
-        for (const { file } of reading) {
-          const result = await against(trial, file);
-          if (!result.ok || (await effectIn(trial, file, result))) return false;
-        }
-      } finally {
-        removeCopy(trial.copy);
-      }
-      missing.others = await otherUsersOf(bug, reading);
-      return !trials.ended && !missing.others.length;
+      for (const { file } of reading) shown ||= await controlOf(bug, file);
+      const example = seedText(bug.planted.bug, reading[0].result.period);
+      return { unshown: !shown, ...(example && { example }) };
     };
     /** What an entry reader's test may also lack: a use of the entries that somebody sees, and code that no test runs. */
-    const alsoMissing = ({ bug: { file, planted }, unshown, others }) => {
+    const alsoMissing = ({ file, planted }, unshown) => {
       if (!entryReaders.has(planted?.helper)) return "";
       const beside = report.unreached.filter(({ place }) =>
         place.startsWith(`${file}:`),
       );
       return (
         (unshown ? ` ${unshownText(noTest)}` : "") +
-        (others?.length ? ` ${otherUsersText(noTest, others)}` : "") +
         unreachedText(noTest, beside, project.sources.get(file))
       );
     };
@@ -1343,7 +1272,7 @@ export async function checkPlantedBugs({
         if (difference) break;
         undecided ??= effect?.undecided;
       }
-      const pointless = !met && (await leavesOut(trial));
+      const { unshown, ...lines } = met ? {} : await adviceOn(trial);
       if (trials.ended) return;
       report.tried++;
       if (
@@ -1352,11 +1281,11 @@ export async function checkPlantedBugs({
         !passed.some(({ result }) => result.called)
       )
         report.missed.push({ ...unnoticed, why: `${noTest} runs this code.` });
-      else if (!met && passed.length && !pointless)
+      else if (!met && passed.length)
         report.missed.push({
           ...unnoticed,
-          why: `${noTest} has ${needs}.${alsoMissing(trial)}`,
-          ...(trial.example && { example: trial.example }),
+          why: `${noTest} has ${needs}.${alsoMissing(bug, unshown)}`,
+          ...lines,
         });
       else if (difference || kind === "declared")
         report.missed.push({ ...unnoticed, ...(difference && { difference }) });
@@ -1370,9 +1299,6 @@ export async function checkPlantedBugs({
       else
         report.unseen.push({
           ...unnoticed,
-          ...(pointless && {
-            why: `${noTest} has ${needs}, and one would change nothing: the add-on leaves it out.`,
-          }),
           ...(!passed.length && { why: "With it, the add-on does not load." }),
         });
       return remove();

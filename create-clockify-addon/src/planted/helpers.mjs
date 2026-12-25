@@ -162,20 +162,8 @@ export const zoneArgument = {
   workedDays: [1],
 };
 
-/** The bugs at the edge of a period. An add-on that leaves out the entries there itself cannot show them. */
-export const edgeBugs = new Set(["start", "end", "utc"]);
-
 export const unshownText = (noTest) =>
   `${noTest} shows what the add-on does with the entries that it reads here: write one in which they change an answer, a write or a stored row.`;
-
-/** Other code that can use the entries of a read. What one user does with an entry says nothing about another one. */
-export const otherUsersText = (noTest, others) =>
-  `What the add-on reads here can also reach ${others
-    .slice(0, 3)
-    .map(({ place, code }) => `${place} \`${code}\``)
-    .join(
-      ", ",
-    )}, and ${noTest.replace(/^N/, "n")} shows that this code leaves out such an entry.`;
 
 /**
  * The code in the file of a reader of entries that no test runs. It can be the only code that uses what was read, as in

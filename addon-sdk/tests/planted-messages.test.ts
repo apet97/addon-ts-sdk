@@ -3,6 +3,7 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
 import { checkPlantedBugs } from "create-clockify-addon";
+import { unreachedText } from "../../create-clockify-addon/src/planted/helpers.mjs";
 import { lazyProject } from "./lazy-addon";
 
 /** The view gives four numbers of entries. Each file reads its own period, and no entry of the test is at its edges. */
@@ -36,10 +37,11 @@ export async function ${name}(ctx: Parameters<ViewHandler<"views.lastWeek">>[0])
 }
 `;
 
-it("asks for no entry that the add-on leaves out itself, and still asks for one that it shows", async () => {
+it("gives the lines of a test also for an entry that the add-on leaves out itself, and says when no test shows the entries", async () => {
   const directory = await lazyProject({ "views.lastWeek": handler });
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
   await mkdir(join(directory, "src/lib"), { recursive: true });
+  // It reads all time and picks its week afterwards, so an entry at the edge of the period changes nothing.
   await writeFile(
     join(directory, "src/lib/all.ts"),
     reader(
@@ -52,17 +54,17 @@ it("asks for no entry that the add-on leaves out itself, and still asks for one 
     join(directory, "src/lib/noon.ts"),
     reader("fromNoon", "{ start: noon(week.start), end: noon(week.end) }", "entry.id"),
   );
-  // Nobody sees what this one reads, as when only a lost answer needs it. So an entry that changes nothing proves nothing.
+  // Nobody sees what this one reads, as when only a lost answer needs it.
   await writeFile(
     join(directory, "src/lib/unused.ts"),
     reader(
       "unused",
       "{ start: noon(week.start), end: noon(week.end) }",
       "entry.id",
-      "ctx.now() < 9 ? entries : 0",
+      "ctx.now() < 9 ? Number(entries > 5) : 0",
     ),
   );
-  // One test has an entry with this text and length, on another day than the edges. A plain entry there proves nothing.
+  // One test has an entry with this text and length, on another day than the edges. The view shows no other entry.
   await writeFile(
     join(directory, "src/lib/nights.ts"),
     reader(
@@ -92,7 +94,7 @@ test("counts a night", async (t) => {
       .map(({ places, bug, why }) => [
         places[0]!.split(":")[0],
         /period starts/.test(bug) ? "start" : "end",
-        why?.replace(/ (?:and one would|No test (?:shows|runs)) .*/, ""),
+        why?.replace(/ No test (?:shows|runs) .*/, ""),
       ])
       .toSorted();
   /** The files with a bug at an edge that counts as missed, with whether the message says that nobody sees the entries. */
@@ -103,6 +105,8 @@ test("counts a night", async (t) => {
       /No test shows what the add-on does with the entries/.test(why!),
     ]);
   expect(unshown.toSorted()).toEqual([
+    ["src/lib/all.ts", false],
+    ["src/lib/all.ts", false],
     ["src/lib/nights.ts", false],
     ["src/lib/nights.ts", false],
     ["src/lib/noon.ts", false],
@@ -110,13 +114,22 @@ test("counts a night", async (t) => {
     ["src/lib/unused.ts", true],
     ["src/lib/unused.ts", true],
   ]);
-  // The text belongs to a bug at an edge only, and only to the reader whose entries inside the period were seen.
-  const leftOut = unseen.filter(({ why }) => why?.includes("the add-on leaves it out"));
-  expect(new Set(leftOut.map(({ places }) => places[0]!.split(":")[0]))).toEqual(
-    new Set(["src/lib/all.ts"]),
+  // The code beside the read that no test runs could be the only user of the entries.
+  const beside = missed.filter(({ why }) => why?.includes("in the same file"));
+  expect(new Set(beside.map(({ places }) => places[0]!.split(":")[0]))).toEqual(
+    new Set(["src/lib/unused.ts"]),
   );
-  expect(leftOut.filter(({ bug }) => !/starts exactly when|in UTC/.test(bug))).toEqual([]);
+  expect(beside[0]!.why).toMatch(
+    /No test runs src\/lib\/unused\.ts:\d+ `entries > 5` in the same file\. If that code uses the entries, test it\.$/,
+  );
+  expect(edges(unseen)).toEqual([]);
   expect(edges(missed)).toEqual([
+    ["src/lib/all.ts", "end", "No test has an entry that starts at the instant the period ends."],
+    [
+      "src/lib/all.ts",
+      "start",
+      "No test has an entry that starts at the first instant of the period.",
+    ],
     [
       "src/lib/nights.ts",
       "end",
@@ -146,32 +159,37 @@ test("counts a night", async (t) => {
   ]);
   // The message holds the entry to save, at the edge that this run read, and the call that shows it.
   const examplesOf = (what: RegExp) =>
-    missed.flatMap(({ bug, example }) => (what.test(bug) && example ? [example] : [])).toSorted();
+    missed.flatMap(({ bug, example }) => (what.test(bug) && example ? [example] : []));
   const examples = examplesOf(/starts exactly when/);
-  expect(examples).toEqual(
-    ["has an", "has an", "has an", "has no", "has no", "has no"].map(
-      (what) =>
-        expect.stringMatching(
-          new RegExp(
-            `^In a test: const twin = await startTwin\\(t, \\{"now":"[^"]+"(?:,"timeZone":"[^"]+")?\\}\\); await twin\\.user\\("POST", "/time-entries", \\{"start":"[-\\d]{10}T12:00:00Z","end":"[-\\d]{10}T13:00:00Z","description":"Edge"\\}\\); const \\{ body \\} = await twin\\.call\\("/api/last-week"\\); .*: the period ${what} entry that starts there\\.$`,
-          ),
-        ) as string,
-    ),
-  );
+  // The window of all time, not the week that the add-on picks from it.
+  expect(
+    examples.filter((text) => /"start":"2(?:000|100)-01-01T00:00:00Z"/.test(text)),
+  ).toHaveLength(2);
+  // Which test file read the period first decides the clock, so the order of the messages says nothing.
+  const line =
+    /^In a test: const twin = await startTwin\(t, \{"now":"[^"]+"(?:,"timeZone":"[^"]+")?\}\); await twin\.user\("POST", "\/time-entries", \{"start":"[-\d]{10}T(?:00|12):00:00Z","end":"[-\d]{10}T(?:01|13):00:00Z","description":"Edge"\}\); const \{ body \} = await twin\.call\("\/api\/last-week"\); .*: the period (has an|has no) entry that starts there\.$/;
+  expect(examples.map((text) => line.exec(text)?.[1] ?? text).toSorted()).toEqual([
+    ...Array<string>(4).fill("has an"),
+    ...Array<string>(4).fill("has no"),
+  ]);
   // A timer starts inside the period and has no end.
   for (const example of examplesOf(/running timer/))
     expect(example).toMatch(
       /^In a test: const twin = await startTwin\(t, \{[^}]+\}\); await twin\.user\("POST", "\/time-entries", \{"start":"[-\d]{10}T[:\d]{8}Z","description":"Edge"\}\); /,
     );
-  expect(edges(unseen)).toEqual([
-    ["src/lib/all.ts", "end", "No test has an entry that starts at the instant the period ends,"],
-    [
-      "src/lib/all.ts",
-      "start",
-      "No test has an entry that starts at the first instant of the period,",
-    ],
-  ]);
 }, 300_000);
+
+it("names the call that tries a lost answer, only beside a write that looks for its own entry", () => {
+  const unreached = [{ place: "src/lib/save.ts:7", code: "found.length > 0" }];
+  const text = (source: string) => unreachedText("No test", unreached, source);
+  expect(text("await runWrite(ctx, write)")).toContain(
+    'twin.clock.inject({ kind: "disconnect-after-write", caller: "addon", remaining: 1 })',
+  );
+  expect(text("await list(ctx)")).toBe(
+    " No test runs src/lib/save.ts:7 `found.length > 0` in the same file. If that code uses the entries, test it.",
+  );
+  expect(unreachedText("No test", [], "await runWrite(ctx, write)")).toBe("");
+});
 
 it("gives lines of a test that compile, pass on the right add-on and fail with the bug", async () => {
   const directory = await lazyProject({
@@ -232,90 +250,3 @@ test("pasted", async (t) => {
   const left = [...again.missed, ...again.unseen, ...again.undecided].map(({ bug }) => bug);
   for (const { bug } of kinds) expect(left.filter((text) => bug.test(text))).toEqual([]);
 }, 400_000);
-
-it("asks for the entry when code that no test runs can use what the view leaves out", async () => {
-  const directory = await lazyProject({
-    "views.lastWeek": `import { json } from "@apet97/clockify-addon-sdk/define";
-import type { ViewHandler } from "../generated/handlers.js";
-import { inner } from "../lib/inner.js";
-import { either } from "../lib/either.js";
-import { readAgain } from "../lib/again.js";
-
-const handler: ViewHandler<"views.lastWeek"> = async (ctx) => {
-  if (ctx.now() < 9) return json({ users: [], again: await readAgain(ctx) });
-  return json({ users: [], inner: await inner(ctx), either: await either(ctx) });
-};
-export default handler;
-`,
-  });
-  onTestFinished(() => rm(directory, { recursive: true, force: true }));
-  const lib = join(directory, "src/lib");
-  await mkdir(lib, { recursive: true });
-  const imports = `import type { ViewHandler } from "../generated/handlers.js";
-type Ctx = Parameters<ViewHandler<"views.lastWeek">>[0];
-`;
-  /** Reads from noon to noon. The entries at the two instants are in the list or not, which only its users decide. */
-  const list = `import { timeEntriesIn } from "@apet97/clockify-addon-sdk/define";
-${imports}
-export const noon = (ctx: Ctx, days: number) =>
-  new Date(ctx.now() - days * 86_400_000).toISOString().slice(0, 10) + "T12:00:00Z";
-export async function list(ctx: Ctx) {
-  const starts: string[] = [];
-  const window = { start: noon(ctx, 9), end: noon(ctx, 0) };
-  for await (const entry of timeEntriesIn(ctx.clockify, window, { types: "all" }))
-    starts.push(new Date(entry.timeInterval.start).toISOString());
-  return starts;
-}
-`;
-  const between = `const between = starts.filter(
-    (start) => Date.parse(start) > Date.parse(noon(ctx, 9)) && Date.parse(start) < Date.parse(noon(ctx, 0)),
-  );`;
-  await writeFile(join(lib, "shared.ts"), list);
-  await writeFile(
-    join(lib, "inner.ts"),
-    `${imports}import { list, noon } from "./shared.js";
-export async function inner(ctx: Ctx) {
-  const starts = await list(ctx);
-  ${between}
-  return between.length;
-}
-`,
-  );
-  await writeFile(
-    join(lib, "again.ts"),
-    `${imports}import { list } from "./shared.js";
-export async function readAgain(ctx: Ctx) {
-  const starts = await list(ctx);
-  return starts.length;
-}
-`,
-  );
-  // One user only, and one of its branches gives everything that it read.
-  await writeFile(
-    join(lib, "either.ts"),
-    `${list}
-export async function either(ctx: Ctx) {
-  const starts = await list(ctx);
-  if (ctx.now() < 9) return starts.length;
-  ${between}
-  return between.length;
-}
-`,
-  );
-  const { missed, unseen } = await checkPlantedBugs({ directory });
-  const edge = /starts exactly when/;
-  expect(unseen.filter(({ bug }) => edge.test(bug))).toEqual([]);
-  const named = missed
-    .filter(({ bug, why }) => edge.test(bug) && why)
-    .map(({ places, why }) => [
-      places[0]!.split(":")[0],
-      /can also reach (.*?), and no test/i.exec(why!)?.[1],
-    ])
-    .toSorted();
-  const shared = ["src/lib/shared.ts", expect.stringMatching(/src\/lib\/again\.ts:5 /)];
-  const either = [
-    "src/lib/either.ts",
-    expect.stringMatching(/src\/lib\/either\.ts:17 `return starts\.length;`/),
-  ];
-  expect(named).toEqual([either, either, shared, shared]);
-}, 300_000);

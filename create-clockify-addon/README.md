@@ -482,12 +482,6 @@ what the add-on sends to Clockify and to outside services, also after a write th
 Run `npm run answers` when the handlers are written. It records the answers in
 `tests/answers.test.ts.snapshot`. Read them: a recorded answer shows what the code does, not that it is right.
 From then on a changed answer fails `npm test`. Until then the test is skipped. When a bug is missed meanwhile,
-A bug at the start or the end of a period needs an entry there. When no test has one, the check hands the add-on such
-an entry, and no test is missing if the add-on leaves it out itself. For that conclusion a test must show the entries
-inside the same period, only one place may use the read, and the tests must run the code after it that names the entries
-or a value made of them. The check does not follow a value into storage and back, and it does not count an unrun branch
-that names no such value, such as `continue`.
-
 `npm run planted` and `npm run verify` record the answers, show them and fail once, so that you read them. In an
 add-on with pages, the test does not cover webhooks and what jobs do later. It does not replace
 `tests/routes.test.ts`, which holds the answers that you worked out.

@@ -19,28 +19,29 @@ const edges = { impossible: false, possible: false };
 /** The path that the add-on answers now, and the time zone in the token of that request. */
 let asked;
 let askedZone;
-let noted = false;
+/** The first period that the add-on read here, for a test that its author can paste. */
+let firstPeriod;
 const users = new Set();
 /** The add-on's ID in the emulator, which is a random one for each run. */
 const addons = new Set();
 
-const write = (part) =>
-  process
-    .getBuiltinModule("node:fs")
-    .appendFileSync(record, JSON.stringify(part) + "\n");
 if (record)
   process.on("exit", () => {
     const known = (text) =>
       [...addons].reduce((all, id) => all.replaceAll(id, "~addon"), text);
-    write({
-      sites,
-      called,
-      applied: applied || (edges.impossible && !edges.possible),
-      seen: [...seen].map(([what, bodies]) => [
-        known(what),
-        [...bodies].map(known),
-      ]),
-    });
+    process.getBuiltinModule("node:fs").appendFileSync(
+      record,
+      JSON.stringify({
+        sites,
+        called,
+        applied: applied || (edges.impossible && !edges.possible),
+        period: firstPeriod,
+        seen: [...seen].map(([what, bodies]) => [
+          known(what),
+          [...bodies].map(known),
+        ]),
+      }) + "\n",
+    );
   });
 
 // Probes of the code bugs.
@@ -56,9 +57,6 @@ const operators = {
 /** True: the bug would give another value. False: it would not. Null: this is text, where the bug means nothing. */
 const note = (id, differs) =>
   (sites[id] = sites[id] || (differs ?? sites[id] ?? null));
-
-/** Notes that a piece of code runs. */
-export const reach = (id) => note(id, true);
 
 export function either(id, left, operator, right) {
   const [run, wrong] = operators[operator];
@@ -120,7 +118,8 @@ function watchedFetch(now, records, send = globalThis.fetch) {
     if (request.method !== "GET") {
       body = await cloneOf(request).text();
       saw(what, body, now(), records.name);
-      if (planted.made && /\/time-entries$/.test(pathname)) keepWritten(body);
+      if (planted.control && /\/time-entries$/.test(pathname))
+        keepWritten(body);
     }
     const response = await send(request);
     if (record && request.method === "POST" && response.ok) {
@@ -394,67 +393,52 @@ function durationOf(length) {
   return `PT${text || "0S"}`;
 }
 
-/** The largest distance of a time zone from UTC, and how far from now the control has an entry on each day. */
-const ZONE_HOURS = 14;
+/** How far from now the control has an entry on each day. */
 const CONTROL_DAYS = 31;
-const around = (at, count, step) =>
-  Array.from({ length: 2 * count + 1 }, (_, n) => at + (n - count) * step);
 
-/**
- * Where the made entries start. At the edge, the bug takes them or loses them. The control has them inside the period:
- * in its middle, on each day around now and at equal distances.
- */
-function madeStarts({ start, end }) {
-  const [from, to] = [Date.parse(start), Date.parse(end)];
-  if (planted.made === "control") {
-    const recent = addonNow() - 2 * HOUR;
-    const step = (to - from) / (CONTROL_DAYS + 1);
-    return [
-      ...around(recent, CONTROL_DAYS, DAY).filter((at) => at > from && at < to),
-      from + (to - from) / 2,
-      ...Array.from({ length: CONTROL_DAYS }, (_, n) => from + (n + 1) * step),
-    ];
-  }
-  if (planted.bug === "start") return [from];
-  if (planted.bug === "end") return [to];
-  return [from, to].flatMap((edge) => around(edge, ZONE_HOURS, HOUR));
-}
-
-/** The instants of a period for a test that the author can paste. */
-function instantsOf({ start, end }) {
+/** Where the entries of the control start: in the middle of the period, on each day around now and at equal distances. */
+function insideOf({ start, end }) {
   const [from, to] = [Date.parse(start), Date.parse(end)];
   const recent = addonNow() - 2 * HOUR;
+  const step = (to - from) / (CONTROL_DAYS + 1);
+  const days = Array.from(
+    { length: 2 * CONTROL_DAYS + 1 },
+    (_, n) => recent + (n - CONTROL_DAYS) * DAY,
+  );
+  return [
+    ...days.filter((at) => at > from && at < to),
+    from + (to - from) / 2,
+    ...Array.from({ length: CONTROL_DAYS }, (_, n) => from + (n + 1) * step),
+  ];
+}
+
+/** The instants of a period, the clock that read it, and the request that asked for it. */
+function periodOf({ start, end }) {
+  const [from, to] = [Date.parse(start), Date.parse(end)];
+  if (Number.isNaN(from + to)) return;
+  const now = addonNow();
+  const recent = now - 2 * HOUR;
   const inside =
     recent >= from && recent < to ? recent : from + (to - from) / 2;
   return {
     start: wholeSecond(from),
     end: wholeSecond(to),
     inside: wholeSecond(inside),
+    now: wholeSecond(now),
+    ...(asked && { path: asked, timeZone: askedZone }),
   };
 }
 
-/** What the reader gives, and entries at the edge of the period or, as the control, inside it. */
-async function* withMade(right, userIds, window) {
+/** What the reader gives, and as a control more entries inside the period. */
+async function* withMore(right, userIds, window) {
   for await (const entry of right) {
     if (!running(entry)) keepKind(entry);
     yield entry;
   }
-  // A test that fails on the made entry ends its process before the exit above.
-  if (record && !noted) {
-    noted = true;
-    const now = wholeSecond(addonNow());
-    const madeFor = {
-      ...instantsOf(window),
-      now,
-      path: asked,
-      ...(asked && { timeZone: askedZone }),
-    };
-    write({ sites: {}, seen: [], madeFor });
-  }
   const templates = kinds.size ? [...kinds.values()] : [plainEntry];
   let made = 0;
   for (const userId of await userIds())
-    for (const start of madeStarts(window))
+    for (const start of insideOf(window))
       for (const template of templates)
         yield {
           ...template,
@@ -507,8 +491,9 @@ async function* entries({
   window,
   wantsRunning,
 }) {
-  if (planted.made) {
-    yield* withMade(read(userIds, window, wantsRunning), userIds, window);
+  firstPeriod ??= periodOf(window);
+  if (planted.control) {
+    yield* withMore(read(userIds, window, wantsRunning), userIds, window);
     return;
   }
   const start = Date.parse(window.start);
