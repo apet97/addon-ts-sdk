@@ -319,6 +319,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Changed
 
+- `npm run planted` starts its test processes with less work: node loads the plain ES modules of packages without the
+  loader of the project, and a source file that is the same in the next copy is not compiled again. This needs Node 22.15
+  or later. An older Node runs them as before.
 - `--workflow propose` and `--workflow approve` start the invariants once and not twice, which saves a second or more.
 - The clock of `checkInvariants` and `openTwin` waits less real time. It paused 50 ms before each wait of 5 s
   or more, also when the process had no other work. When a stand-in for an outside service held a call, the clock waited
