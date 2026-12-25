@@ -319,6 +319,7 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Changed
 
+- `--workflow propose` and `--workflow approve` start the invariants once and not twice, which saves a second or more.
 - The clock of `checkInvariants` and `openTwin` waits less real time. It paused 50 ms before each wait of 5 s
   or more, also when the process had no other work. When a stand-in for an outside service held a call, the clock waited
   for the deadline of the call in real time. Now it pauses only for work that it cannot see, and it jumps to the deadline

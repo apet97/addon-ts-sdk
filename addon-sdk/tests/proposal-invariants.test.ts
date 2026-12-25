@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
@@ -52,6 +52,16 @@ export const invariants = defineInvariants({
     (error: Error) => error.message,
   );
 }
+
+it("starts the invariants once for a proposal, because each start takes a second or more", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "proposal-starts-"));
+  onTestFinished(() => rm(directory, { recursive: true, force: true }));
+  const starts = join(directory, "starts");
+  const before = `import { appendFileSync } from "node:fs";
+appendFileSync(${JSON.stringify(starts)}, "x");`;
+  expect(await proposed({ before })).toBe("accepted");
+  expect(await readFile(starts, "utf8")).toBe("x");
+}, 300_000);
 
 const helper = "export const limit = 1;\n";
 
