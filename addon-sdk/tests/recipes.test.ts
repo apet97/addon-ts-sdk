@@ -81,6 +81,29 @@ it("each recipe passes the creator's own check", { timeout: timeoutMs }, async (
   }
 });
 
+it(
+  "the add-on at the head of the skill serves its two routes at the paths of its spec",
+  { timeout: timeoutMs },
+  async () => {
+    await passes(
+      await recipe(
+        "first",
+        `${imports}
+test("a view and an action at one path, each with its status", async (t) => {
+  const twin = await startTwin(t);
+  const made = await twin.call("/api/tags", { method: "POST", body: { name: "Travel" } });
+  assert.equal(made.status, 201);
+  assert.equal(made.body.name, "Travel");
+  const list = await twin.call("/api/tags");
+  assert.equal(list.status, 200);
+  assert.deepEqual(list.body.tags.at(-1), made.body);
+});
+`,
+      ),
+    );
+  },
+);
+
 describe("the recipes about records and people", () => {
   it.concurrent(
     "webhook-handler.md follows a new, a late, a split, a restored and a deleted entry",

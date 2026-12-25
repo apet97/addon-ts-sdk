@@ -788,6 +788,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- The skill starts with a whole `addon.spec.json` and a whole handler. It says that the path of a view or an action is served
+  as it stands, that the generator needs no network beside its packages, and what a server written by hand must do itself.
+  Authors who read about shapes and fields first wrote the server by hand, where `npm run verify` checks nothing.
 - `npm run planted` no longer asks for a test of an entry that the add-on leaves out itself. An add-on that reads all time
   and then picks its days has no entry at the edge of what it read, and three right add-ons could not pass. The check now
   hands the add-on such an entry. When it changes nothing that somebody can see, no test is missing.

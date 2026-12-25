@@ -69,6 +69,18 @@ export const base = {
 };
 const specs = {
   ...recordSpecs,
+  first: {
+    views: { tags: { path: "/api/tags", uses: ["tags.list"] } },
+    actions: {
+      addTag: {
+        path: "/api/tags",
+        accessLevel: "ADMINS",
+        body: { name: "string" },
+        uses: ["tags.create"],
+        calledBy: "A script of the team.",
+      },
+    },
+  },
   daily: { jobs: { digest: { every: "day", uses: ["users.list"] } } },
   monthly: {
     jobs: {
@@ -287,28 +299,27 @@ function region(text, name) {
   return lines.replaceAll(new RegExp(`^${indent}`, "gm"), "");
 }
 
+/** What each script of a project does. An empty text is for a name that says it all. */
 const commands = {
-  dev: "Rerun the signed offline test on each change.",
+  dev: "",
   start: "Start the add-on. It needs the variables in `deploy.md`.",
-  typecheck: "Check the types.",
-  "spec:check":
-    "Check that the spec, handlers and generated files agree. For a file of an older generator, run `npm run regenerate`.",
+  typecheck: "",
+  "spec:check": "Check that the spec, handlers and generated files agree.",
   doctor: "Check the spec and list missing or unused handler files.",
-  ready: "Check Marketplace readiness in the emulator.",
+  ready: "",
   studio:
     "Serve the add-on and the emulator at a local URL, with state, logs and checks.",
   regenerate:
-    "Rebuild the generated files and add missing handler files. A `kept` line names a file that you edited and that the generator now writes differently.",
-  lint: "Run ESLint.",
-  format: "Format every file with Prettier.",
-  "format:check": "Check the format. When it fails, run `npm run format`.",
-  test: "Run the tests in `tests/`.",
+    "Rebuild the generated files and add missing handlers. A `kept` line names a file that you edited and that the generator now writes differently.",
+  lint: "",
+  format: "",
+  "format:check": "",
+  test: "",
   "verify:fast":
     "Type-check and check the generated files. It lists an unwritten handler as `pending`. The Claude Stop hook runs `format`, this and `lint`.",
   verify:
     "Run all checks and tests. Its last step is `planted`, for at most 60 s.",
-  planted:
-    "Plant each bug in a copy of the project, and fail when no test notices it.",
+  planted: "",
 };
 
 const variables = {
@@ -798,7 +809,7 @@ function placeholders(types, scripts, projects) {
     ...Object.keys(scripts),
     ...Object.keys(commands),
   ]))
-    if (!scripts[name] || !commands[name])
+    if (!scripts[name] || commands[name] === undefined)
       fail(
         `Describe npm run ${name} in scripts/agent-docs.mjs, or remove it there.`,
       );
@@ -820,6 +831,7 @@ function placeholders(types, scripts, projects) {
   );
   return {
     commands: Object.keys(scripts)
+      .filter((name) => commands[name])
       .map((name) => `- \`npm run ${name}\`: ${commands[name]}`)
       .join("\n"),
     cron,
@@ -839,6 +851,9 @@ function placeholders(types, scripts, projects) {
     has,
     invariants: invariantExample(),
     json: (name) => block("json", JSON.stringify(specs[name], null, 2)),
+    // The whole file. Prettier keeps an object on one line when it fits there.
+    specFile: (name) =>
+      block("json", JSON.stringify({ ...base, ...specs[name] })),
     linkDays: days(expiry.value),
     longestLinkDays: days(longest.value),
     margin,
