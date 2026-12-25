@@ -794,6 +794,7 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - `npm run planted` no longer asks for a test of an entry that the add-on leaves out itself. An add-on that reads all time
   and then picks its days has no entry at the edge of what it read, and three right add-ons could not pass. The check now
   hands the add-on such an entry. When it changes nothing that somebody can see, no test is missing.
+  Otherwise the message holds the lines of a test: the entry to save, the call and what to compare.
 - `E_RAW_SEND` and the page about outside services say how to take back a call whose answer was lost: store a record before
   the call, and delete it only when the service confirms. Authors stored the call after a good answer only, so an add-on
   forgot a call that the service had taken.

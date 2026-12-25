@@ -162,6 +162,30 @@ export const zoneArgument = {
   workedDays: [1],
 };
 
+const seeds = {
+  start: "must count it",
+  end: "must not count it",
+  running: "must treat the timer as the request says",
+};
+
+/**
+ * The lines of a test with the entry that is missing, which begins at `start`, and the answer to compare. `path` is the
+ * request that read the period. Without one, a job or an event read it.
+ */
+export function seedText(bug, { start, path } = {}) {
+  if (!start || !Object.hasOwn(seeds, bug)) return;
+  const end = new Date(Date.parse(start) + 3_600_000).toISOString();
+  const entry = {
+    start,
+    ...(bug !== "running" && { end: end.replace(".000Z", "Z") }),
+    description: "Edge",
+  };
+  const act = path
+    ? `const { body } = await twin.call(${JSON.stringify(path)}); Compare body with the right answer`
+    : "Then run the job or send the event, and compare what the add-on stores or sends";
+  return `In a test: await twin.user("POST", "/time-entries", ${JSON.stringify(entry)}); ${act}: it ${seeds[bug]}.`;
+}
+
 /** For each bug: what it does, what to check, and what a test needs before the bug can show. */
 export const helperBugTexts = {
   day: {

@@ -36,7 +36,7 @@ function evidence({ why, difference }) {
 
 /** One sentence group for a bug that no check noticed: the place, the bug, the proof and what to check. */
 export const missedText = (missed) =>
-  `${missed.places.join(", ")}: no test and no invariant notices this planted bug: ${missed.bug}${evidence(missed)} ${missed.check}`;
+  `${missed.places.join(", ")}: no test and no invariant notices this planted bug: ${missed.bug}${evidence(missed)} ${missed.check}${missed.example ? ` ${missed.example}` : ""}`;
 
 /** One sentence group for a bug whose effect nobody can tell from what changes in each run. */
 const undecidedText = ({ places, bug, difference }) =>

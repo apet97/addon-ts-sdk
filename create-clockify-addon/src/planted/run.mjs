@@ -23,6 +23,7 @@ import {
   entryReaders,
   helperBugs,
   helperBugTexts,
+  seedText,
   zoneArgument,
 } from "./helpers.mjs";
 import { chooseSites, codeSites, plantSite, probeSites } from "./sites.mjs";
@@ -679,6 +680,7 @@ class Trials {
       seen,
       called: parts.some((part) => part.called),
       applied: parts.some((part) => part.applied),
+      madeFor: parts.find((part) => part.madeFor)?.madeFor,
     };
   }
 
@@ -1190,7 +1192,8 @@ export async function checkPlantedBugs({
      * can show the bug, and none is missing. A test that fails on such an entry, or an add-on that shows nothing at all,
      * proves nothing.
      */
-    const leavesOut = async ({ bug, passed }) => {
+    const leavesOut = async (missing) => {
+      const { bug, passed } = missing;
       if (!entryReaders.has(bug.planted?.helper)) return false;
       const reading = passed.filter(({ result }) => result.called);
       if (!reading.length) return false;
@@ -1200,8 +1203,11 @@ export async function checkPlantedBugs({
       try {
         for (const { file } of reading) {
           const result = await against(trial, file);
-          if (!result.ok || (await effectIn(trial, file, result))) return false;
-          shows ||= result.seen.size > 0;
+          if (!result.ok || (await effectIn(trial, file, result))) {
+            missing.example = seedText(bug.planted.bug, result.madeFor);
+            return false;
+          }
+          shows ||= result.applied && result.seen.size > 0;
         }
         return shows && !trials.ended;
       } finally {
@@ -1240,7 +1246,11 @@ export async function checkPlantedBugs({
       )
         report.missed.push({ ...unnoticed, why: `${noTest} runs this code.` });
       else if (!met && passed.length && !pointless)
-        report.missed.push({ ...unnoticed, why: `${noTest} has ${needs}.` });
+        report.missed.push({
+          ...unnoticed,
+          why: `${noTest} has ${needs}.`,
+          ...(trial.example && { example: trial.example }),
+        });
       else if (difference || kind === "declared")
         report.missed.push({ ...unnoticed, ...(difference && { difference }) });
       else if (!passed.length && wavering.length)

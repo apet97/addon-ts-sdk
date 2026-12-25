@@ -16,26 +16,30 @@ let called = false;
 let applied = false;
 /** Whether the add-on read periods at whose edge no entry can start, and one at whose edge an entry can. */
 const edges = { impossible: false, possible: false };
+/** The path that the add-on answers now. */
+let asked;
+let noted = false;
 const users = new Set();
 /** The add-on's ID in the emulator, which is a random one for each run. */
 const addons = new Set();
 
+const write = (part) =>
+  process
+    .getBuiltinModule("node:fs")
+    .appendFileSync(record, JSON.stringify(part) + "\n");
 if (record)
   process.on("exit", () => {
     const known = (text) =>
       [...addons].reduce((all, id) => all.replaceAll(id, "~addon"), text);
-    process.getBuiltinModule("node:fs").appendFileSync(
-      record,
-      JSON.stringify({
-        sites,
-        called,
-        applied: applied || (edges.impossible && !edges.possible),
-        seen: [...seen].map(([what, bodies]) => [
-          known(what),
-          [...bodies].map(known),
-        ]),
-      }) + "\n",
-    );
+    write({
+      sites,
+      called,
+      applied: applied || (edges.impossible && !edges.possible),
+      seen: [...seen].map(([what, bodies]) => [
+        known(what),
+        [...bodies].map(known),
+      ]),
+    });
   });
 
 // Probes of the code bugs.
@@ -111,6 +115,7 @@ function watchedFetch(now, records, send = globalThis.fetch) {
     if (request.method !== "GET") {
       body = await cloneOf(request).text();
       saw(what, body, now(), records.name);
+      if (planted.made && /\/time-entries$/.test(pathname)) keepWritten(body);
     }
     const response = await send(request);
     if (record && request.method === "POST" && response.ok) {
@@ -270,7 +275,13 @@ function watched(addon) {
       remember(request.query?.get("auth_token") ?? "");
       for (const name of Object.keys(request.headers))
         remember(header(request, name));
+      if (request.method === "GET") {
+        const query = new URLSearchParams(request.query);
+        query.delete("auth_token");
+        asked = request.path + (query.size ? `?${query}` : "");
+      }
       const response = await handle(request);
+      asked = undefined;
       saw(
         `${request.method} ${steadyPath(request.path, now())} answered ${response.status ?? 200}`,
         response.body,
@@ -324,9 +335,9 @@ const stopped = (entry) => ({
 
 /** The clock of the add-on that started last. */
 let addonNow = Date.now;
-/** One entry of each kind that a reader gave so far. What a filter of the add-on lets through, it lets through again. */
+/** One entry of each kind that a reader gave or the add-on wrote so far. What its filter lets through, it lets through again. */
 const kinds = new Map();
-const KINDS = 8;
+const KINDS = 24;
 const plainEntry = {
   description: "Work",
   projectId: null,
@@ -335,6 +346,29 @@ const plainEntry = {
   billable: true,
   type: "REGULAR",
 };
+
+function keepKind(entry) {
+  const { type, projectId, taskId, billable, description } = entry;
+  const kind = JSON.stringify([
+    type,
+    projectId,
+    taskId,
+    billable,
+    description,
+    entry.tagIds,
+  ]);
+  if (kinds.size < KINDS && !kinds.has(kind)) kinds.set(kind, entry);
+}
+
+/** An add-on that looks for its own entry knows it by what it wrote. */
+function keepWritten(body) {
+  try {
+    const { start, end, ...entry } = JSON.parse(body);
+    if (start) keepKind({ ...plainEntry, ...entry });
+  } catch {
+    // Not an entry.
+  }
+}
 
 /** Where an entry has to start so that the bug takes it or loses it. */
 function madeStarts({ start, end }) {
@@ -352,20 +386,17 @@ function madeStarts({ start, end }) {
  */
 async function* withMade(right, userIds, window) {
   for await (const entry of right) {
-    const { type, projectId, taskId, billable, description } = entry;
-    const kind = JSON.stringify([
-      type,
-      projectId,
-      taskId,
-      billable,
-      !description,
-      entry.tagIds?.length,
-    ]);
-    if (kinds.size < KINDS && !running(entry) && !kinds.has(kind))
-      kinds.set(kind, entry);
+    if (!running(entry)) keepKind(entry);
     yield entry;
   }
-  applied = true;
+  // Without an entry of the add-on's kind, the plain one proves nothing: a filter can leave out only that one.
+  applied ||= kinds.size > 0;
+  // For a test that the author can paste. A test that fails on the made entry ends its process before the exit above.
+  if (record && !noted) {
+    noted = true;
+    const start = wholeSecond(madeStarts(window)[0]);
+    write({ sites: {}, seen: [], madeFor: { start, path: asked } });
+  }
   const templates = kinds.size ? [...kinds.values()] : [plainEntry];
   let made = 0;
   for (const userId of await userIds())

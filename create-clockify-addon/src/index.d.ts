@@ -913,6 +913,8 @@ export interface PlantedBug {
 export interface MissedBug extends PlantedBug {
   /** The case that no test brings the add-on into. */
   readonly why?: string;
+  /** The lines of a test with the entry that is missing. */
+  readonly example?: string;
   /** What somebody would see: an answer, a request to Clockify or a stored row, with and without the bug. */
   readonly difference?: {
     readonly what: string;

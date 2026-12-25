@@ -4,14 +4,15 @@ import { expect, it, onTestFinished } from "vitest";
 import { checkPlantedBugs } from "create-clockify-addon";
 import { lazyProject } from "./lazy-addon";
 
-/** The view gives two numbers of entries. Each file reads its own period, and no entry of the test is at its edges. */
+/** The view gives three numbers of entries. Each file reads its own period, and no entry of the test is at its edges. */
 const handler = `import { json } from "@apet97/clockify-addon-sdk/define";
 import type { ViewHandler } from "../generated/handlers.js";
 import { fromAll } from "../lib/all.js";
 import { fromNoon } from "../lib/noon.js";
+import { nights } from "../lib/nights.js";
 
 const handler: ViewHandler<"views.lastWeek"> = async (ctx) =>
-  json({ users: [], all: await fromAll(ctx), noon: await fromNoon(ctx) });
+  json({ users: [], all: await fromAll(ctx), noon: await fromNoon(ctx), nights: await nights(ctx) });
 export default handler;
 `;
 const reader = (name: string, window: string, keep: string) => `
@@ -49,6 +50,29 @@ it("asks for no entry that the add-on leaves out itself, and still asks for one 
     join(directory, "src/lib/noon.ts"),
     reader("fromNoon", "{ start: noon(week.start), end: noon(week.end) }", "entry.id"),
   );
+  // One test has an entry with this text, on another day than the edges. A plain entry there would prove nothing.
+  await writeFile(
+    join(directory, "src/lib/nights.ts"),
+    reader(
+      "nights",
+      "{ start: noon(week.start), end: noon(week.end) }",
+      'entry.description === "Night"',
+    ),
+  );
+  await writeFile(
+    join(directory, "tests/nights.test.ts"),
+    `import assert from "node:assert/strict";
+import { test } from "node:test";
+import { startTwin } from "./twin.js";
+test("counts a night", async (t) => {
+  const twin = await startTwin(t, { now: "2026-06-17T09:00:00Z" });
+  const times = { start: "2026-06-10T22:00:00Z", end: "2026-06-10T23:00:00Z" };
+  await twin.user("POST", "/time-entries", { ...times, description: "Night" });
+  const { body } = await twin.call("/api/last-week");
+  assert.equal(body.nights.entries, 1);
+});
+`,
+  );
   const { missed, unseen } = await checkPlantedBugs({ directory });
   const edges = (bugs: typeof missed) =>
     bugs
@@ -60,6 +84,16 @@ it("asks for no entry that the add-on leaves out itself, and still asks for one 
       ])
       .toSorted();
   expect(edges(missed)).toEqual([
+    [
+      "src/lib/nights.ts",
+      "end",
+      "No test has an entry that starts at the instant the period ends.",
+    ],
+    [
+      "src/lib/nights.ts",
+      "start",
+      "No test has an entry that starts at the first instant of the period.",
+    ],
     ["src/lib/noon.ts", "end", "No test has an entry that starts at the instant the period ends."],
     [
       "src/lib/noon.ts",
@@ -67,6 +101,18 @@ it("asks for no entry that the add-on leaves out itself, and still asks for one 
       "No test has an entry that starts at the first instant of the period.",
     ],
   ]);
+  // The message holds the entry to save, at the edge that this run read, and the call that shows it.
+  const examples = missed.flatMap(({ example }) => example ?? []).toSorted();
+  expect(examples).toEqual(
+    ["must count it", "must count it", "must not count it", "must not count it"].map(
+      (what) =>
+        expect.stringMatching(
+          new RegExp(
+            `^In a test: await twin\\.user\\("POST", "/time-entries", \\{"start":"[-\\d]{10}T12:00:00Z","end":"[-\\d]{10}T13:00:00Z","description":"Edge"\\}\\); const \\{ body \\} = await twin\\.call\\("/api/last-week"\\); .*: it ${what}\\.$`,
+          ),
+        ) as string,
+    ),
+  );
   expect(edges(unseen)).toEqual([
     ["src/lib/all.ts", "end", "No test has an entry that starts at the instant the period ends,"],
     [
