@@ -1272,8 +1272,8 @@ export async function checkPlantedBugs({
         if (difference) break;
         undecided ??= effect?.undecided;
       }
+      // The tests have decided about this bug. When the time ends during the advice, the bug still counts as missed.
       const { unshown, ...lines } = met ? {} : await adviceOn(trial);
-      if (trials.ended) return;
       report.tried++;
       if (
         kind === "platform" &&
