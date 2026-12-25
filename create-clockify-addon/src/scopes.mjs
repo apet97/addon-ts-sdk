@@ -42,6 +42,7 @@ import {
   returned,
   wraps,
 } from "./syntax.mjs";
+import { personStatus, personStatusRead } from "./person-status.mjs";
 import { timeChecks } from "./time-checks.mjs";
 import { timeText, timeTextAdvice } from "./time-text.mjs";
 import { valueReader } from "./values.mjs";
@@ -88,6 +89,7 @@ const rawReads = {
     does: (what) => `moves the start of a local day with ${what}`,
     advice: `A day with a clock change has 23 or 25 hours, so the result is another clock hour or another day. Use clockHourIn(day, hour, timeZone) from ${sdk}/define for a clock hour, and the start of the later day for a number of days.`,
   },
+  E_PERSON_STATUS: personStatusRead,
   E_RAW_CSV: {
     escape: "raw-csv",
     does: (what) => `writes a CSV file itself (${what})`,
@@ -889,6 +891,13 @@ function analyse(ts, directory, catalog, library = false) {
       : undefined;
   }
 
+  const statusOfPerson = personStatus({
+    ts,
+    checker,
+    packageOf,
+    files: () => program.getSourceFiles().filter(ownFile),
+  });
+
   /** How a node reads the process's own clock, if it does: `Date.now`, `new Date()` or `performance.timeOrigin`. */
   function clockRead(node) {
     if (ts.isNewExpression(node))
@@ -1282,6 +1291,7 @@ function analyse(ts, directory, catalog, library = false) {
         note(rawRead("E_REPORT_ROW_ID", rowId(node)), node);
         note(rawRead("E_RAW_DAY_HOUR", dayHour(node)), node);
         note(rawRead("E_RAW_CSV", csvType(node)), node);
+        note(rawRead("E_PERSON_STATUS", statusOfPerson(node)), node);
         note(textAsNumber(timeAsNumber(node)), node);
       }
       const key = memberName(ts, node);
@@ -1885,7 +1895,7 @@ function scopeFindings(
  * (`Date.now()`, `new Date()` without an argument, `performance.timeOrigin`) in the code a handler reaches, unless a
  * `// raw-clock: <reason>` comment above it accepts it. The same holds for a number of hours times the length of an
  * hour (`// hours-fraction: <reason>`), a read of the rounded `amount` of a detailed report row
- * (`// rounded-amount: <reason>`), the amount of an expense times 100 (`// expense-units: <reason>`), a sum or
+ * (`// rounded-amount: <reason>`), a comparison of a person's `status` (`// person-status: <reason>`), the amount of an expense times 100 (`// expense-units: <reason>`), a sum or
  * difference with the start of a local day (`// raw-day-hour: <reason>`), a send with `ctx.outside` where nobody waits
  * for the answer (`// raw-send: <reason>`), a `stopTimer` in a project that never looks for the answer that another
  * timer ended (`// other-stopped: <reason>`), a read of the running timers of a period in an add-on that never lists

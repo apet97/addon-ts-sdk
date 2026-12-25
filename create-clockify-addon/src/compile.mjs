@@ -4,6 +4,7 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 import { checkDecisions, checkPlatform, checkQuestions } from "./decisions.mjs";
 import { checkWebhookEvents } from "./events.mjs";
 import { expenseNote } from "./expense-units.mjs";
+import { personNote } from "./person-status.mjs";
 import { replacingOperations, updateNote } from "./partial-updates.mjs";
 import { locate } from "./project-tools.mjs";
 import { refuse, validateSpec } from "./schema.mjs";
@@ -555,6 +556,7 @@ const notes = {
   "timeEntries.create": unbilled("an entry"),
   "timeEntries.createForUser": unbilled("an entry"),
   "expenses.create": unbilled("an expense"),
+  "users.list": [personNote],
   "timeEntries.delete": seen,
   "timeEntries.deleteMany": seen,
   "invoiceItems.import": [

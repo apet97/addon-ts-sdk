@@ -296,6 +296,53 @@ export default handler;
   );
 });
 
+describe("the status of a person", () => {
+  /** A view that finds one person of the workspace and uses `body`. */
+  const looks = (
+    list: string,
+    body: string,
+  ) => `import { json, listAll } from "@apet97/clockify-addon-sdk/define";
+import type { ViewHandler } from "../generated/handlers.js";
+
+interface Member { readonly id: string; readonly status?: string }
+interface Task { readonly id: string; readonly status?: string }
+const handler: ViewHandler<"${view}"> = async (ctx) => {
+  const people = await listAll(ctx.clockify.users.list, { ${list}, "include-roles": false });
+  const user = people.find(({ id }) => id === ctx.userId)!;
+  const member: Member = user;
+  const task: Task = { id: "t", status: "ACTIVE" };
+  return json({ found: ${body}, member: member.id, task: task.id });
+};
+export default handler;
+`;
+  const found = async (list: string, body: string) =>
+    (
+      await checkAddonScopes({ directory: await addon(["users.list"], looks(list, body)) })
+    ).findings.map(({ code, message }) => [code, message] as const);
+
+  it(
+    "is no answer to the question whether somebody is deactivated, unlike the filter of the list",
+    async () => {
+      for (const body of [
+        'user.status === "ACTIVE"',
+        'user.status !== "INACTIVE"',
+        'member.status && !["ACTIVE", "PENDING"].includes(member.status)',
+        'member.status === "INACTIVE"',
+      ]) {
+        const [first, ...others] = await found('status: "ALL"', body);
+        expect(first?.[0], body).toBe("E_PERSON_STATUS");
+        expect(first?.[1]).toContain('{ status: "ACTIVE", "include-roles": false }');
+        expect(others).toEqual([]);
+        // The list of the active people already answers it.
+        expect(await found('status: "ACTIVE"', body), body).toEqual([]);
+      }
+      // A task has a status of the same name.
+      expect(await found('status: "ALL"', 'task.status === "ACTIVE"')).toEqual([]);
+    },
+    timeoutMs,
+  );
+});
+
 describe("time added to the start of a local day", () => {
   const sums = (
     body: string,

@@ -669,6 +669,7 @@ export interface ScopeFinding {
     | "E_EXPENSE_UNITS"
     | "E_RAW_DAY_HOUR"
     | "E_RAW_CSV"
+    | "E_PERSON_STATUS"
     | "E_TIME_TEXT"
     | "E_SCOPE_MISSING"
     | "E_SCOPE_UNUSED";
@@ -756,6 +757,7 @@ export interface ScopeReport {
       | "E_EXPENSE_UNITS"
       | "E_RAW_DAY_HOUR"
       | "E_RAW_CSV"
+      | "E_PERSON_STATUS"
       | "E_OLDER_TIMERS"
       | "E_DECISION_CONTRADICTED"
       | "E_RAW_SEND";
@@ -781,7 +783,8 @@ export interface ScopeReport {
  * report group or row, which Clockify never sends, is the finding E_REPORT_ROW_ID. An expense whose `amount`, which Clockify takes in major
  * units, is a value times 100 is the finding E_EXPENSE_UNITS. Time added to or taken off the start of a local day,
  * which is wrong around a clock change, is the finding E_RAW_DAY_HOUR. An answer of the type text/csv that the code
- * writes without `csv(header, rows)` is the finding E_RAW_CSV. A time that is text and becomes a number with `+` or
+ * writes without `csv(header, rows)` is the finding E_RAW_CSV. A comparison of a person's `status`, which stays ACTIVE for
+ * a deactivated person, is the finding E_PERSON_STATUS, unless the code asks `users.list` for the people of one status. A time that is text and becomes a number with `+` or
  * `Number`, which gives NaN, is the finding E_TIME_TEXT.
  * A call that shows another reading than `decisions` in the spec records is the finding E_DECISION_CONTRADICTED:
  * the time zone that `ctx.days`, `dayWindow`, `startOfDayIn`, `localPeriod` or a report request gets against

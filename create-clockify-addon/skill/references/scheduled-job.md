@@ -59,6 +59,7 @@ import type { JobHandler } from "../generated/handlers.js";
 //     projectManagers comes from "@apet97/clockify-addon-sdk/define". It gives who manages a project. The owner and the admins stand in for a project without a manager.
 //     Helper: const names = await userNames(ctx.clockify);
 //     userNames comes from "@apet97/clockify-addon-sdk/define". It gives a Map from user ID to a name that no other person has. People who left are in it, because their entries still count. For the people who work here now, use listAll(ctx.clockify.users.list, { status: "ACTIVE", "include-roles": false }).
+//     The `status` of a person stays ACTIVE after a deactivation. Before you give a person work, look for their ID in the list with status: "ACTIVE".
 const handler: JobHandler<"jobs.digest"> = () => undefined;
 export default handler;
 ```
