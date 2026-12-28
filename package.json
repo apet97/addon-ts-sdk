@@ -90,7 +90,7 @@
     "harness:serve": "tsx scripts/harness/serve.ts"
   },
   "devDependencies": {
-    "acorn": "^8.17.0",
+    "acorn": "^8.19.2",
     "yaml": "2.9.1",
     "zod": "4.6.6"
   },
