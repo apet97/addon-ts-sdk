@@ -114,7 +114,7 @@
     "prettier": "3.10.3",
     "tsx": "^4.23.16",
     "typescript": "^6.0.3",
-    "typescript-eslint": "^8.76.0"
+    "typescript-eslint": "^8.77.0"
   },
   "peerDependencies": {
     "@apet97/clockify115-sdk": ">=0.15.0 <2.0.0",
