@@ -14,7 +14,7 @@
   },
   "dependencies": {
     "@apet97/clockify-addon-sdk": "^2.0.0",
-    "miniflare": "^5.20261210.0",
+    "miniflare": "^5.20261217.1",
     "pg": "^8.23.1"
   },
   "peerDependencies": {
