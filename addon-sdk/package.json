@@ -299,7 +299,7 @@
     "eslint": "^10.17.0",
     "eslint-config-prettier": "^10.2.0",
     "express": "^5.2.1",
-    "miniflare": "^5.20261210.0",
+    "miniflare": "^5.20261217.1",
     "pg": "^8.23.1",
     "prettier": "^3.10.3",
     "publint": "^0.3.24",
